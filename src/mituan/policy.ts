@@ -1,5 +1,6 @@
 // MITUAN: product entry points, kept separate from upstream capabilities.
 export const tools = ["claude", "codex", "opencode"] as const;
+export type MituanToolId = (typeof tools)[number];
 export const upstreamExtras = false;
 
 // Apply to translated values only. Leave upstream's lazy imports, keys and files intact.
@@ -31,6 +32,18 @@ import type { CardPresentation } from "@/components/providers/presentation";
 export const managed = (id: string) => id.startsWith("mituan-device-");
 export const routeOnly = (id: string) =>
   managed(id) && id.includes("-codex-claude-");
+
+export function matchesPoolCardId(
+  providerId: string,
+  app: MituanToolId,
+  poolType: string,
+  planId: string,
+): boolean {
+  const suffix = `-${app}-${poolType}-${planId}`;
+  if (!managed(providerId) || !providerId.endsWith(suffix)) return false;
+  const uid = providerId.slice("mituan-device-".length, -suffix.length);
+  return /^\d+$/.test(uid);
+}
 
 export function protectCard(
   id: string,

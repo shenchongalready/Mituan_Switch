@@ -1,0 +1,266 @@
+import { CheckCircle2 } from "lucide-react";
+import { CardChipBadge } from "@/components/providers/ProviderCard";
+import {
+  SettingsBlock,
+  SettingsBody,
+  SettingsCard,
+  SettingsRow,
+} from "@/components/settings/SettingsLayout";
+import { AppGlyph } from "@/components/shell/AppGlyph";
+import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
+import type { FriendlyError } from "./errors";
+import { toolNames, type MituanToolId } from "./policy";
+import type { AutoSetupReport, AutoSetupToolItem } from "./types";
+
+interface AutoSetupResultViewProps {
+  username?: string;
+  report?: AutoSetupReport | null;
+  fallbackLines?: string[];
+  error?: FriendlyError | null;
+  onContinue: () => void;
+}
+
+interface GroupedToolItems {
+  app: MituanToolId;
+  items: AutoSetupToolItem[];
+  restartRequired: boolean;
+}
+
+function modeChipForItem(item: AutoSetupToolItem) {
+  if (item.mode === "route") {
+    return { key: "mode", label: "路由已启用", tone: "route" as const };
+  }
+  if (item.mode === "stack") {
+    return { key: "mode", label: "聚合已启用", tone: "stack" as const };
+  }
+  return {
+    key: "mode",
+    label: item.app === "opencode" ? "已添加至配置" : "直连已启用",
+    tone: "direct" as const,
+  };
+}
+
+function formatOriginalCardSummary(group: GroupedToolItems): string {
+  const named = group.items.find(
+    (item) => item.original_card_name && item.original_card_name.trim(),
+  )?.original_card_name;
+  if (named) {
+    return `保存在「${named.trim()}」卡片`;
+  }
+  if (group.app === "opencode") {
+    return "共存模式，已保留原有供应商与默认模型";
+  }
+  return "已记录启用前状态，退出时自动恢复原配置";
+}
+
+function groupEnabledByTool(items: AutoSetupToolItem[]): GroupedToolItems[] {
+  const map = new Map<MituanToolId, GroupedToolItems>();
+  for (const item of items) {
+    const existing = map.get(item.app);
+    if (existing) {
+      existing.items.push(item);
+      existing.restartRequired =
+        existing.restartRequired || item.restart_required;
+    } else {
+      map.set(item.app, {
+        app: item.app,
+        items: [item],
+        restartRequired: item.restart_required,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function AutoSetupResultView({
+  username,
+  report,
+  fallbackLines,
+  error,
+  onContinue,
+}: AutoSetupResultViewProps) {
+  const groupedEnabled = report ? groupEnabledByTool(report.enabled) : [];
+  const derivedRestartTools: MituanToolId[] = report
+    ? report.restart_tools
+      ? Array.from(new Set(report.restart_tools))
+      : groupedEnabled.filter((g) => g.restartRequired).map((g) => g.app)
+    : [];
+
+  const restartNames = derivedRestartTools
+    .map((app) => toolNames[app] ?? app)
+    .join("、");
+
+  return (
+    <SettingsBody>
+      {error && (
+        <div role="alert">
+          <Notice tone="danger" title={error.title}>
+            {error.detail}
+          </Notice>
+        </div>
+      )}
+
+      <div role="status" className="space-y-7">
+        <section className="rounded-panel border border-border bg-surface p-5">
+          <div className="flex items-start gap-3.5">
+            <span
+              aria-hidden="true"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-panel bg-success-soft text-success-text"
+            >
+              <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="m-0 text-title text-fg-1">
+                登录成功，已完成首次自动加载
+              </h2>
+              <p className="mt-1 text-body text-fg-2">
+                {username ? `账号 ${username} 已登录。` : "账号已登录。"}
+                以下是为本机工具自动启用的号池、原有配置保存位置及重启说明。
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {report ? (
+          <>
+            {derivedRestartTools.length > 0 ? (
+              <Notice
+                tone="warning"
+                title={`请完全退出并重启 ${restartNames} 后再开始使用`}
+              >
+                新配置写入后，需要重启上述工具以重新加载配置文件与模型目录。
+              </Notice>
+            ) : groupedEnabled.length > 0 ? (
+              <Notice
+                tone="neutral"
+                title="已启用的工具配置均已就绪，无需额外重启"
+              />
+            ) : null}
+
+            {groupedEnabled.length > 0 && (
+              <SettingsBlock title="已自动启用的工具">
+                <SettingsCard>
+                  {groupedEnabled.map((group) => (
+                    <div key={group.app} className="space-y-2.5 px-4 py-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <AppGlyph
+                            app={group.app}
+                            size={18}
+                            badgeClassName="bg-surface"
+                          />
+                          <span className="text-strong font-medium text-fg-1">
+                            {toolNames[group.app]}
+                          </span>
+                          <CardChipBadge
+                            chip={modeChipForItem(group.items[0])}
+                          />
+                        </div>
+                        <CardChipBadge
+                          chip={
+                            group.restartRequired
+                              ? {
+                                  key: "restart",
+                                  label: "需重启工具",
+                                  tone: "warning",
+                                }
+                              : {
+                                  key: "ready",
+                                  label: "已就绪",
+                                  tone: "success",
+                                }
+                          }
+                        />
+                      </div>
+
+                      <div className="grid gap-2 rounded-control bg-subtle px-3 py-2.5 text-caption sm:grid-cols-2">
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-fg-3">启用的号池与默认模型</div>
+                          <div className="space-y-0.5 font-medium text-fg-1">
+                            {group.items.map((item, idx) => (
+                              <div
+                                key={`${item.plan_id ?? item.pool_title}-${idx}`}
+                                className="truncate"
+                              >
+                                {item.mituan_card_name || item.pool_title}
+                                {item.model ? (
+                                  <>
+                                    {" · "}
+                                    <code className="font-mono text-caption text-fg-1">
+                                      {item.model}
+                                    </code>
+                                  </>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-fg-3">原配置保存卡片</div>
+                          <div className="truncate font-medium text-fg-1">
+                            {formatOriginalCardSummary(group)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </SettingsCard>
+              </SettingsBlock>
+            )}
+
+            {report.skipped && report.skipped.length > 0 && (
+              <SettingsBlock title="未自动切换的工具">
+                <SettingsCard>
+                  {report.skipped.map((skipped) => (
+                    <SettingsRow
+                      key={skipped.app}
+                      label={
+                        <span className="inline-flex items-center gap-2">
+                          <AppGlyph
+                            app={skipped.app}
+                            size={16}
+                            badgeClassName="bg-surface"
+                          />
+                          <span>{toolNames[skipped.app]}</span>
+                        </span>
+                      }
+                      description={skipped.reason}
+                    />
+                  ))}
+                </SettingsCard>
+              </SettingsBlock>
+            )}
+          </>
+        ) : fallbackLines && fallbackLines.length > 0 ? (
+          <>
+            <Notice
+              tone="warning"
+              title="配置生效前，请完全退出并重开已接入的工具"
+            />
+            <SettingsBlock title="首次自动配置明细">
+              <SettingsCard>
+                {fallbackLines.map((line, index) => (
+                  <div key={index} className="px-4 py-3 text-body text-fg-1">
+                    {line}
+                  </div>
+                ))}
+              </SettingsCard>
+            </SettingsBlock>
+          </>
+        ) : null}
+      </div>
+
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          variant="solid"
+          size="regular"
+          onClick={onContinue}
+        >
+          完成，进入米团账号
+        </Button>
+      </div>
+    </SettingsBody>
+  );
+}

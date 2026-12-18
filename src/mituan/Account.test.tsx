@@ -1,46 +1,61 @@
 import {
+  act,
+  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
-  cleanup,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { Account, Usage } from "./Account";
-import { canConnect } from "./policy";
 import { APP_IDS } from "@/config/appSpecs";
 import { orderAppIds } from "@/config/appConfig";
+import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import { resolveRequestLogColumns } from "@/components/usage/requestLogColumns";
+import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";
+import zh from "@/i18n/locales/zh.json";
+import { parseView } from "@/lib/navigation";
+import { Account, Usage } from "./Account";
+import { canConnect, managed, matchesPoolCardId, protectCard } from "./policy";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const mock = vi.mocked(invoke);
+
+const updateCheck = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/updater", () => ({
+  checkForUpdate: updateCheck,
+  UPDATE_READY_EVENT: "offline",
+}));
+
 const sample = {
   plan_id: "27",
   pool_type: "claude",
   authorized: true,
   title: "MiniMax",
+  status: "active",
   total_quota: 1234,
   used_quota: 23,
   allowed_models: ["MiniMax-M4"],
 };
-function mount(view = <Account />) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      {view}
-    </QueryClientProvider>,
+
+function mount(view = <Account />, client = new QueryClient()) {
+  return render(
+    <QueryClientProvider client={client}>{view}</QueryClientProvider>,
   );
 }
+
 afterEach(() => {
   cleanup();
   mock.mockReset();
 });
+
 it("limits navigation and installation to approved tools even with saved order", () => {
   expect([...APP_IDS].sort()).toEqual(["claude", "codex", "opencode"]);
   expect(orderAppIds(["gemini", "codex"])).not.toContain("gemini");
   expect(resolveRequestLogColumns({ cost: true })).not.toContain("cost");
 });
+
 it("allows five direct combinations and restricts proxy modes to two tools", () => {
   for (const kind of ["gpt", "claude"])
     for (const app of ["codex", "claude", "opencode"]) {
@@ -51,7 +66,14 @@ it("allows five direct combinations and restricts proxy modes to two tools", () 
         expect(canConnect(app, kind, mode)).toBe(app !== "opencode");
     }
   expect(canConnect("gemini", "gpt", "direct")).toBe(false);
+  expect(
+    matchesPoolCardId("mituan-device-4-codex-gpt-17", "codex", "gpt", "17"),
+  ).toBe(true);
+  expect(
+    matchesPoolCardId("mituan-device-x-codex-gpt-17", "codex", "gpt", "17"),
+  ).toBe(false);
 });
+
 it("UI leaves first login setup to the host and submits the displayed plan and list on manual add", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_out" })
@@ -61,18 +83,18 @@ it("UI leaves first login setup to the host and submits the displayed plan and l
     .mockResolvedValueOnce(null)
     .mockResolvedValueOnce(true);
   mount();
-  fireEvent.change(await screen.findByPlaceholderText("用户名或邮箱"), {
+  fireEvent.change(await screen.findByLabelText("账号"), {
     target: { value: "test" },
   });
-  fireEvent.change(screen.getByPlaceholderText("密码"), {
+  fireEvent.change(screen.getByLabelText("密码"), {
     target: { value: "fake" },
   });
-  fireEvent.click(screen.getByText("登录米团"));
-  fireEvent.change(await screen.findByPlaceholderText("两步验证码"), {
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+  fireEvent.change(await screen.findByLabelText("两步验证码"), {
     target: { value: "123456" },
   });
-  fireEvent.click(screen.getByText("验证"));
-  const add = await screen.findByText(/添加或刷新 Codex/);
+  fireEvent.click(screen.getByRole("button", { name: "验证" }));
+  const add = await screen.findByRole("button", { name: /添加 Codex/ });
   expect(add.textContent).toContain("仅路由或聚合");
   expect(mock).toHaveBeenCalledTimes(4);
   fireEvent.click(add);
@@ -82,22 +104,126 @@ it("UI leaves first login setup to the host and submits the displayed plan and l
       args: { app: "codex", models: sample.allowed_models, plan: "27" },
     }),
   );
+  // 添加完成后切换为状态与次要刷新入口，不再重复显示添加按钮
+  expect(await screen.findByText("已添加卡片")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /添加 Codex/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /刷新 Codex/ })).toBeTruthy();
 });
-it("shows account ledger even when local results disagree", async () => {
+
+it("renders device tool connection statuses and differentiates active vs unadded tools", async () => {
+  const client = new QueryClient();
+  const claudeCardId = "mituan-device-4-claude-claude-27";
+  const codexCardId = "mituan-device-4-codex-claude-27";
+  client.setQueryData(["providers", "claude"], {
+    providers: {
+      [claudeCardId]: { id: claudeCardId, name: "米团 · MiniMax" },
+    },
+    currentProviderId: claudeCardId,
+  });
+  client.setQueryData(["providers", "claude", "mode"], {
+    mode: "direct",
+    attached: false,
+    routeProviderId: null,
+    directProviderId: claudeCardId,
+  });
+  client.setQueryData(["providers", "codex"], {
+    providers: {
+      [codexCardId]: { id: codexCardId, name: "米团 · MiniMax" },
+    },
+    currentProviderId: "",
+  });
+  client.setQueryData(["providers", "codex", "mode"], {
+    mode: "route",
+    attached: true,
+    routeProviderId: codexCardId,
+    directProviderId: "codex-official",
+  });
+
   mock
-    .mockResolvedValueOnce({ state: "signed_in" })
-    .mockResolvedValueOnce([sample])
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([sample]);
+  mount(<Account />, client);
+
+  expect(await screen.findByText("直连使用中")).toBeTruthy();
+  expect(screen.getByText("路由使用中")).toBeTruthy();
+  expect(screen.getByRole("meter", { name: /MiniMax 剩余额度/ })).toBeTruthy();
+  // 已接入的两个工具只展示状态 + 次要刷新，未接入的 OpenCode 展示添加按钮
+  expect(screen.queryByRole("button", { name: /添加 Claude Code/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /添加 Codex/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /添加 OpenCode/ })).toBeTruthy();
+});
+
+it("translates raw backend and runtime login failures into member-friendly notices", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_out" })
+    .mockRejectedValueOnce("服务器拒绝：验证未通过，请检查输入或重新登录")
+    .mockRejectedValueOnce(
+      new Error("InvokeError: http://127.0.0.1/api/user/login stack panicked"),
+    );
+  mount();
+  fireEvent.change(await screen.findByLabelText("账号"), {
+    target: { value: "member" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "wrong" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+  const firstAlert = await screen.findByRole("alert");
+  expect(firstAlert).toHaveTextContent("账号或密码不正确");
+  expect(firstAlert).not.toHaveTextContent("服务器拒绝");
+
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "retry" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+  const secondAlert = await screen.findByRole("alert");
+  expect(secondAlert).toHaveTextContent("登录未成功");
+  expect(secondAlert).not.toHaveTextContent("InvokeError");
+  expect(secondAlert).not.toHaveTextContent("/api/user/login");
+});
+
+it("shows explicit offline, account-disabled and empty-pools states", async () => {
+  mock.mockResolvedValueOnce({ state: "offline" });
+  const view1 = mount();
+  expect(await screen.findByText("暂时无法连接米团")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /重新连接/ })).toBeTruthy();
+  view1.unmount();
+
+  mock.mockResolvedValueOnce({ state: "account_disabled" });
+  const view2 = mount();
+  expect(await screen.findByText("当前账号已停用")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "退出米团账号" })).toBeTruthy();
+  view2.unmount();
+
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "empty_user" })
+    .mockResolvedValueOnce([]);
+  mount();
+  expect(await screen.findByText("暂无可用号池")).toBeTruthy();
+});
+
+it("shows account ledger blocks, empty state and read-failure state cleanly", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([
+      { ...sample, remaining_quota: 100, remaining_percent: 10 },
+    ])
     .mockResolvedValueOnce({
       used_quota: 236120,
+      total_quota: 500000,
       models: [{ model: "MiniMax-M4", count: 3, quota: 236120 }],
-      days: [],
+      days: [{ start: 1797465600, quota: 236120 }],
     });
-  mount(
+  const first = mount(
     <Usage>
       <span>local-only</span>
     </Usage>,
   );
   expect((await screen.findAllByText(/236,120/)).length).toBeGreaterThan(0);
+  expect(screen.getByText("263,880")).toBeTruthy();
+  expect(screen.getByText("账本总额")).toBeTruthy();
+  expect(screen.getByRole("table", { name: "按模型扣费明细" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "按天扣费明细" })).toBeTruthy();
   expect(screen.queryByText("local-only")).toBeNull();
   expect(mock).toHaveBeenLastCalledWith("mituan_account", {
     action: "usage",
@@ -105,7 +231,35 @@ it("shows account ledger even when local results disagree", async () => {
   });
   fireEvent.click(screen.getByText("本机统计"));
   expect(screen.getByText("local-only")).toBeTruthy();
+  first.unmount();
+
+  // 空账本状态
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([{ ...sample, used_quota: 0, total_quota: 500000 }])
+    .mockResolvedValueOnce({
+      used_quota: 0,
+      total_quota: 500000,
+      models: [],
+      days: [],
+    });
+  const second = mount(<Account billing />);
+  expect(await screen.findByText("本周期暂无扣费记录")).toBeTruthy();
+  second.unmount();
+
+  // 读取失败状态（不泄漏原始报错）
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([sample])
+    .mockRejectedValueOnce(
+      new Error("reqwest::Error timeout https://internal"),
+    );
+  mount(<Account billing />);
+  const errCard = await screen.findByRole("alert");
+  expect(errCard).toHaveTextContent("暂时无法连接米团服务");
+  expect(errCard).not.toHaveTextContent("reqwest");
 });
+
 it("keeps account on cleanup conflict", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_in", username: "member" })
@@ -120,7 +274,6 @@ it("keeps account on cleanup conflict", async () => {
   expect(mock).toHaveBeenCalledTimes(4);
 });
 
-import { managed, protectCard } from "./policy";
 it("protects managed card editing while retaining upstream mode actions", () => {
   const card = {
     chips: [],
@@ -140,16 +293,13 @@ it("protects managed card editing while retaining upstream mode actions", () => 
   expect(protectCard("manual", card)).toBe(card);
 });
 
-import { SESSION_APP_IDS } from "@/components/sessions/utils";
-import { parseView } from "@/lib/navigation";
-import zh from "@/i18n/locales/zh.json";
-
 it("keeps local sessions scoped to supported tools and names the local estimate", () => {
   expect(parseView("sessions")).toBe("sessions");
   expect([...SESSION_APP_IDS].sort()).toEqual(["claude", "codex", "opencode"]);
   expect(zh.usage.totalCost).toBe("按官方标价估算");
   expect(zh.usage.costLabel).toBe("按官方标价估算");
 });
+
 it.each([true, false])(
   "sends the confirmed device retirement preference %s",
   async (retire) => {
@@ -177,6 +327,7 @@ it.each([true, false])(
     );
   },
 );
+
 it("resets the opt-out on cancellation", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_in", username: "member" })
@@ -190,13 +341,6 @@ it("resets the opt-out on cancellation", async () => {
   expect(mock).toHaveBeenCalledTimes(2);
 });
 
-import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";
-import { act } from "@testing-library/react";
-const updateCheck = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/updater", () => ({
-  checkForUpdate: updateCheck,
-  UPDATE_READY_EVENT: "offline",
-}));
 it("does not start the upstream updater after mounting", async () => {
   vi.useFakeTimers();
   try {
@@ -292,39 +436,88 @@ it("sends Codex MiniMax to routing help and Claude GPT directly to switch", asyn
   }
 });
 
-it("shows first-login results even when the subsequent quota refresh fails", async () => {
+it("shows structured first-login auto_setup results even when the subsequent quota refresh fails", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_out" })
     .mockResolvedValueOnce({
       state: "signed_in",
-      setup: [
-        "Codex：已直连「米团 · GPT」，原配置在「原卡」。",
-        "Claude Code：正在路由或聚合，已保留当前模式。",
-      ],
+      username: "shen",
+      auto_setup: {
+        enabled: [
+          {
+            app: "codex",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-5.4",
+            mode: "direct",
+            mituan_card_name: "米团 · GPT",
+            original_card_name: "原卡",
+            original_card_id: "prior",
+            restart_required: true,
+          },
+          {
+            app: "opencode",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-5.4",
+            mode: "direct",
+            mituan_card_name: "米团 · GPT",
+            original_card_name: null,
+            original_card_id: null,
+            restart_required: true,
+          },
+        ],
+        skipped: [
+          {
+            app: "claude",
+            reason:
+              "正在路由或聚合，已保留当前模式。请到工具页核对后手动选择。",
+          },
+        ],
+        restart_tools: ["codex", "opencode"],
+      },
     })
     .mockResolvedValueOnce(true)
-    .mockRejectedValueOnce("刷新失败");
+    .mockRejectedValueOnce("网络错误：刷新失败");
   mount();
-  expect(await screen.findByText("第一次使用")).toBeTruthy();
-  fireEvent.submit(screen.getByText("登录米团").closest("form")!);
-  expect(await screen.findByRole("alert")).toHaveTextContent("刷新失败");
-  expect(screen.getByRole("status")).toHaveTextContent("原配置在「原卡」");
-  expect(screen.getByRole("status")).toHaveTextContent("已保留当前模式");
-  expect(screen.getByRole("status")).toHaveTextContent("重开");
+  fireEvent.change(await screen.findByLabelText("账号"), {
+    target: { value: "shen" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "secret" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "暂时无法连接米团服务",
+  );
+  const statusRegion = screen.getByRole("status");
+  expect(statusRegion).toHaveTextContent("米团 · GPT");
+  expect(statusRegion).toHaveTextContent("保存在「原卡」卡片");
+  expect(statusRegion).toHaveTextContent("正在路由或聚合，已保留当前模式");
+  expect(statusRegion).toHaveTextContent("请完全退出并重启 Codex、OpenCode");
   expect(mock.mock.calls.map((c) => c[0])).toEqual([
     "mituan_account",
     "mituan_account",
     "update_tray_menu",
     "mituan_account",
   ]);
+
+  fireEvent.click(screen.getByRole("button", { name: "完成，进入米团账号" }));
+  expect(screen.queryByText("登录成功，已完成首次自动加载")).toBeNull();
 });
+
 it("restoration does not start provisioning", async () => {
   mock
-    .mockResolvedValueOnce({ state: "signed_in" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
     .mockResolvedValueOnce([sample]);
   mount();
-  expect(await screen.findByText(/添加或刷新 Claude Code/)).toBeTruthy();
-  expect(screen.queryByText(/首次加载结果/)).toBeNull();
+  expect(
+    await screen.findByRole("button", { name: /添加 Claude Code/ }),
+  ).toBeTruthy();
+  expect(screen.queryByText(/首次自动加载/)).toBeNull();
   expect(
     mock.mock.calls.map((c) => (c[1] as { action: string }).action),
   ).toEqual(["restore", "pools"]);
