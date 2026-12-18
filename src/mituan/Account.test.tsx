@@ -1,3 +1,4 @@
+import ReactDOMClient, { type Root } from "react-dom/client";
 import {
   act,
   cleanup,
@@ -9,13 +10,19 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import MituanApp from "@/App";
+import { ThemeProvider } from "@/components/theme-provider";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { APP_IDS } from "@/config/appSpecs";
 import { orderAppIds } from "@/config/appConfig";
 import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import { resolveRequestLogColumns } from "@/components/usage/requestLogColumns";
 import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";
+import i18n from "@/i18n";
 import zh from "@/i18n/locales/zh.json";
+import { settingsApi } from "@/lib/api/settings";
 import { parseView } from "@/lib/navigation";
+import { queryClient } from "@/lib/query/queryClient";
 import {
   formatDetailQuota,
   formatSummaryQuota,
@@ -24,10 +31,51 @@ import {
 } from "./currency";
 import { formatMituanError } from "./errors";
 import { Account, AuthGate, OfflineBanner, Usage } from "./Account";
+import { resetGateReadyForTest } from "./AuthGate";
 import { canConnect, managed, matchesPoolCardId, protectCard } from "./policy";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  isTauri: () => false,
+}));
 const mock = vi.mocked(invoke);
+
+const eventListeners = vi.hoisted(
+  () => new Map<string, Set<(event: { payload: unknown }) => void>>(),
+);
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(
+    async (event: string, cb: (event: { payload: unknown }) => void) => {
+      let bucket = eventListeners.get(event);
+      if (!bucket) {
+        bucket = new Set();
+        eventListeners.set(event, bucket);
+      }
+      bucket.add(cb);
+      return () => {
+        bucket?.delete(cb);
+      };
+    },
+  ),
+}));
+
+function emitTauriEvent(event: string, payload: unknown = null) {
+  for (const listener of [...(eventListeners.get(event) ?? [])]) {
+    listener({ payload });
+  }
+}
+
+const setDecorationsMock = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    setDecorations: setDecorationsMock,
+    isMaximized: vi.fn(async () => false),
+    onResized: vi.fn(async () => () => {}),
+    minimize: vi.fn(async () => undefined),
+    toggleMaximize: vi.fn(async () => undefined),
+    close: vi.fn(async () => undefined),
+  }),
+}));
 
 const updateCheck = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/updater", () => ({
@@ -55,6 +103,9 @@ function mount(view = <Account />, client = new QueryClient()) {
 afterEach(() => {
   cleanup();
   mock.mockReset();
+  eventListeners.clear();
+  setDecorationsMock.mockClear();
+  resetGateReadyForTest();
 });
 
 it("limits navigation and installation to approved tools even with saved order", () => {
@@ -861,8 +912,7 @@ it("gates the entire window during restore, login, 2FA and full-window auto-setu
         skipped: [],
         restart_tools: ["codex"],
       },
-    })
-    .mockResolvedValueOnce(true);
+    });
 
   mount(
     <AuthGate>
@@ -908,17 +958,17 @@ it("gates the entire window during restore, login, 2FA and full-window auto-setu
   expect(await screen.findByText("登录成功，已完成首次自动加载")).toBeTruthy();
   expect(screen.queryByTestId("main-shell")).toBeNull();
 
-  // 点击「完成」后进入带侧栏的主界面
+  // 点击「完成」后进入带侧栏的主界面，且门禁全程未调用任何业务命令
   fireEvent.click(screen.getByRole("button", { name: "完成" }));
   expect(screen.getByTestId("main-shell")).toBeTruthy();
+  expect(mock.mock.calls.every((c) => c[0] === "mituan_account")).toBe(true);
 });
 
 it("keeps expired and disabled accounts on full-window gate with local-only restore logout", async () => {
   for (const state of ["expired", "account_disabled"] as const) {
     mock
       .mockResolvedValueOnce({ state })
-      .mockResolvedValueOnce({ remote: "no_session" })
-      .mockResolvedValueOnce(true);
+      .mockResolvedValueOnce({ remote: "no_session" });
 
     const view = mount(
       <AuthGate>
@@ -931,6 +981,13 @@ it("keeps expired and disabled accounts on full-window gate with local-only rest
         state === "expired" ? "登录会话已过期" : "当前账号已停用",
       ),
     ).toBeTruthy();
+    if (state === "expired") {
+      expect(
+        screen.getByText(
+          /本机退出后设备令牌仍然有效，需要停用请重新登录后再退出，或到网页端撤销/,
+        ),
+      ).toBeTruthy();
+    }
     expect(screen.queryByTestId("main-shell")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "退出并恢复原配置" }));
@@ -942,6 +999,7 @@ it("keeps expired and disabled accounts on full-window gate with local-only rest
     );
     expect(await screen.findByText("登录米团账号")).toBeTruthy();
     expect(screen.queryByTestId("main-shell")).toBeNull();
+    expect(mock.mock.calls.every((c) => c[0] === "mituan_account")).toBe(true);
 
     view.unmount();
     mock.mockReset();
@@ -953,8 +1011,7 @@ it("lets existing offline sessions into main UI with top offline banner and retu
     .mockResolvedValueOnce({ state: "offline" })
     .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
     .mockResolvedValueOnce([sample])
-    .mockResolvedValueOnce({ remote: "confirmed" })
-    .mockResolvedValueOnce(true);
+    .mockResolvedValueOnce({ remote: "confirmed" });
 
   mount(
     <AuthGate>
@@ -979,4 +1036,381 @@ it("lets existing offline sessions into main UI with top offline banner and retu
   fireEvent.click(screen.getByRole("button", { name: "确认退出" }));
   expect(await screen.findByText("登录米团账号")).toBeTruthy();
   expect(screen.queryByTestId("main-shell")).toBeNull();
+});
+
+it("returns to the full-window login page and closes open dialogs when mituan-session-locked fires on the provider page", async () => {
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+
+  try {
+    localStorage.setItem("cc-switch-last-app", "claude");
+    localStorage.setItem("cc-switch-last-view", "providers");
+
+    mock.mockImplementation(async (cmd, payload) => {
+      if (cmd === "mituan_account") {
+        const action = (payload as { action?: string } | undefined)?.action;
+        if (action === "restore") {
+          return { state: "signed_in", username: "shen" };
+        }
+        return [];
+      }
+      switch (cmd) {
+        case "get_providers":
+          return {
+            "custom-1": {
+              id: "custom-1",
+              name: "个人测试供应商",
+              settingsConfig: { env: {} },
+              category: "custom",
+            },
+          };
+        case "get_current_provider":
+          return "custom-1";
+        case "get_app_mode":
+          return {
+            mode: "direct",
+            attached: false,
+            routeProviderId: null,
+            directProviderId: "custom-1",
+          };
+        case "get_proxy_status":
+          return {
+            running: false,
+            address: "127.0.0.1",
+            port: 15721,
+            active_connections: 0,
+            total_requests: 0,
+            success_requests: 0,
+            failed_requests: 0,
+            success_rate: 0,
+            uptime_seconds: 0,
+            current_provider: null,
+            current_provider_id: null,
+            listen_address: "127.0.0.1",
+            listen_port: 15721,
+            takeover_active: false,
+            targets: [],
+          };
+        case "get_proxy_takeover_status":
+          return { claude: false, codex: false, opencode: false };
+        case "get_settings":
+          return {
+            language: "zh",
+            visibleApps: { claude: true, codex: true, opencode: true },
+          };
+        case "get_auto_failover_enabled":
+        case "get_migration_result":
+          return false;
+        case "get_proxy_stack":
+        case "get_failover_queue":
+        case "check_env_conflicts":
+        case "get_unreadable_providers":
+        case "get_unreadable_mcp_servers":
+        case "list_profiles":
+        case "list_custom_icons":
+        case "get_opencode_live_provider_ids":
+          return [];
+        default:
+          return null;
+      }
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider defaultTheme="light" storageKey="cc-switch-theme-test">
+          <UpdateProvider>
+            <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+              <MituanApp />
+            </TooltipProvider>
+          </UpdateProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    // 确认当前停在供应商页并渲染了供应商卡片
+    expect(
+      await screen.findByRole("heading", { name: "个人测试供应商" }),
+    ).toBeTruthy();
+
+    // 在供应商页打开模态对话框（OpenTerminalDialog）
+    const terminalIcon = document.querySelector(".lucide-square-terminal");
+    const terminalBtn = terminalIcon?.closest("button");
+    expect(terminalBtn).toBeTruthy();
+    fireEvent.click(terminalBtn!);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+
+    // 不经过任何账号请求返回 UNAUTHORIZED，直接收到后端的 mituan-session-locked 事件
+    act(() => {
+      emitTauriEvent("mituan-session-locked");
+    });
+
+    // 立即关闭仍打开的对话框，卸载供应商页并回到整窗登录页
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(screen.queryByText("个人测试供应商")).toBeNull();
+    expect(screen.getByLabelText("账号")).toBeTruthy();
+    expect(screen.getByLabelText("密码")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "登录米团" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "退出并恢复原配置" }),
+    ).toBeTruthy();
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
+
+it("does not invoke get_settings or business commands while locked and uses Linux system default decorations", async () => {
+  const originalPlatform = navigator.platform;
+  const originalUserAgent = navigator.userAgent;
+  Object.defineProperty(window, "__TAURI_INTERNALS__", {
+    value: {},
+    configurable: true,
+  });
+  Object.defineProperty(navigator, "platform", {
+    value: "Linux x86_64",
+    configurable: true,
+  });
+  Object.defineProperty(navigator, "userAgent", {
+    value: "Mozilla/5.0 (X11; Linux x86_64)",
+    configurable: true,
+  });
+
+  try {
+    mock.mockImplementation(async (cmd, payload) => {
+      if (cmd === "mituan_account") {
+        const action = (payload as { action?: string } | undefined)?.action;
+        if (action === "restore") {
+          return { state: "signed_out" };
+        }
+      }
+      return null;
+    });
+
+    mount(
+      <AuthGate>
+        <div data-testid="main-shell">主界面</div>
+      </AuthGate>,
+    );
+
+    expect(await screen.findByText("登录米团账号")).toBeTruthy();
+
+    // 门禁锁定期间：不调用 get_settings、update_tray_menu 等任何业务命令
+    expect(mock.mock.calls.map((c) => c[0])).toEqual(["mituan_account"]);
+
+    // Linux 下读不到设置时按系统默认启用原生窗口装饰
+    expect(setDecorationsMock).toHaveBeenCalledWith(true);
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    Object.defineProperty(navigator, "platform", {
+      value: originalPlatform,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, "userAgent", {
+      value: originalUserAgent,
+      configurable: true,
+    });
+  }
+});
+
+it("delays main.tsx startup settings read and pricing sync until first gate release, sends each once, and does not repeat on re-login", async () => {
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+
+  const rootEl = document.createElement("div");
+  rootEl.id = "root";
+  document.body.appendChild(rootEl);
+
+  let createdRoot: Root | null = null;
+  const origCreateRoot = ReactDOMClient.createRoot.bind(ReactDOMClient);
+  const createRootSpy = vi
+    .spyOn(ReactDOMClient, "createRoot")
+    .mockImplementation((container, options) => {
+      const root = origCreateRoot(container, options);
+      createdRoot = root;
+      return root;
+    });
+
+  try {
+    queryClient.clear();
+    localStorage.setItem("cc-switch-last-app", "claude");
+    localStorage.setItem("cc-switch-last-view", "providers");
+    await i18n.changeLanguage("en");
+
+    mock.mockImplementation(async (cmd, payload) => {
+      if (cmd === "mituan_account") {
+        const action = (payload as { action?: string } | undefined)?.action;
+        if (action === "restore") {
+          return { state: "signed_out" };
+        }
+        if (action === "login") {
+          return { state: "signed_in", username: "shen" };
+        }
+        return [];
+      }
+      switch (cmd) {
+        case "get_settings":
+          return {
+            language: "zh",
+            visibleApps: { claude: true, codex: true, opencode: true },
+          };
+        case "get_models_dev_sync_config":
+          return {
+            configPath: "/tmp/model-pricing.json",
+            config: {
+              source: "models.dev",
+              autoSyncEnabled: false,
+              includeCommonModels: true,
+              selectedModelKeys: [],
+              excludedCommonModelKeys: [],
+              lastSyncAt: null,
+              lastSyncError: null,
+            },
+          };
+        case "get_providers":
+          return {
+            "custom-1": {
+              id: "custom-1",
+              name: "个人测试供应商",
+              settingsConfig: { env: {} },
+              category: "custom",
+            },
+          };
+        case "get_current_provider":
+          return "custom-1";
+        case "get_app_mode":
+          return {
+            mode: "direct",
+            attached: false,
+            routeProviderId: null,
+            directProviderId: "custom-1",
+          };
+        case "get_proxy_status":
+          return {
+            running: false,
+            address: "127.0.0.1",
+            port: 15721,
+            active_connections: 0,
+            total_requests: 0,
+            success_requests: 0,
+            failed_requests: 0,
+            success_rate: 0,
+            uptime_seconds: 0,
+            current_provider: null,
+            current_provider_id: null,
+            listen_address: "127.0.0.1",
+            listen_port: 15721,
+            takeover_active: false,
+            targets: [],
+          };
+        case "get_proxy_takeover_status":
+          return { claude: false, codex: false, opencode: false };
+        case "get_auto_failover_enabled":
+        case "get_migration_result":
+          return false;
+        case "get_proxy_stack":
+        case "get_failover_queue":
+        case "check_env_conflicts":
+        case "get_unreadable_providers":
+        case "get_unreadable_mcp_servers":
+        case "list_profiles":
+        case "list_custom_icons":
+        case "get_opencode_live_provider_ids":
+          return [];
+        default:
+          return null;
+      }
+    });
+
+    const countCmd = (name: string) =>
+      mock.mock.calls.filter((callArgs) => callArgs[0] === name).length;
+
+    await import("@/main");
+
+    // 1. 登录前：整窗登录页已就绪，启动设置读取与模型价格配置读取均未发出（0 次）
+    expect(
+      await screen.findByRole("heading", { name: "登录米团账号" }),
+    ).toBeTruthy();
+    expect(countCmd("get_settings")).toBe(0);
+    expect(countCmd("get_models_dev_sync_config")).toBe(0);
+    expect(i18n.language).toBe("en");
+
+    // 2. 登录放行后：两项启动调用各发出 1 次，界面语言校正为 zh
+    fireEvent.change(screen.getByLabelText("账号"), {
+      target: { value: "shen" },
+    });
+    fireEvent.change(screen.getByLabelText("密码"), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "个人测试供应商" }),
+    ).toBeTruthy();
+    await waitFor(() => {
+      expect(countCmd("get_settings")).toBe(1);
+      expect(countCmd("get_models_dev_sync_config")).toBe(1);
+      expect(i18n.language).toBe("zh");
+    });
+
+    // 3. 语言校正只做这一次，不挂在每次 settingsApi.get() 上
+    await i18n.changeLanguage("en");
+    await settingsApi.get();
+    expect(countCmd("get_settings")).toBe(2);
+    expect(i18n.language).toBe("en");
+
+    // 4. 会话再次被锁定后重新登录：不重复触发启动同步
+    queryClient.clear();
+    act(() => {
+      emitTauriEvent("mituan-session-locked");
+    });
+    expect(
+      await screen.findByRole("heading", { name: "登录会话已过期" }),
+    ).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("账号"), {
+      target: { value: "shen" },
+    });
+    fireEvent.change(screen.getByLabelText("密码"), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "个人测试供应商" }),
+    ).toBeTruthy();
+    expect(countCmd("get_models_dev_sync_config")).toBe(1);
+    expect(i18n.language).toBe("en");
+  } finally {
+    act(() => {
+      createdRoot?.unmount();
+    });
+    createRootSpy.mockRestore();
+    rootEl.remove();
+    queryClient.clear();
+    window.matchMedia = originalMatchMedia;
+    await i18n.changeLanguage("zh");
+  }
 });

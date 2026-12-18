@@ -220,7 +220,7 @@ export function LoginCard({
             <form className="space-y-4" onSubmit={handleCredentialsSubmit}>
               {isExpired && (
                 <Notice tone="warning" title="请重新验证登录身份">
-                  使用原米团账号登录后即可继续使用；如需切换其他账号或停用米团，请先退出并恢复本机原有配置。
+                  使用原米团账号登录后即可继续使用；也可点击下方「退出并恢复原配置」。本机退出后设备令牌仍然有效，需要停用请重新登录后再退出，或到网页端撤销。
                 </Notice>
               )}
               <div className="space-y-1.5">

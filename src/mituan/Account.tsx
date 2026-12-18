@@ -13,7 +13,7 @@ import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE } from "@/lib/platform";
 import { AccountSignedInView } from "./AccountSignedInView";
-import { AuthGate, OfflineBanner, useMituanAuth } from "./AuthGate";
+import { AuthGate, gateReady, OfflineBanner, useMituanAuth } from "./AuthGate";
 import { AutoSetupResultView } from "./AutoSetupResultView";
 import {
   formatMituanError,
@@ -33,7 +33,7 @@ import type {
 } from "./types";
 import { useDeviceToolConnections } from "./useDeviceToolConnections";
 
-export { AuthGate, OfflineBanner };
+export { AuthGate, gateReady, OfflineBanner };
 
 function call<T>(action: string, args: Record<string, unknown> = {}) {
   return invoke<T>("mituan_account", { action, args });
@@ -99,7 +99,7 @@ export function Account({
     const code = (err as { code?: unknown }).code;
     if (code === "ACCOUNT_DISABLED") {
       auth.setSession({ state: "account_disabled" });
-    } else if (code === "UNAUTHORIZED") {
+    } else if (code === "UNAUTHORIZED" || code === "SESSION_CHANGED") {
       auth.setSession({ state: "expired" });
     }
   };
@@ -338,11 +338,21 @@ export function Account({
     }
   };
 
-  const handleLogout = () =>
-    runTask("logout", async () => {
-      const receipt = await call<LogoutResult>("logout", {
-        disableTokens,
-      }).finally(refreshCards);
+  const handleLogout = () => {
+    auth?.setLoggingOut(true);
+    return runTask("logout", async () => {
+      let receipt: LogoutResult;
+      try {
+        receipt = await call<LogoutResult>("logout", {
+          disableTokens,
+        });
+      } catch (err) {
+        await refreshCards();
+        throw err;
+      }
+      if (!auth) {
+        await refreshCards();
+      }
       const nextNotice =
         receipt.remote === "unconfirmed"
           ? "本机已退出并恢复原配置。服务器尚未确认会话注销，请到网页登录设备里核对会话。"
@@ -350,15 +360,30 @@ export function Account({
             ? "已退出米团账号，本机绑定的设备令牌均已停用。"
             : "已退出米团账号，未要求停用设备令牌。请妥善保管旧备份。";
       finishSignOut(nextNotice);
+    }).finally(() => {
+      auth?.setLoggingOut(false);
     });
+  };
 
-  const handleLocalRestoreLogout = () =>
-    runTask("logout", async () => {
-      await call<LogoutResult>("logout", {
-        disableTokens: false,
-      }).finally(refreshCards);
+  const handleLocalRestoreLogout = () => {
+    auth?.setLoggingOut(true);
+    return runTask("logout", async () => {
+      try {
+        await call<LogoutResult>("logout", {
+          disableTokens: false,
+        });
+      } catch (err) {
+        await refreshCards();
+        throw err;
+      }
+      if (!auth) {
+        await refreshCards();
+      }
       finishSignOut("已退出当前账号，并在本机切回原有工具配置。");
+    }).finally(() => {
+      auth?.setLoggingOut(false);
     });
+  };
 
   if (billing) {
     return (

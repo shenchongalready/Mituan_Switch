@@ -1,3 +1,4 @@
+import { gateReady } from "@/mituan/Account"; // MITUAN
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -137,8 +138,9 @@ async function bootstrap() {
 
   // 首屏语言来自 localStorage 缓存；拿到后端保存的语言后再校正一次。
   // 与 useSettingsQuery 共用 ["settings"] 缓存，进设置页不会重复拉取。
-  void queryClient
-    .fetchQuery({ queryKey: ["settings"], queryFn: () => settingsApi.get() })
+  const opts = { queryKey: ["settings"], queryFn: settingsApi.get }; // MITUAN
+  void gateReady() // MITUAN
+    .then(() => queryClient.fetchQuery(opts)) // MITUAN
     .then((settings) => syncLanguageFromSettings(settings.language))
     .catch((error) => reportFrontendError("startup_language_sync", error));
 
@@ -163,6 +165,7 @@ async function bootstrap() {
     </React.StrictMode>,
   );
 
+  await gateReady(); // MITUAN
   void syncModelsDevPricingOnStartup()
     .then((result) => {
       if (!result.skipped) {

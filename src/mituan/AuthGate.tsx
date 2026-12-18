@@ -4,22 +4,21 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { WindowControlsContext } from "@/components/shell/AppPageHeader";
 import { WindowControls } from "@/components/shell/WindowControls";
 import { Button } from "@/components/ui/button";
-import {
-  DRAG_REGION_ATTR,
-  DRAG_REGION_STYLE,
-  isLinux,
-  isWindows,
-} from "@/lib/platform";
+import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isWindows } from "@/lib/platform";
+import { toast } from "@/lib/toast";
+import { discardUnsavedChanges } from "@/lib/unsavedChanges";
 import { AutoSetupResultView } from "./AutoSetupResultView";
 import {
   formatMituanError,
@@ -31,6 +30,30 @@ import type { AutoSetupReport, LogoutResult, Session } from "./types";
 
 function hasTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+let resolveGateReady!: () => void;
+let gateReleasedOnce = false;
+let gateReadyPromise = new Promise<void>((resolve) => {
+  resolveGateReady = resolve;
+});
+
+function markGateReady(): void {
+  if (gateReleasedOnce) return;
+  gateReleasedOnce = true;
+  resolveGateReady();
+}
+
+/** 门禁首次放行进入主界面后兑现一次；后续会话重锁再登录不会重复触发。 */
+export function gateReady(): Promise<void> {
+  return gateReadyPromise;
+}
+
+export function resetGateReadyForTest(): void {
+  gateReleasedOnce = false;
+  gateReadyPromise = new Promise<void>((resolve) => {
+    resolveGateReady = resolve;
+  });
 }
 
 function call<T>(action: string, args: Record<string, unknown> = {}) {
@@ -48,6 +71,7 @@ export interface MituanAuthContextValue {
   busy: boolean;
   setSession: (next: Session) => void;
   reloadSession: () => Promise<Session | undefined>;
+  setLoggingOut: (active: boolean) => void;
   notifySignedOut: (notice?: string) => void;
 }
 
@@ -102,44 +126,82 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState("");
   const [autoSetupState, setAutoSetupState] =
     useState<GateAutoSetupState | null>(null);
-  const [linuxCustomControls, setLinuxCustomControls] = useState(false);
+  const logoutInFlightRef = useRef(false);
 
   const inTauri = hasTauriRuntime();
-  const useCustomWindowControls =
-    inTauri && (isWindows() || (isLinux() && linuxCustomControls));
+  // 门禁与登录页不调用 get_settings 等业务命令：Windows 使用应用内窗口按钮，macOS/Linux 使用系统默认标题栏
+  const useCustomWindowControls = inTauri && isWindows();
 
-  const canEnterMain =
-    !autoSetupState &&
-    (session?.state === "signed_in" || session?.state === "offline");
+  const isBackendUnlocked =
+    session?.state === "signed_in" || session?.state === "offline";
+  const canEnterMain = !autoSetupState && isBackendUnlocked;
+
+  useEffect(() => {
+    if (canEnterMain) {
+      markGateReady();
+    }
+  }, [canEnterMain]);
 
   useEffect(() => {
     if (!inTauri || canEnterMain) return;
-    let active = true;
+    void getCurrentWindow()
+      .setDecorations(!useCustomWindowControls)
+      .catch(() => undefined);
+  }, [inTauri, canEnterMain, useCustomWindowControls]);
+
+  const setLoggingOut = useCallback((active: boolean) => {
+    logoutInFlightRef.current = active;
+  }, []);
+
+  const handleSessionLocked = useCallback(() => {
+    discardUnsavedChanges();
+    toast.dismiss();
+    setAutoSetupState(null);
+    setError(null);
+    setBusy(false);
+    const explicitLogout = logoutInFlightRef.current;
+    setSession((prev) => {
+      if (explicitLogout) {
+        return { state: "signed_out" };
+      }
+      if (prev && prev.state !== "signed_in" && prev.state !== "offline") {
+        return prev;
+      }
+      return prev ? { state: "expired" } : { state: "signed_out" };
+    });
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
     void (async () => {
       try {
-        let shouldUseControls = isWindows();
-        if (isLinux()) {
-          const settings = await invoke<{ useAppWindowControls?: boolean }>(
-            "get_settings",
-          ).catch(() => null);
-          shouldUseControls = Boolean(settings?.useAppWindowControls);
-          if (active) setLinuxCustomControls(shouldUseControls);
+        const off = await listen("mituan-session-locked", () => {
+          if (!disposed) {
+            handleSessionLocked();
+          }
+        });
+        if (disposed) {
+          off();
+        } else {
+          unlisten = off;
         }
-        await getCurrentWindow().setDecorations(!shouldUseControls);
       } catch {
-        // ignore window decoration sync errors outside native window
+        // ignore outside Tauri event runtime
       }
     })();
-    return () => {
-      active = false;
-    };
-  }, [inTauri, canEnterMain]);
 
-  const refreshCards = useCallback(async () => {
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [handleSessionLocked]);
+
+  const invalidateProviderCaches = useCallback(async () => {
     await Promise.all([
       cache.invalidateQueries({ queryKey: ["providers"] }),
       cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
-      invoke("update_tray_menu").catch(() => false),
     ]);
   }, [cache]);
 
@@ -194,7 +256,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           setAutoSetupState(null);
         }
         setSession(next);
-        await refreshCards();
+        await invalidateProviderCaches();
         return;
       }
       setSession(next);
@@ -226,23 +288,28 @@ export function AuthGate({ children }: { children: ReactNode }) {
         report: next.auto_setup,
         fallbackLines: next.setup,
       });
-      await refreshCards();
+      await invalidateProviderCaches();
     });
   };
 
   const handleLocalRestoreLogout = () => {
+    logoutInFlightRef.current = true;
     void runTask("logout", async () => {
       await call<LogoutResult>("logout", {
         disableTokens: false,
-      }).finally(refreshCards);
+      });
       setAutoSetupState(null);
       setSession({ state: "signed_out" });
       cache.clear();
       setNotice("已退出当前账号，并在本机切回原有工具配置。");
+    }).finally(() => {
+      logoutInFlightRef.current = false;
     });
   };
 
   const notifySignedOut = useCallback((nextNotice?: string) => {
+    discardUnsavedChanges();
+    toast.dismiss();
     setAutoSetupState(null);
     setError(null);
     setSession({ state: "signed_out" });
@@ -255,9 +322,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       busy,
       setSession,
       reloadSession,
+      setLoggingOut,
       notifySignedOut,
     }),
-    [session, busy, reloadSession, notifySignedOut],
+    [session, busy, reloadSession, setLoggingOut, notifySignedOut],
   );
 
   if (canEnterMain) {
