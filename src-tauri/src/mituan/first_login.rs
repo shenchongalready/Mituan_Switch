@@ -487,9 +487,10 @@ mod tests {
                 assert!(target.activate(&s, &mut report).is_err());
                 assert_eq!(std::fs::read(&path).unwrap(), before);
             } else {
-                target
+                let summary = target
                     .activate(&s, &mut report)
                     .unwrap_or_else(|e| panic!("{}: {e}", app.as_str()));
+                report.lines.push(summary);
                 if app == AppType::OpenCode {
                     let v = crate::opencode_config::read_opencode_config().unwrap();
                     assert_eq!(v["provider"].as_object().unwrap().len(), 2);
