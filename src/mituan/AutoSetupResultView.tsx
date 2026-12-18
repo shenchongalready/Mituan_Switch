@@ -99,7 +99,7 @@ export function AutoSetupResultView({
 }: AutoSetupResultViewProps) {
   const groupedEnabled = report ? groupEnabledByTool(report.enabled) : [];
   const noneEnabled = !!report && groupedEnabled.length === 0;
-  const canRetry = noneEnabled || !!report?.skipped?.length;
+  const canRetry = report?.skipped?.some((item) => item.retryable !== false);
   const StatusIcon = noneEnabled ? Info : CheckCircle2;
   const derivedRestartTools: MituanToolId[] = report
     ? report.restart_tools
@@ -144,7 +144,11 @@ export function AutoSetupResultView({
               </h2>
               <p className="mt-1 text-body text-fg-2">
                 {noneEnabled ? (
-                  "请先查看下方原因，处理后可以直接重试。"
+                  canRetry ? (
+                    "请先查看下方原因，处理后可以直接重试。"
+                  ) : (
+                    "原配置已保留，请按下方说明处理。"
+                  )
                 ) : (
                   <>
                     {username ? `账号 ${username} 已登录。` : "账号已登录。"}

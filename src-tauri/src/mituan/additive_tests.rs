@@ -36,11 +36,13 @@ fn isolated_native_cards() {
     let Some(case) = std::env::var_os("MITUAN_NATIVE_CASE") else {
         for case in [
             "existing",
+            "same_models",
             "fresh",
             "collision",
             "add_failure",
             "delete_failure",
             "external",
+            "external_rules",
             "refresh",
             "foreign",
             "changed",
@@ -97,6 +99,27 @@ fn isolated_native_cards() {
                 json!({"config":{"providerOrder":["new-provider"],"defaultModel":"mine","providerConfigRules":{"providerRules":[{"providerId":"new-provider","config":{"personalModelIds":["mine"]}}]}}})
             }
         };
+        let member = if case == "same_models" {
+            let mut same_models = cards(&a)[0].clone();
+            same_models.id = "local".into();
+            same_models.name = "Member".into();
+            same_models.settings_config =
+                json!({"name":"Member","models":{"gpt-6.3-astra":{},"MiniMax-M4":{}}});
+            s.db.save_provider(&a, &same_models).unwrap();
+            match a {
+                AppType::Qoder => {
+                    json!({"model":{"name":"local/gpt-6.3-astra"},"providers":{"local":{"displayName":"Member","models":[{"model":"gpt-6.3-astra"},{"model":"MiniMax-M4"}]}}})
+                }
+                AppType::Mcode => {
+                    json!({"defaultModel":"custom_provider:local/MiniMax-M4","provider":{"minimax":{"name":"MiniMax","models":{"MiniMax-M4":{}}}},"custom_provider":{"local":{"name":"Member","api":"openai-responses","models":{"gpt-6.3-astra":{},"MiniMax-M4":{}}}}})
+                }
+                _ => {
+                    json!({"config":{"providerOrder":["local"],"defaultModelSelection":{"providerId":"local","modelId":"gpt-6.3-astra"},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[{"providerId":"local","modelId":"MiniMax-M4","config":{"keep":true}}]},"providerConfigRules":{"providerRules":[{"providerId":"local","providerName":"Member","config":{"personalModelIds":["gpt-6.3-astra","MiniMax-M4"]}}]}}})
+                }
+            }
+        } else {
+            member
+        };
         if case != "fresh" {
             fs::write(&p, member.to_string()).unwrap();
         }
@@ -111,14 +134,23 @@ fn isolated_native_cards() {
             continue;
         }
         if case == "collision" {
-            for conflict in [
-                json!({"selected":"local/gpt-6.3-astra"}),
-                json!({"entry":{"name":rows[0].name}}),
-                json!({(rows[1].id.clone()):{}}),
+            for (id, name, expected) in [
+                (rows[0].id.to_uppercase(), "local".into(), &rows[0].id),
+                ("local".into(), format!(" {} ", rows[1].name), &rows[1].name),
             ] {
+                let conflict = match a {
+                    AppType::Qoder => json!({"providers":{(id):{"displayName": name}}}),
+                    AppType::Mcode => json!({"custom_provider":{(id):{"name": name}}}),
+                    _ => {
+                        json!({"config":{"providerConfigRules":{"providerRules":[{"providerId":id,"providerName":name,"config":{}}]}}})
+                    }
+                };
                 fs::write(&p, conflict.to_string()).unwrap();
-                assert!(Batch::preflight(&s, &a, &rows).is_err());
+                let message = Batch::preflight(&s, &a, &rows).err().unwrap();
+                assert!(message.contains(expected) && message.contains("请"));
             }
+            fs::write(&p, json!({"selected":"local/gpt-6.3-astra","entry":{"name":rows[0].name}, "misc":rows[0].id}).to_string()).unwrap();
+            assert!(Batch::preflight(&s, &a, &rows).is_ok());
             fs::write(&p, "{bad").unwrap();
             assert!(Batch::preflight(&s, &a, &rows).is_err());
             fs::write(&p, "{}").unwrap();
@@ -187,10 +219,19 @@ fn isolated_native_cards() {
                     "anthropic-messages"
                 }
             );
-            assert!(overlaps(
-                item,
-                &[if g { "gpt-6.3-astra" } else { "MiniMax-M4" }]
-            ));
+            let model = if g { "gpt-6.3-astra" } else { "MiniMax-M4" };
+            assert!(match a {
+                AppType::Qoder => item["models"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m["model"] == model),
+                AppType::Mcode => item["models"].get(model).is_some(),
+                _ => item["config"]["personalModelIds"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(model)),
+            });
             assert!(s.db.provider_exists(&row.id, &a).unwrap());
         }
         assert!(!s
@@ -204,10 +245,21 @@ fn isolated_native_cards() {
                 doc["model"]["name"],
                 if case == "fresh" {
                     "mituan-device-4-qoder-gpt-17/gpt-6.3-astra"
+                } else if case == "same_models" {
+                    "local/gpt-6.3-astra"
                 } else {
                     "local/mine"
                 }
             );
+        }
+        if case == "same_models" {
+            let member = &original.iter().find(|(app, _, _)| *app == a).unwrap().2;
+            assert_eq!(doc["defaultModel"], member["defaultModel"]);
+            assert_eq!(
+                doc["config"]["defaultModelSelection"],
+                member["config"]["defaultModelSelection"]
+            );
+            assert_eq!(native["local"], nodes(&a, member).unwrap()["local"]);
         }
         snapshots.push((a, bytes));
     }
@@ -215,17 +267,35 @@ fn isolated_native_cards() {
         qoder_models::set_model(qoder::current_edition(), "auto").unwrap();
         original[0].2["model"]["name"] = json!("auto");
     }
-    if case == "external" {
-        let a = AppType::ZCode;
-        let p = path(&a);
-        let edited = fs::read_to_string(&p)
-            .unwrap()
-            .replace("sk-fixture-gpt", "member-replaced");
-        fs::write(&p, &edited).unwrap();
-        assert!(rt.block_on(super::super::cleanup(&s, 4)).is_err());
-        assert_eq!(fs::read_to_string(p).unwrap(), edited);
-        assert_eq!(contents(&path(&AppType::Qoder)).unwrap(), snapshots[0].1);
-        return;
+    if case == "external" || case == "external_rules" {
+        for (a, bytes) in &snapshots {
+            let p = path(a);
+            let row = cards(a)
+                .into_iter()
+                .find(|p| p.id.contains("-gpt-"))
+                .unwrap();
+            let raw = bytes.as_ref().unwrap();
+            let edited = if case == "external" {
+                String::from_utf8(raw.clone())
+                    .unwrap()
+                    .replace("sk-fixture-gpt", "member-replaced")
+            } else if *a == AppType::ZCode {
+                let mut doc = document(a, Some(raw)).unwrap();
+                doc["config"]["modelConfigRules"]["manualProviderModelRules"] = json!([{"providerId":row.id,"modelId":"gpt-6.3-astra","config":{"context":1234}}]);
+                doc.to_string()
+            } else {
+                continue;
+            };
+            assert_ne!(edited.as_bytes(), raw);
+            fs::write(&p, &edited).unwrap();
+            assert!(manual(&s, a, row).is_err());
+            assert!(rt.block_on(super::super::cleanup(&s, 4)).is_err());
+            assert_eq!(fs::read_to_string(&p).unwrap(), edited);
+            fs::write(&p, raw).unwrap();
+            for (other, original) in &snapshots {
+                assert_eq!(&contents(&path(other)).unwrap(), original);
+            }
+        }
     }
     if case == "delete_failure" {
         s.db.conn.lock().unwrap().execute_batch("CREATE TRIGGER refuse BEFORE DELETE ON providers WHEN OLD.app_type='zcode' BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
@@ -252,6 +322,23 @@ fn isolated_native_cards() {
                 assert_eq!(nodes(&a, &doc).unwrap()[key], val);
             }
             assert_eq!(doc["model"], member["model"]);
+            if case == "same_models" {
+                assert!(s.db.provider_exists("local", &a).unwrap());
+                assert_eq!(doc["defaultModel"], member["defaultModel"]);
+                assert_eq!(doc["provider"], member["provider"]);
+                assert_eq!(
+                    doc["config"]["defaultModelSelection"],
+                    member["config"]["defaultModelSelection"]
+                );
+                assert_eq!(
+                    doc["config"]["modelConfigRules"],
+                    member["config"]["modelConfigRules"]
+                );
+                assert_eq!(
+                    doc["config"]["providerOrder"],
+                    member["config"]["providerOrder"]
+                );
+            }
             assert_eq!(
                 doc["config"]["defaultModel"],
                 member["config"]["defaultModel"]

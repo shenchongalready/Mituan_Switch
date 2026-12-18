@@ -76,6 +76,7 @@ export interface AutoSetupToolItem {
 export interface AutoSetupSkippedItem {
   app: MituanToolId;
   reason: string;
+  retryable?: boolean;
 }
 
 export interface AutoSetupReport {

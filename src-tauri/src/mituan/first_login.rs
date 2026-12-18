@@ -201,7 +201,7 @@ impl Candidate {
 pub(super) struct Report {
     lines: Vec<String>,
     enabled: Vec<Value>,
-    skipped: std::collections::BTreeMap<String, String>,
+    skipped: std::collections::BTreeMap<String, (String, bool)>,
     restart: Vec<String>,
 }
 impl Report {
@@ -218,10 +218,16 @@ impl Report {
         }));
     }
     fn skip(&mut self, a: &AppType, why: &str) {
+        self.skipped_tool(a, why, true);
+    }
+    fn blocked(&mut self, a: &AppType, why: &str) {
+        self.skipped_tool(a, why, false);
+    }
+    fn skipped_tool(&mut self, a: &AppType, why: &str, retryable: bool) {
         // The first specific failure wins over the later generic activation result.
         self.skipped.entry(a.as_str().into()).or_insert_with(|| {
             self.lines.push(format!("{}：{why}", tool(a)));
-            why.to_owned()
+            (why.to_owned(), retryable)
         });
     }
     pub(super) fn incomplete() -> Self {
@@ -238,7 +244,7 @@ impl Report {
         let skipped: Vec<_> = self
             .skipped
             .into_iter()
-            .map(|(app, reason)| json!({"app":app,"reason":reason}))
+            .map(|(app, (reason, retryable))| json!({"app":app,"reason":reason,"retryable":retryable}))
             .collect();
         session["auto_setup"] =
             json!({"enabled":self.enabled,"skipped":skipped,"restart_tools":self.restart});
@@ -323,7 +329,7 @@ fn targets(s: &AppState) -> (Vec<Target>, Vec<AppType>, Report) {
     let mut extras = vec![];
     for app in CARD_TOOLS {
         if !additive::installed(&app) {
-            notes.skip(
+            notes.blocked(
                 &app,
                 &format!(
                     "未确认本机安装，安装后可在账号页点「添加 {}」。",
@@ -360,11 +366,11 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                     .map(|v| v.as_deref().is_some_and(reserved))
                     .unwrap_or(true)
             {
-                notes.skip(&target.app, "已接入米团或暂时无法确认，保留当前卡片。");
+                notes.blocked(&target.app, "已接入米团或暂时无法确认，保留当前卡片。");
                 return false;
             }
             if let Err(reason) = &target.prior {
-                notes.skip(&target.app, &format!("{reason}。"));
+                notes.blocked(&target.app, &format!("{reason}。"));
                 return false;
             }
             true
@@ -377,7 +383,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
     let pools = client.list().await?;
     let mut pending = vec![];
     for a in extras {
-        let preflight = (|| {
+        let preflight = (|| -> Result<_> {
             let rows = additive::ordered(&a, &pools)?
                 .into_iter()
                 .map(|p| make_card(&a, owner, p, &Secret::new("preview")).map_err(|_| UNKNOWN))
@@ -386,7 +392,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
         })();
         match preflight {
             Ok(item) => pending.push(item),
-            Err(why) => notes.skip(&a, why),
+            Err(why) => notes.blocked(&a, &why),
         }
     }
     if apps.is_empty() && pending.is_empty() {
@@ -452,7 +458,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                             .ok()
                             .is_some_and(|(_, live)| live["provider"].get(&row.id).is_some())))
             {
-                notes.skip(app, "现有配置已接入或刚刚发生变化，已保留。");
+                notes.blocked(app, "现有配置已接入或刚刚发生变化，已保留。");
                 continue;
             }
             let candidate = Candidate::new(&row, &pool);
@@ -512,7 +518,9 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                 Ok(summary) => notes
                     .lines
                     .push(format!("{}：{summary}", tool(&target.app))),
-                Err(why) => notes.skip(&target.app, &format!("{why}。")),
+                Err(why) => {
+                    notes.skipped_tool(&target.app, &format!("{why}。"), target.prior.is_ok())
+                }
             }
         }
         record_success(&state, &notes)?;
@@ -583,12 +591,13 @@ mod tests {
         Report::default().attach(&mut out);
         assert!(out.get("auto_setup").is_none());
         let mut r = Report::default();
-        r.skip(&AppType::Claude, ROUTED);
+        r.blocked(&AppType::Claude, ROUTED);
         r.skip(&AppType::Claude, "默认号池未就绪");
         r.attach(&mut out);
         assert_eq!(out["auto_setup"]["skipped"].as_array().unwrap().len(), 1);
         assert_eq!(out["auto_setup"]["skipped"][0]["app"], "claude");
         assert_eq!(out["auto_setup"]["skipped"][0]["reason"], ROUTED);
+        assert_eq!(out["auto_setup"]["skipped"][0]["retryable"], false);
         assert_eq!(out["setup"].as_array().unwrap().len(), 1);
         assert_eq!(out["auto_setup"]["restart_tools"], json!([]));
     }
@@ -613,7 +622,7 @@ mod tests {
             }
             r.skip(&t.app, "默认号池未就绪，未自动切换。");
             assert_eq!(
-                r.skipped[t.app.as_str()],
+                r.skipped[t.app.as_str()].0,
                 format!("{expected} 设备令牌申请失败。")
             );
         }

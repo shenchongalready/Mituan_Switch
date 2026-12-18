@@ -1418,3 +1418,33 @@ it("delays main.tsx startup settings read and pricing sync until first gate rele
     await i18n.changeLanguage("zh");
   }
 });
+
+it("explains provider conflicts without suggesting an immediate retry", async () => {
+  const reason =
+    "供应商名称「米团 · GPT」已存在。请先为自己的同名供应商改名，再到米团账号启用默认配置。";
+  mock
+    .mockResolvedValueOnce({ state: "signed_out" })
+    .mockResolvedValueOnce({
+      state: "signed_in",
+      username: "test",
+      auto_setup: {
+        enabled: [],
+        skipped: [
+          { app: "qoder", reason, retryable: false },
+          { app: "mcode", reason: "未确认本机安装。", retryable: false },
+        ],
+      },
+    })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce([sample]);
+  mount();
+  fireEvent.change(await screen.findByLabelText("账号"), {
+    target: { value: "test" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "fixture" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+  expect(await screen.findByText(reason)).toBeTruthy();
+  expect(screen.queryByText(/重试/)).toBeNull();
+});

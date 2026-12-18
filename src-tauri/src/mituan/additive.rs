@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 
 pub(super) const APPS: [AppType; 3] = [AppType::Qoder, AppType::Mcode, AppType::ZCode];
 const UNKNOWN: &str = "无法确认本机供应商或模型，已保留原配置。";
-const CONFLICT: &str = "本机已有同名供应商或模型，未覆盖。";
+const CONFLICT: &str = "供应商或当前选择已变化，已保留。请先在工具中核对设置。";
 const WRITE: &str = "写入失败，已撤销本次追加。";
 type Check<T> = std::result::Result<T, &'static str>;
 
@@ -142,21 +142,34 @@ fn nodes<'a>(app: &AppType, doc: &'a Value) -> Check<BTreeMap<&'a str, &'a Value
 fn same(lhs: &str, rhs: &str) -> bool {
     lhs.trim().eq_ignore_ascii_case(rhs.trim())
 }
-// An exact provider/model ID, display name or qualified model in a selection
-// also counts. Never infer ownership from a reserved-looking native id alone.
-fn overlaps(v: &Value, names: &[&str]) -> bool {
-    let hit = |s: &str| {
-        names
-            .iter()
-            .any(|n| same(s, n) || s.rsplit_once('/').is_some_and(|(_, id)| same(id, n)))
-    };
-    match v {
-        Value::Object(map) => map.iter().any(|(k, v)| hit(k) || overlaps(v, names)),
-        Value::Array(arr) => arr.iter().any(|v| overlaps(v, names)),
-        Value::String(s) => hit(s),
-        _ => false,
+// Models are scoped to a provider in all three native formats. Never scan
+// unrelated strings (including credentials, selections or model labels).
+fn check_identity(row: &Provider, id: &str, name: Option<&str>) -> Result<()> {
+    if same(id, &row.id) {
+        return Err(format!(
+            "供应商标识「{}」已存在。请先核对已有卡片，无法确认归属时联系管理员，勿直接删除。",
+            row.id
+        ));
     }
+    if name.is_some_and(|n| same(n, &row.name)) {
+        return Err(format!(
+            "供应商名称「{}」已存在。请先为自己的同名供应商改名，再到米团账号启用默认配置。",
+            row.name
+        ));
+    }
+    Ok(())
 }
+
+// Our ZCode cards do not write per-model overrides. Upstream deletes both
+// rule sets with the provider, so a matching rule belongs to someone else.
+fn zcode_rule_owners(doc: &Value) -> impl Iterator<Item = &str> {
+    ["providerModelRules", "manualProviderModelRules"]
+        .into_iter()
+        .filter_map(|key| doc["config"]["modelConfigRules"][key].as_array())
+        .flatten()
+        .filter_map(|rule| rule["providerId"].as_str())
+}
+
 fn model_ids(p: &Provider) -> Vec<&str> {
     let m = &p.settings_config["models"];
     if let Some(map) = m.as_object() {
@@ -236,6 +249,9 @@ impl Batch {
     }
     fn verify(&self, doc: &Value, id: &str) -> Check<()> {
         let hash = self.receipt.slots.get(id).ok_or(UNKNOWN)?;
+        if self.app == AppType::ZCode && zcode_rule_owners(doc).any(|owner| same(owner, id)) {
+            return Err(CONFLICT);
+        }
         if let Some(v) = nodes(&self.app, doc)?.get(id) {
             if &fingerprint(&self.path, v) != hash {
                 return Err(CONFLICT);
@@ -243,7 +259,7 @@ impl Batch {
         }
         Ok(())
     }
-    fn check(&self, cards: &[Provider], refresh: bool) -> Check<()> {
+    fn check(&self, cards: &[Provider], refresh: bool) -> Result<()> {
         let doc = document(&self.app, self.before.as_deref())?;
         let native = nodes(&self.app, &doc)?;
         if self.app == AppType::Qoder
@@ -251,41 +267,69 @@ impl Batch {
                 .pointer("/model/name")
                 .is_some_and(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
         {
-            return Err(UNKNOWN);
+            return Err(UNKNOWN.into());
         }
         for (i, row) in cards.iter().enumerate() {
-            let mut names = model_ids(row);
-            if names.is_empty() || names.iter().any(|id| id.trim().is_empty()) {
-                return Err(UNKNOWN);
+            let models = model_ids(row);
+            if models.is_empty() || models.iter().any(|id| id.trim().is_empty()) {
+                return Err(UNKNOWN.into());
             }
-            names.extend([row.id.as_str(), row.name.as_str()]);
             let existing = self.old.iter().any(|p| p.id == row.id);
-            if refresh && existing {
+            let updating = refresh && existing;
+            if updating {
                 self.verify(&doc, &row.id)?;
                 if self.app == AppType::Qoder
                     && doc
                         .pointer("/model/name")
                         .and_then(Value::as_str)
                         .and_then(|m| m.strip_prefix(&format!("{}/", row.id)))
-                        .is_some_and(|id| !model_ids(row).contains(&id))
+                        .is_some_and(|id| !models.contains(&id))
                 {
-                    return Err(CONFLICT);
+                    return Err(CONFLICT.into());
                 }
                 if !native.contains_key(row.id.as_str()) {
-                    return Err(UNKNOWN);
+                    return Err(UNKNOWN.into());
                 }
-            } else if existing || overlaps(&doc, &names) {
-                return Err(CONFLICT);
             }
-            if self.old.iter().chain(&cards[..i]).any(|p| {
-                p.id != row.id
-                    && (names.iter().any(|n| same(&p.name, n) || same(&p.id, n))
-                        || overlaps(&p.settings_config, &names))
-            }) || native
-                .iter()
-                .any(|(k, v)| **k != row.id && overlaps(v, &names))
-            {
-                return Err(CONFLICT);
+            let field = match self.app {
+                AppType::Qoder => "displayName",
+                AppType::Mcode => "name",
+                _ => "providerName",
+            };
+            for (id, node) in &native {
+                if !(updating && *id == row.id) {
+                    check_identity(row, id, node[field].as_str())?;
+                }
+            }
+            if self.app == AppType::ZCode && !updating {
+                for owner in zcode_rule_owners(&doc).chain(
+                    doc.pointer("/config/defaultModelSelection/providerId")
+                        .and_then(Value::as_str),
+                ) {
+                    check_identity(row, owner, None)?;
+                }
+            }
+            if self.app == AppType::Mcode {
+                if let Some(builtins) = doc.get("provider") {
+                    for (id, node) in builtins.as_object().ok_or(UNKNOWN)? {
+                        check_identity(row, id, node["name"].as_str())?;
+                    }
+                }
+            }
+            for p in &self.old {
+                if !(updating && p.id == row.id) {
+                    check_identity(row, &p.id, Some(&p.name))?;
+                    // The database stores normalized configs, including ZCode's name.
+                    let key = if self.app == AppType::Qoder {
+                        "displayName"
+                    } else {
+                        "name"
+                    };
+                    check_identity(row, &p.id, p.settings_config[key].as_str())?;
+                }
+            }
+            for other in &cards[..i] {
+                check_identity(row, &other.id, Some(&other.name))?;
             }
         }
         Ok(())
@@ -306,7 +350,7 @@ fn save_receipt(s: &AppState, app: &AppType, stamp: Option<&str>) -> Check<()> {
 }
 
 impl Batch {
-    pub fn preflight(s: &AppState, a: &AppType, rows: &[Provider]) -> Check<Self> {
+    pub fn preflight(s: &AppState, a: &AppType, rows: &[Provider]) -> Result<Self> {
         let batch = Self::read(s, a)?;
         batch.check(rows, false)?;
         Ok(batch)
@@ -455,7 +499,7 @@ pub(super) fn commit(
                     b.verify(&doc, &p.id)?;
                 }
             } else {
-                current.check(rows, true)?;
+                current.check(rows, true).map_err(|_| CONFLICT)?;
             }
             let outcome = b.write(s, rows, remove);
             touched.push(contents(&b.path));
