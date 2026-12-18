@@ -440,3 +440,48 @@ async fn failed_status_never_reuses_stale_values_or_blocks_ledger() {
         }
     }
 }
+
+#[tokio::test]
+async fn expired_logout_is_local_even_with_an_active_device_binding() {
+    // Any unexpected API call fails this test. Expiration keeps the owner and binding.
+    let c = client(&[("/api/status", status()), (LOGIN, session())]);
+    let mut auth = login(&c).await;
+    let account = c.account(4).unwrap();
+    let binding = bound(credentials::Tool::Codex, 91, 17, "custom");
+    c.save_binding(&account, &binding).unwrap();
+    let store = c.store.as_ref();
+    let saved = c.load_session(store).unwrap().unwrap();
+    assert!(matches!(
+        c.persist_session_result::<()>(store, &saved, Err(ApiError::Unauthorized)),
+        Err(ApiError::Unauthorized)
+    ));
+    assert_eq!(auth.restore(&c).await.unwrap(), DesktopSession::Expired);
+    assert_eq!(c.owner().unwrap(), Some(4));
+    let receipt = auth
+        .logout_after_cleanup(&c, Some(4), Some(false))
+        .await
+        .unwrap();
+    assert_eq!(receipt.remote, RemoteLogout::NoSession);
+    assert_eq!(auth.restore(&c).await.unwrap(), DesktopSession::SignedOut);
+    assert_eq!(c.owner().unwrap(), None);
+    assert!(!c.binding(&account, binding.tool).unwrap().unwrap().disabled);
+}
+
+#[tokio::test]
+async fn offline_requires_a_saved_session_and_never_revives_an_expired_one() {
+    let c = client(&[
+        ("/api/status", status()),
+        (LOGIN, session()),
+        ("/api/user/self", json!({"disconnect":true})),
+    ]);
+    let mut auth = DesktopAuth::default();
+    assert_eq!(auth.restore(&c).await.unwrap(), DesktopSession::SignedOut);
+    let mut auth = login(&c).await;
+    assert_eq!(auth.restore(&c).await.unwrap(), DesktopSession::Offline);
+    let previous = c.load_session(c.store.as_ref()).unwrap().unwrap();
+    assert!(matches!(
+        c.persist_session_result::<()>(c.store.as_ref(), &previous, Err(ApiError::Unauthorized)),
+        Err(ApiError::Unauthorized)
+    ));
+    assert_eq!(auth.restore(&c).await.unwrap(), DesktopSession::Expired);
+}

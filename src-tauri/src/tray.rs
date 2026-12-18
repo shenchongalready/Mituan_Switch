@@ -3359,13 +3359,18 @@ pub fn create_tray_menu(
     app_state: &AppState,
 ) -> Result<Menu<tauri::Wry>, AppError> {
     let texts = TrayTexts::current();
-    let model = collect_model(app_state, &texts)?;
+    let model = if crate::mituan::gate::locked() { // MITUAN
+        let entries = crate::mituan::gate::menu(&texts).map(|(id, text)| TrayEntry::item(id, text));
+        TrayModel { entries: entries.into(), status: MenuStatus::default() }
+    } else {
+        collect_model(app_state, &texts)?
+    };
 
     let mut handles = HashMap::new();
     let mut builder = MenuBuilder::new(app);
     // Linux 点图标只能出原生菜单，最上面放一项打开托盘面板。
     #[cfg(target_os = "linux")]
-    {
+    if !crate::mituan::gate::locked() { // MITUAN
         let texts = crate::tray_panel::PanelTexts::current();
         let item = MenuItem::with_id(
             app,
@@ -3675,6 +3680,7 @@ pub fn handle_tray_icon_event(tray: &TrayIcon, event: TrayIconEvent) {
             mark_feedback_seen();
         }
     }
+    if crate::mituan::gate::locked() { return; } // MITUAN: no provider refresh on hover
     match &event {
         // 鼠标悬停/点击到托盘图标时，后台异步刷新用量缓存，
         // 让用户下一次（或快速打开菜单的那一刻）看到较新的数字。
@@ -4152,6 +4158,7 @@ pub fn apply_tray_policy(app: &tauri::AppHandle, dock_visible: bool) {
 
 /// 处理托盘菜单事件
 pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
+    if !crate::mituan::gate::tray_allowed(event_id) { return; } // MITUAN: stale menu events
     log::info!("处理托盘菜单事件: {event_id}");
 
     match event_id {

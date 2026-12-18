@@ -329,6 +329,8 @@ fn handle_deeplink_url(
         return false;
     }
 
+    if mituan::gate::focus_if_locked(|| tray::show_main_window(app)) { return true; } // MITUAN
+
     log::info!(
         "✓ Deep link URL detected from {source}: {}",
         url_for_log(url_str)
@@ -1593,7 +1595,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(mituan::gate::guard(tauri::generate_handler![ // MITUAN
             mituan::mituan_account, // MITUAN
             commands::get_providers,
             commands::get_unreadable_providers,
@@ -1953,7 +1955,7 @@ pub fn run() {
             commands::delete_daily_memory_file,
             commands::search_daily_memory_files,
             commands::open_workspace_directory,
-        ]);
+        ])); // MITUAN
 
     let app = builder
         .build(tauri::generate_context!())

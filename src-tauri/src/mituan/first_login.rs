@@ -396,6 +396,10 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                     p.pool_type,
                     category(&e)
                 );
+                let error = AccountError::from(e);
+                if gate::lost_session(error) {
+                    return Err(error);
+                }
                 for target in &apps {
                     target.skip_default(&mut notes, p, has_minimax, "设备令牌申请失败。");
                 }

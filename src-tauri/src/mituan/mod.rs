@@ -1,6 +1,7 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
 mod error;
 mod first_login;
+pub(crate) mod gate;
 use crate::{
     mode::{
         controller,
@@ -389,32 +390,44 @@ async fn store_card(
 
 #[tauri::command]
 pub async fn mituan_account(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     account: State<'_, Account>,
     action: String,
     args: Value,
 ) -> AccountResult<Value> {
     let mut auth = account.0.lock().await;
+    if !gate::account_allowed(&action) {
+        return Err(AccountError::Unauthorized);
+    }
     let client = Client::new(PANEL, format!("{API}/v1"))
         .with_display_cache(account.1.clone())
         .with_trace(|stage, result, status, ms| {
             log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms}");
         });
+    let result = run_account(&state, &mut auth, &client, &action, args).await;
+    gate::sync(&app, &action, &result);
+    result
+}
+
+async fn run_account(
+    state: &AppState,
+    auth: &mut DesktopAuth,
+    client: &Client,
+    action: &str,
+    args: Value,
+) -> AccountResult<Value> {
     let field = |n: &str| args[n].as_str().ok_or(AccountError::InvalidRequest);
-    match action.as_str() {
-        "restore" => Ok(json!(auth.restore(&client).await?)),
+    match action {
+        "restore" => Ok(json!(auth.restore(client).await?)),
         "login" | "verify" => {
             use mituan_account::DesktopSession;
             log::info!("[MITUAN] {action} begin");
             let result = if action == "login" {
-                auth.login(
-                    &client,
-                    field("username")?,
-                    &Secret::new(field("password")?),
-                )
-                .await
+                auth.login(client, field("username")?, &Secret::new(field("password")?))
+                    .await
             } else {
-                auth.verify(&client, &Secret::new(field("code")?)).await
+                auth.verify(client, &Secret::new(field("code")?)).await
             };
             let session = result.map_err(|e| {
                 log::warn!("[MITUAN] {action} failed={}", category(&e));
@@ -423,12 +436,14 @@ pub async fn mituan_account(
             let mut view = json!(session);
             if matches!(session, DesktopSession::SignedIn { .. }) {
                 log::info!("[MITUAN] {action} ok");
-                let notes = first_login::setup(&state, &client, false)
-                    .await
-                    .unwrap_or_else(|_| {
+                let notes = match first_login::setup(state, client, false).await {
+                    Ok(notes) => notes,
+                    Err(error) if gate::lost_session(error) => return Err(error),
+                    Err(_) => {
                         log::warn!("[MITUAN] auto setup incomplete");
                         first_login::Report::incomplete()
-                    });
+                    }
+                };
                 notes.attach(&mut view);
             } else {
                 log::info!("[MITUAN] {action} verify_required");
@@ -441,7 +456,7 @@ pub async fn mituan_account(
         }
         "apply_defaults" => {
             let mut view = json!({});
-            first_login::setup(&state, &client, true)
+            first_login::setup(state, client, true)
                 .await?
                 .attach(&mut view);
             Ok(view)
@@ -461,7 +476,7 @@ pub async fn mituan_account(
                 .provision(
                     owner,
                     field("plan")?,
-                    &device(&state).map_err(|_| AccountError::DatabaseUnavailable)?,
+                    &device(state).map_err(|_| AccountError::DatabaseUnavailable)?,
                     &models,
                 )
                 .await
@@ -475,16 +490,16 @@ pub async fn mituan_account(
                 })?;
             let row =
                 make_card(&a, owner, &pool, &key).map_err(|_| AccountError::PoolUnavailable)?;
-            store_card(&state, a, row, "manual", pool.pool_type).await?;
+            store_card(state, a, row, "manual", pool.pool_type).await?;
             Ok(Value::Null)
         }
         "logout" => {
             let owner = client.owner()?;
             if let Some(id) = owner {
-                cleanup(&state, id).await?;
+                cleanup(state, id).await?;
             }
             Ok(json!(
-                auth.logout_after_cleanup(&client, owner, args["disableTokens"].as_bool())
+                auth.logout_after_cleanup(client, owner, args["disableTokens"].as_bool())
                     .await?
             ))
         }
