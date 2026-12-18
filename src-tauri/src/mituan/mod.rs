@@ -36,7 +36,10 @@ fn restore_slot(a: &AppType) -> String {
 }
 
 #[derive(Default)]
-pub struct Account(tokio::sync::Mutex<DesktopAuth>);
+pub struct Account(
+    tokio::sync::Mutex<DesktopAuth>,
+    mituan_account::DisplayCache,
+);
 // Upstream provider writes are synchronous. A separate gate covers observation of logout.
 static CLOSING: Mutex<bool> = Mutex::new(false);
 struct Reset;
@@ -392,9 +395,11 @@ pub async fn mituan_account(
     args: Value,
 ) -> AccountResult<Value> {
     let mut auth = account.0.lock().await;
-    let client = Client::new(PANEL, format!("{API}/v1")).with_trace(|stage, result, status, ms| {
-        log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms}");
-    });
+    let client = Client::new(PANEL, format!("{API}/v1"))
+        .with_display_cache(account.1.clone())
+        .with_trace(|stage, result, status, ms| {
+            log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms}");
+        });
     let field = |n: &str| args[n].as_str().ok_or(AccountError::InvalidRequest);
     match action.as_str() {
         "restore" => Ok(json!(auth.restore(&client).await?)),
@@ -441,8 +446,8 @@ pub async fn mituan_account(
                 .attach(&mut view);
             Ok(view)
         }
-        "pools" => Ok(json!(client.list().await?)),
-        "usage" => Ok(json!(client.bill(field("plan")?).await?)),
+        "pools" => Ok(json!(client.display_pools().await?)),
+        "usage" => Ok(json!(client.display_usage(field("plan")?).await?)),
         "add" => {
             let a = TOOLS
                 .into_iter()

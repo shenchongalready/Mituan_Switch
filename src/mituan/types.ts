@@ -1,6 +1,15 @@
 import type { MituanToolId } from "./policy";
 
-export interface Pool {
+/** Public /api/status values. null when unavailable, optional for older hosts. */
+export interface QuotaDisplay {
+  quota_per_unit?: number | null;
+  quota_display_type?: string | null;
+  usd_exchange_rate?: number | null;
+  custom_currency_symbol?: string | null;
+  custom_currency_exchange_rate?: number | null;
+}
+
+export interface Pool extends QuotaDisplay {
   title: string;
   plan_id?: string | null;
   pool_type: string;
@@ -26,7 +35,7 @@ export interface DayCharge {
   quota: number;
 }
 
-export interface Bill {
+export interface Bill extends QuotaDisplay {
   used_quota: number;
   total_quota?: number;
   details_unavailable?: boolean;

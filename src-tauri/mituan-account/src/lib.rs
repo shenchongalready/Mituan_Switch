@@ -6,6 +6,8 @@ use tokio::sync::Mutex;
 mod account;
 mod auth;
 mod desktop;
+mod display;
+pub use display::{DisplayCache, DisplayView};
 mod health;
 mod password;
 mod pools;
@@ -18,6 +20,7 @@ pub use pools::{Bill, PoolView};
 pub type Trace = fn(&'static str, &'static str, u16, u128);
 pub struct Client {
     trace: Trace,
+    display: DisplayCache,
     store: Arc<dyn Store>,
 
     helper_lock: Mutex<()>,
@@ -39,6 +42,7 @@ impl Client {
         Self {
             store: Arc::new(KeyringStore),
             trace: |_, _, _, _| {},
+            display: DisplayCache::default(),
 
             helper_lock: Mutex::new(()),
             panel_url: panel_url.into().trim_end_matches('/').to_owned(),

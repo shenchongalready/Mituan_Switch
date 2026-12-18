@@ -22,10 +22,8 @@ fn invalid_local_session() -> ApiError {
 
 impl Client {
     pub async fn status(&self) -> Result<SiteStatus> {
-        let endpoint = "/api/status";
-        let response = self
-            .send(Method::GET, endpoint, HeaderMap::new(), None)
-            .await?;
+        let endpoint = crate::display::STATUS;
+        let response = self.public_status().await?;
         let data = response.data(endpoint)?;
         let flag = |name| {
             data.get(name)

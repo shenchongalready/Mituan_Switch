@@ -347,3 +347,96 @@ async fn invalid_input_and_disabled_login_have_distinct_errors() {
         Err(ApiError::PasswordLoginDisabled)
     ));
 }
+
+fn display_bill() -> Value {
+    json!({"group":"custom","used_quota":467,"total_quota":900,"unattributed_quota":24,"over_attributed_quota":0,"quota_per_unit":12345})
+}
+const DISPLAY_USAGE: &str = "/api/subscription/self/usage?group=custom";
+
+#[tokio::test]
+async fn pools_and_usage_reuse_login_status_even_across_ipc_clients() {
+    let values = json!({"quota_per_unit":750000,"quota_display_type":"CUSTOM","usd_exchange_rate":7.1,
+        "custom_currency_symbol":"点","custom_currency_exchange_rate":0.25});
+    let mut flags = status();
+    flags
+        .as_object_mut()
+        .unwrap()
+        .extend(values.as_object().unwrap().clone());
+    let first = client(&[("/api/status", flags), (LOGIN, session())]);
+    login(&first).await;
+    let mut other = client(&[
+        (MANAGED, pool()),
+        (MANAGED, pool()),
+        (DISPLAY_USAGE, display_bill()),
+    ])
+    .with_display_cache(first.display.clone());
+    other.store = first.store.clone();
+    let rows = json!(other.display_pools().await.unwrap());
+    let usage = json!(other.display_usage("17").await.unwrap());
+    assert_eq!(rows[0]["used_quota"], 30);
+    assert_eq!(usage["used_quota"], 467);
+    for row in [&rows[0], &usage] {
+        for (key, val) in values.as_object().unwrap() {
+            assert_eq!(&row[key], val);
+        }
+        assert!(row.get("turnstile_check").is_none());
+    }
+    assert!(other.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn missing_and_malformed_display_fields_are_individually_null() {
+    let mut c = client(&[
+        ("/api/status", status()),
+        (LOGIN, session()),
+        (MANAGED, pool()),
+        (
+            "/api/status",
+            json!({"quota_display_type":"USD","quota_per_unit":"invalid","usd_exchange_rate":0,"custom_currency_symbol":12}),
+        ),
+    ]);
+    login(&c).await;
+    c.display = DisplayCache::default();
+    let rows = json!(c.display_pools().await.unwrap());
+    let row = &rows[0];
+    assert_eq!(row["quota_display_type"], "USD");
+    assert_eq!(row["usd_exchange_rate"], 0);
+    for k in [
+        "quota_per_unit",
+        "custom_currency_symbol",
+        "custom_currency_exchange_rate",
+    ] {
+        assert_eq!(row.get(k), Some(&Value::Null));
+    }
+}
+#[tokio::test]
+async fn failed_status_never_reuses_stale_values_or_blocks_ledger() {
+    let mut flags = status();
+    flags["quota_per_unit"] = json!(55555);
+    let c = client(&[
+        ("/api/status", flags),
+        (LOGIN, session()),
+        ("/api/status", json!({"disconnect":true})),
+        (MANAGED, pool()),
+        ("/api/status", json!({"disconnect":true})),
+        (MANAGED, pool()),
+        (DISPLAY_USAGE, display_bill()),
+        ("/api/status", json!({"disconnect":true})),
+    ]);
+    login(&c).await;
+    assert!(c.status().await.is_err());
+    let rows = json!(c.display_pools().await.unwrap());
+    let usage = json!(c.display_usage("17").await.unwrap());
+    assert_eq!(usage["used_quota"], 467);
+    for row in [&rows[0], &usage] {
+        for key in [
+            "quota_per_unit",
+            "quota_display_type",
+            "usd_exchange_rate",
+            "custom_currency_symbol",
+            "custom_currency_exchange_rate",
+        ] {
+            assert_eq!(row.get(key), Some(&Value::Null));
+        }
+    }
+}
