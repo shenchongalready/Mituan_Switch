@@ -118,7 +118,7 @@ fn isolated_logout() {
     };
     assert_eq!(
         crate::config::get_home_dir().canonicalize().unwrap(),
-        std::env::current_dir().unwrap()
+        std::env::current_dir().unwrap().canonicalize().unwrap()
     );
     let case = case.to_str().unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
