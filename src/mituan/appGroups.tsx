@@ -343,9 +343,10 @@ export function GroupHeaderIcon({
               height: `${tileSize}px`,
               marginInlineStart: index === 0 ? "0px" : `-${overlapPx}px`,
               zIndex: index + 1,
-              boxShadow: isNativeTile
-                ? "0 0 0 1.75px var(--group-cutout-bg, var(--bg-sidebar))"
-                : "inset 0 0 0 1px hsl(var(--border)), 0 0 0 1.75px var(--group-cutout-bg, var(--bg-sidebar))",
+              boxShadow:
+                app === "workbuddy"
+                  ? "0 0 0 1.75px var(--group-cutout-bg, var(--bg-sidebar))"
+                  : "inset 0 0 0 1px hsl(var(--border)), 0 0 0 1.75px var(--group-cutout-bg, var(--bg-sidebar))",
             }}
             className={cn(
               "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[5px]",

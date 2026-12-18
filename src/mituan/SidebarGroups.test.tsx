@@ -245,6 +245,12 @@ describe("Mituan six-group sidebar navigation", () => {
     // 在窄条中点击折叠组图标即可展开为分组胶囊
     fireEvent.click(collapsedGoogleTile);
     expect(screen.getByRole("group", { name: "Google" })).toBeTruthy();
+
+    // 折叠组不在 display:none 容器内挂载内联 SVG <defs>，避免遮蔽右侧卡片同 ID 渐变（如 minimax）
+    const hiddenPanels = document.querySelectorAll("[hidden]");
+    for (const panel of hiddenPanels) {
+      expect(panel.querySelector("svg")).toBeNull();
+    }
   });
 
   it("renders three overlapping rounded-tile CN icons (installed-first, filled by DeepSeek/Kimi/MiniMax), keeps other groups unshifted, and renders a single CN icon in narrow rail", () => {

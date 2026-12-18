@@ -210,7 +210,17 @@ export function SidebarAppGroups({
                   </button>
                 </HoverTip>
                 <div id={panelId} hidden className="hidden">
-                  {apps.map((app) => renderApp(app))}
+                  {onSelectApp &&
+                    apps.map((app) => (
+                      <button
+                        key={app}
+                        type="button"
+                        tabIndex={-1}
+                        onClick={() => onSelectApp(app)}
+                      >
+                        <span data-app-glyph={app} />
+                      </button>
+                    ))}
                 </div>
               </div>
             );
@@ -284,18 +294,30 @@ export function SidebarAppGroups({
               />
             </button>
 
-            <div
-              id={panelId}
-              role="group"
-              aria-label={group.label}
-              hidden={!isOpen}
-              className={cn(
-                "flex-col pb-0.5 [&>button]:ps-5",
-                isOpen ? "flex" : "hidden",
-              )}
-            >
-              {apps.map((app) => renderApp(app))}
-            </div>
+            {isOpen ? (
+              <div
+                id={panelId}
+                role="group"
+                aria-label={group.label}
+                className="flex flex-col pb-0.5 [&>button]:ps-5"
+              >
+                {apps.map((app) => renderApp(app))}
+              </div>
+            ) : (
+              <div id={panelId} hidden className="hidden">
+                {onSelectApp &&
+                  apps.map((app) => (
+                    <button
+                      key={app}
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => onSelectApp(app)}
+                    >
+                      <span data-app-glyph={app} />
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
         );
       })}
