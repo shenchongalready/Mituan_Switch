@@ -16,6 +16,12 @@ import { resolveRequestLogColumns } from "@/components/usage/requestLogColumns";
 import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";
 import zh from "@/i18n/locales/zh.json";
 import { parseView } from "@/lib/navigation";
+import {
+  formatDetailQuota,
+  formatSummaryQuota,
+  formatSummaryQuotaWithUnit,
+  resolveCurrencyConfig,
+} from "./currency";
 import { formatMituanError } from "./errors";
 import { Account, Usage } from "./Account";
 import { canConnect, managed, matchesPoolCardId, protectCard } from "./policy";
@@ -105,10 +111,15 @@ it("UI leaves first login setup to the host and submits the displayed plan and l
       args: { app: "codex", models: sample.allowed_models, plan: "27" },
     }),
   );
-  // 添加完成后切换为状态与次要刷新入口，不再重复显示添加按钮
+  // 添加完成后切换为状态 + 跳转启用按钮 + 更新卡片按钮，不再重复显示添加按钮或重复状态文字
   expect(await screen.findByText("已添加卡片")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /添加 Codex/ })).toBeNull();
-  expect(screen.getByRole("button", { name: /刷新 Codex/ })).toBeTruthy();
+  expect(screen.queryByText("可前往工具页启用")).toBeNull();
+  const openCodexBtn = screen.getByRole("button", {
+    name: /前往工具页启用 Codex/,
+  });
+  expect(openCodexBtn).toBeTruthy();
+  expect(screen.getByRole("button", { name: /更新卡片 Codex/ })).toBeTruthy();
 });
 
 it("renders device tool connection statuses and differentiates active vs unadded tools", async () => {
@@ -147,10 +158,17 @@ it("renders device tool connection statuses and differentiates active vs unadded
 
   expect(await screen.findByText("直连使用中")).toBeTruthy();
   expect(screen.getByText("路由使用中")).toBeTruthy();
+  expect(screen.queryByText("当前正在使用")).toBeNull();
   expect(screen.getByRole("meter", { name: /MiniMax 剩余额度/ })).toBeTruthy();
-  // 已接入的两个工具只展示状态 + 次要刷新，未接入的 OpenCode 展示添加按钮
+  // 已激活的两个工具只展示单处徽标 + 更新卡片按钮，不显示「前往工具页启用」；未接入的 OpenCode 展示添加按钮
   expect(screen.queryByRole("button", { name: /添加 Claude Code/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /添加 Codex/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /前往工具页启用 Claude Code/ }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /更新卡片 Claude Code/ }),
+  ).toBeTruthy();
   expect(screen.getByRole("button", { name: /添加 OpenCode/ })).toBeTruthy();
 });
 
@@ -221,7 +239,9 @@ it("shows account ledger blocks, empty state and read-failure state cleanly", as
     </Usage>,
   );
   expect((await screen.findAllByText(/236,120/)).length).toBeGreaterThan(0);
-  expect(screen.getByText("263,880")).toBeTruthy();
+  expect(screen.getAllByText(/263,880/).length).toBeGreaterThan(0);
+  expect(screen.getByText("已扣额度（额度单位）")).toBeTruthy();
+  expect(screen.getByText("当日已扣额度（额度单位）")).toBeTruthy();
   expect(screen.getByText("账本总额")).toBeTruthy();
   expect(screen.getByRole("table", { name: "按模型扣费明细" })).toBeTruthy();
   expect(screen.getByRole("table", { name: "按天扣费明细" })).toBeTruthy();
@@ -500,6 +520,7 @@ it("shows structured first-login auto_setup results even when the subsequent quo
   expect(statusRegion).toHaveTextContent("保存在「原卡」卡片");
   expect(statusRegion).toHaveTextContent("正在路由或聚合，已保留当前模式");
   expect(statusRegion).toHaveTextContent("请完全退出并重启 Codex、OpenCode");
+  expect(statusRegion).not.toHaveTextContent("需重启工具");
   expect(mock.mock.calls.map((c) => c[0])).toEqual([
     "mituan_account",
     "mituan_account",
@@ -570,4 +591,139 @@ it("reuses the protected defaults action only on explicit request and shows skip
     "mituan_account",
     { action: "apply_defaults", args: {} },
   ]);
+});
+
+it("navigates to the corresponding sidebar tool page when clicking enable button", async () => {
+  const onSelectCodex = vi.fn();
+  const client = new QueryClient();
+  const codexCardId = "mituan-device-4-codex-gpt-17";
+  client.setQueryData(["providers", "codex"], {
+    providers: {
+      [codexCardId]: { id: codexCardId, name: "米团 · GPT" },
+    },
+    currentProviderId: "codex-official",
+  });
+
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([
+      {
+        plan_id: "17",
+        pool_type: "gpt",
+        authorized: true,
+        title: "GPT",
+        status: "active",
+        total_quota: 500_000_000,
+        used_quota: 128_450_000,
+        remaining_quota: 371_550_000,
+        allowed_models: ["gpt-5.4"],
+      },
+    ]);
+
+  render(
+    <QueryClientProvider client={client}>
+      <div data-tour="apps">
+        <button type="button" onClick={onSelectCodex}>
+          <span data-app-glyph="codex" />
+          Codex
+        </button>
+      </div>
+      <Account />
+    </QueryClientProvider>,
+  );
+
+  const jumpBtn = await screen.findByRole("button", {
+    name: /前往工具页启用 Codex/,
+  });
+  fireEvent.click(jumpBtn);
+  expect(onSelectCodex).toHaveBeenCalledTimes(1);
+});
+
+it("matches panel currency conversion across USD, CNY, TOKENS, CUSTOM and empty config fallback", async () => {
+  expect(
+    resolveCurrencyConfig({
+      quota_per_unit: null,
+      quota_display_type: null,
+    }),
+  ).toBeNull();
+  expect(formatSummaryQuotaWithUnit(128_450_000, null)).toBe(
+    "128,450,000 额度单位",
+  );
+  expect(formatDetailQuota(96_400_000, null)).toBe("96,400,000");
+
+  const usd = resolveCurrencyConfig({
+    quota_per_unit: 500_000,
+    quota_display_type: "USD",
+    usd_exchange_rate: 7.2,
+  })!;
+  // USD ignores usd_exchange_rate, summary rounds >=1 to 0 decimals and <1 to 2 decimals
+  expect(formatSummaryQuota(371_550_000, usd)).toBe("$743");
+  expect(formatSummaryQuota(128_450_000, usd)).toBe("$257");
+  expect(formatSummaryQuota(225_000, usd)).toBe("$0.45");
+  expect(formatSummaryQuota(20, usd)).toBe("$0.01");
+  // Detail aligns on 4 fixed decimals
+  expect(formatDetailQuota(96_400_000, usd)).toBe("$192.8000");
+  expect(formatDetailQuota(123_450, usd)).toBe("$0.2469");
+  expect(formatDetailQuota(20, usd)).toBe("$0.0001");
+
+  const cny = resolveCurrencyConfig({
+    quota_per_unit: 500_000,
+    quota_display_type: "CNY",
+    usd_exchange_rate: 7.2,
+  })!;
+  expect(formatSummaryQuota(500_000_000, cny)).toBe("¥7,200");
+  expect(formatDetailQuota(96_400_000, cny)).toBe("¥1,388.1600");
+
+  const custom = resolveCurrencyConfig({
+    quota_per_unit: 500_000,
+    quota_display_type: "CUSTOM",
+    custom_currency_symbol: "积分",
+    custom_currency_exchange_rate: 10,
+  })!;
+  expect(formatSummaryQuota(500_000_000, custom)).toBe("积分 10,000");
+  expect(formatDetailQuota(96_400_000, custom)).toBe("积分 1,928.0000");
+
+  const tokens = resolveCurrencyConfig({
+    quota_per_unit: 500_000,
+    quota_display_type: "TOKENS",
+  })!;
+  expect(formatSummaryQuota(128_450_000, tokens)).toBe("128450000");
+  expect(formatDetailQuota(96_400_000, tokens)).toBe("96400000");
+
+  // End-to-end render check for unified Remaining-on-left bar text & 4-decimal ledger rows
+  const displayPool = {
+    plan_id: "17",
+    pool_type: "gpt",
+    authorized: true,
+    title: "GPT 团队主力编程与推理共享套餐",
+    status: "active",
+    total_quota: 500_000_000,
+    used_quota: 128_450_000,
+    remaining_quota: 371_550_000,
+    remaining_percent: 74.31,
+    allowed_models: ["gpt-5.4", "o4-mini"],
+    quota_per_unit: 500_000,
+    quota_display_type: "USD",
+  };
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([displayPool])
+    .mockResolvedValueOnce({
+      used_quota: 128_450_000,
+      total_quota: 500_000_000,
+      models: [
+        { model: "gpt-5.4", count: 186, quota: 96_400_000 },
+        { model: "o4-mini", count: 74, quota: 32_050_000 },
+      ],
+      days: [{ start: 1797465600, quota: 128_450_000 }],
+      quota_per_unit: 500_000,
+      quota_display_type: "USD",
+    });
+
+  mount(<Account billing />);
+  expect((await screen.findAllByText("$743")).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("$257").length).toBeGreaterThan(0);
+  expect(screen.getByText("$192.8000")).toBeTruthy();
+  expect(screen.getByText("$64.1000")).toBeTruthy();
+  expect(screen.getByText("$256.9000")).toBeTruthy();
 });

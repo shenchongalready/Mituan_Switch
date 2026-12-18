@@ -1,4 +1,4 @@
-import { Layers, Loader2, Plus, RefreshCw } from "lucide-react";
+import { ArrowUpRight, Layers, Loader2, Plus, RefreshCw } from "lucide-react";
 import mituanLogo from "@/assets/icons/logo.svg";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
 import type { CardChip } from "@/components/providers/presentation";
@@ -16,11 +16,16 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
 import {
+  formatSummaryQuota,
+  formatSummaryQuotaWithUnit,
+  resolveCurrencyConfig,
+  wholePercentFromPercent,
+} from "./currency";
+import {
   computePoolQuota,
   formatResetTime,
   resolvePoolStatusChip,
   resolvePoolUnavailableHint,
-  units,
   type FriendlyError,
 } from "./errors";
 import { toolNames, tools, type MituanToolId } from "./policy";
@@ -35,6 +40,7 @@ interface AccountSignedInViewProps {
   notice: string;
   resolveConnection: (pool: Pool, app: MituanToolId) => ToolConnectionInfo;
   onProvision: (pool: Pool, app: MituanToolId) => void;
+  onOpenTool: (app: MituanToolId) => void;
   onApplyDefaults: () => void;
   onReload: () => void;
   onOpenLogout: () => void;
@@ -67,6 +73,7 @@ export function AccountSignedInView({
   resolveConnection,
   onApplyDefaults,
   onProvision,
+  onOpenTool,
   onReload,
   onOpenLogout,
 }: AccountSignedInViewProps) {
@@ -188,6 +195,8 @@ export function AccountSignedInView({
           <div className="space-y-4">
             {pools.map((pool, index) => {
               const quota = computePoolQuota(pool);
+              const currency = resolveCurrencyConfig(pool);
+              const leftPctText = wholePercentFromPercent(quota.leftPercent);
               const statusChip = resolvePoolStatusChip(pool);
               const resetLabel = formatResetTime(pool.reset_at);
               const defaultModel = pool.allowed_models[0];
@@ -199,19 +208,19 @@ export function AccountSignedInView({
               return (
                 <SettingsCard key={pool.plan_id || `${pool.title}-${index}`}>
                   <div className="space-y-3 px-4 py-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <h3 className="m-0 text-strong font-semibold text-fg-1">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <h3 className="m-0 min-w-0 break-words text-strong font-semibold text-fg-1">
                           {pool.title}
                         </h3>
                         <CardChipBadge chip={statusChip} />
                         {pool.bundles?.[0] && (
-                          <span className="text-caption text-fg-3">
+                          <span className="min-w-0 break-words text-caption text-fg-3">
                             {pool.bundles[0]}
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-caption text-fg-2">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-caption text-fg-2">
                         {defaultModel ? (
                           <>
                             <span>默认模型</span>
@@ -219,9 +228,13 @@ export function AccountSignedInView({
                               {defaultModel}
                             </code>
                             {pool.allowed_models.length > 1 && (
-                              <span className="text-fg-3">
-                                · 共 {pool.allowed_models.length} 个模型
-                              </span>
+                              <HoverTip
+                                content={pool.allowed_models.join("、")}
+                              >
+                                <span className="cursor-default text-fg-3 underline decoration-dotted underline-offset-4">
+                                  · 共 {pool.allowed_models.length} 个模型
+                                </span>
+                              </HoverTip>
                             )}
                           </>
                         ) : (
@@ -232,27 +245,43 @@ export function AccountSignedInView({
 
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-caption tabular-nums">
-                        <span className="text-fg-2">
-                          已用{" "}
-                          <span className="font-medium text-fg-1">
-                            {units(quota.used)}
+                        {quota.unlimited ? (
+                          <span className="text-fg-2">
+                            剩余{" "}
+                            <span className="font-medium text-fg-1">
+                              不限额
+                            </span>
                           </span>
-                          {" / "}
-                          {quota.unlimited ? "不限额" : units(quota.total)}
-                        </span>
-                        <span className="flex items-center gap-1.5 text-fg-2">
-                          {quota.unlimited ? (
-                            <span>不设周期上限</span>
-                          ) : (
-                            <span className={TONE_TEXT[quota.tone]}>
-                              剩余 {Math.round(quota.leftPercent)}%
+                        ) : (
+                          <span className="text-fg-2">
+                            剩余{" "}
+                            <span className="font-medium text-fg-1">
+                              {formatSummaryQuota(quota.remaining, currency)}
                             </span>
-                          )}
-                          {resetLabel && (
-                            <span className="text-fg-3">
-                              · {resetLabel} 重置
+                            {" / "}
+                            <span>
+                              {formatSummaryQuotaWithUnit(
+                                quota.total,
+                                currency,
+                              )}
                             </span>
-                          )}
+                            {" · "}
+                            <span
+                              className={cn(
+                                "font-medium",
+                                TONE_TEXT[quota.tone],
+                              )}
+                            >
+                              {leftPctText}%
+                            </span>
+                          </span>
+                        )}
+                        <span className="flex flex-wrap items-center gap-1.5 text-fg-3">
+                          <span>
+                            已用{" "}
+                            {formatSummaryQuotaWithUnit(quota.used, currency)}
+                          </span>
+                          {resetLabel && <span>· {resetLabel} 重置</span>}
                         </span>
                       </div>
                       <QuotaMeter
@@ -321,18 +350,24 @@ export function AccountSignedInView({
                             <div className="flex shrink-0 items-center gap-2">
                               {isConnected ? (
                                 <>
-                                  <span
-                                    className={cn(
-                                      "text-caption",
-                                      isActiveNow
-                                        ? "font-medium text-success-text"
-                                        : "text-fg-3",
-                                    )}
-                                  >
-                                    {isActiveNow
-                                      ? "当前正在使用"
-                                      : "可前往工具页启用"}
-                                  </span>
+                                  {!isActiveNow && (
+                                    <Button
+                                      type="button"
+                                      variant="neutral"
+                                      size="compact"
+                                      disabled={busy}
+                                      onClick={() => onOpenTool(app)}
+                                    >
+                                      <span>
+                                        前往工具页启用
+                                        <span className="sr-only">
+                                          {" "}
+                                          {toolNames[app]}
+                                        </span>
+                                      </span>
+                                      <ArrowUpRight className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
                                   <HoverTip
                                     content={`重新同步 ${toolNames[app]} 的米团卡片与模型列表`}
                                   >
@@ -351,7 +386,7 @@ export function AccountSignedInView({
                                         )}
                                       />
                                       <span>
-                                        刷新
+                                        更新卡片
                                         <span className="sr-only">
                                           {" "}
                                           {toolNames[app]}

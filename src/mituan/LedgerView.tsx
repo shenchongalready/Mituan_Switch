@@ -7,7 +7,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
-import { TONE_FILL } from "@/components/quota/QuotaLines";
+import { TONE_FILL, TONE_TEXT } from "@/components/quota/QuotaLines";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import {
   SettingsBlock,
@@ -20,6 +20,14 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
+import {
+  formatDetailQuota,
+  formatDetailQuotaWithUnit,
+  formatSummaryQuota,
+  formatSummaryQuotaWithUnit,
+  resolveCurrencyConfig,
+  wholePercentFromPercent,
+} from "./currency";
 import {
   computePoolQuota,
   formatBeijingDate,
@@ -130,7 +138,7 @@ export function LedgerView({
         : (readError?.title ?? "读取账本数据失败");
       const failureDetail = isOffline
         ? "当前网络无法连接米团服务。离线时不显示本地估算金额，请检查网络连接后重试。"
-        : `${readError?.detail ?? "请求账本数据时出现异常，请稍后重试。"} 离线或读取失败时不显示本地推算金额。`;
+        : `${readError?.detail ?? "请求账本数据时出现异常，请稍后重试。"}离线或读取失败时不显示本地推算金额。`;
 
       return (
         <SettingsBody className="max-w-[860px]">
@@ -249,6 +257,8 @@ export function LedgerView({
     );
     const totalRequests = modelRows.reduce((sum, m) => sum + m.count, 0);
 
+    const currency =
+      resolveCurrencyConfig(activeBill) ?? resolveCurrencyConfig(activePool);
     const poolQuota = computePoolQuota({
       ...activePool,
       used_quota: usedQuota,
@@ -256,6 +266,7 @@ export function LedgerView({
       remaining_quota: activeBill ? undefined : activePool.remaining_quota,
       remaining_percent: activeBill ? undefined : activePool.remaining_percent,
     });
+    const leftPctText = wholePercentFromPercent(poolQuota.leftPercent);
     const resetLabel = formatResetTime(activePool.reset_at);
 
     const isCycleEmpty =
@@ -287,8 +298,11 @@ export function LedgerView({
               }))}
             />
           ) : (
-            <div className="flex items-center gap-1.5">
-              <span className="text-caption font-medium text-fg-1">
+            <div className="flex min-w-0 max-w-full items-center gap-1.5">
+              <span
+                className="max-w-full truncate text-caption font-medium text-fg-1 sm:max-w-[420px]"
+                title={activePool.title}
+              >
                 {activePool.title}
               </span>
               <CardChipBadge chip={resolvePoolStatusChip(activePool)} />
@@ -301,23 +315,33 @@ export function LedgerView({
           <div className="overflow-hidden rounded-panel border border-border bg-surface">
             <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
               <div className="px-4 py-3.5">
-                <div className="text-caption text-fg-2">本周期已扣总额</div>
-                <div className="mt-1 text-metric tabular-nums text-fg-1">
-                  {units(usedQuota)}
-                </div>
-                <div className="mt-0.5 text-caption text-fg-3">额度单位</div>
-              </div>
-              <div className="px-4 py-3.5">
                 <div className="text-caption text-fg-2">
                   {poolQuota.unlimited ? "周期额度上限" : "周期剩余额度"}
                 </div>
                 <div className="mt-1 text-metric tabular-nums text-fg-1">
-                  {poolQuota.unlimited ? "不限额" : units(poolQuota.remaining)}
+                  {poolQuota.unlimited
+                    ? "不限额"
+                    : formatSummaryQuota(poolQuota.remaining, currency)}
                 </div>
                 <div className="mt-0.5 text-caption tabular-nums text-fg-3">
                   {poolQuota.unlimited
                     ? "当前号池不设总额上限"
-                    : `总额度 ${units(poolQuota.total)} · 剩余 ${Math.round(poolQuota.leftPercent)}%`}
+                    : `总额度 ${formatSummaryQuotaWithUnit(poolQuota.total, currency)} · 剩余 ${leftPctText}%`}
+                </div>
+              </div>
+              <div className="px-4 py-3.5">
+                <div className="text-caption text-fg-2">本周期已扣总额</div>
+                <div className="mt-1 text-metric tabular-nums text-fg-1">
+                  {formatSummaryQuota(usedQuota, currency)}
+                </div>
+                <div className="mt-0.5 text-caption text-fg-3">
+                  {!currency
+                    ? "额度单位"
+                    : currency.quotaDisplayType === "TOKENS"
+                      ? "Token 额度"
+                      : resetLabel
+                        ? `${resetLabel} 重置`
+                        : "当前周期累计扣费"}
                 </div>
               </div>
               <div className="px-4 py-3.5">
@@ -335,10 +359,25 @@ export function LedgerView({
 
             {!poolQuota.unlimited && (
               <div className="border-t border-border bg-subtle px-4 py-2.5">
-                <div className="mb-1 flex items-center justify-between text-caption tabular-nums text-fg-2">
-                  <span>周期额度余量</span>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-caption tabular-nums text-fg-2">
                   <span>
-                    剩余 {Math.round(poolQuota.leftPercent)}%
+                    剩余{" "}
+                    <span className="font-medium text-fg-1">
+                      {formatSummaryQuota(poolQuota.remaining, currency)}
+                    </span>
+                    {" / "}
+                    <span>
+                      {formatSummaryQuotaWithUnit(poolQuota.total, currency)}
+                    </span>
+                    {" · "}
+                    <span
+                      className={cn("font-medium", TONE_TEXT[poolQuota.tone])}
+                    >
+                      {leftPctText}%
+                    </span>
+                  </span>
+                  <span className="text-fg-3">
+                    已用 {formatSummaryQuotaWithUnit(poolQuota.used, currency)}
                     {resetLabel ? ` · ${resetLabel} 重置` : ""}
                   </span>
                 </div>
@@ -362,7 +401,7 @@ export function LedgerView({
           {unattributedQuota > 0 && (
             <Notice
               tone="neutral"
-              title={`暂未归到具体模型的额度：${units(unattributedQuota)}`}
+              title={`暂未归到具体模型的额度：${formatDetailQuotaWithUnit(unattributedQuota, currency)}`}
             >
               部分请求仍在汇总归集，本周期扣费以账本总额为准。
             </Notice>
@@ -370,7 +409,7 @@ export function LedgerView({
           {overAttributedQuota > 0 && (
             <Notice
               tone="neutral"
-              title={`分项明细比账本总额多 ${units(overAttributedQuota)}，以总额为准`}
+              title={`分项明细比账本总额多 ${formatDetailQuotaWithUnit(overAttributedQuota, currency)}，以总额为准`}
             >
               存在跨窗口重算或额度冲正记录，实际扣费以账本总额为准。
             </Notice>
@@ -406,7 +445,9 @@ export function LedgerView({
                       <tr className={usageTable.headRow}>
                         <th className={usageTable.th}>模型</th>
                         <th className={usageTable.th}>请求次数</th>
-                        <th className={usageTable.th}>已扣额度</th>
+                        <th className={usageTable.th}>
+                          {currency ? "已扣额度" : "已扣额度（额度单位）"}
+                        </th>
                         <th className={usageTable.th}>占总额比例</th>
                       </tr>
                     </thead>
@@ -427,7 +468,7 @@ export function LedgerView({
                               {units(row.count)}
                             </td>
                             <td className={cn(usageTable.td, "font-medium")}>
-                              {units(row.quota)}
+                              {formatDetailQuota(row.quota, currency)}
                             </td>
                             <td className={cn(usageTable.td, "text-fg-2")}>
                               {formatShare(row.quota, usedQuota)}
@@ -449,7 +490,11 @@ export function LedgerView({
                     <thead>
                       <tr className={usageTable.headRow}>
                         <th className={usageTable.th}>日期（北京时间）</th>
-                        <th className={usageTable.th}>当日已扣额度</th>
+                        <th className={usageTable.th}>
+                          {currency
+                            ? "当日已扣额度"
+                            : "当日已扣额度（额度单位）"}
+                        </th>
                         <th className={usageTable.th}>占总额比例</th>
                       </tr>
                     </thead>
@@ -467,7 +512,7 @@ export function LedgerView({
                               {formatBeijingDate(day.start)}
                             </td>
                             <td className={cn(usageTable.td, "font-medium")}>
-                              {units(day.quota)}
+                              {formatDetailQuota(day.quota, currency)}
                             </td>
                             <td className={cn(usageTable.td, "text-fg-2")}>
                               {formatShare(day.quota, usedQuota)}

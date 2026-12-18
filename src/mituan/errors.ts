@@ -230,7 +230,7 @@ export function computePoolQuota(pool: Pool): {
   const tone: QuotaTone =
     pool.status === "exhausted" || remaining <= 0 || leftPercent <= 0
       ? "danger"
-      : leftPercent < 20
+      : leftPercent < 10
         ? "warning"
         : "normal";
   return {

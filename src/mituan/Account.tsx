@@ -37,6 +37,7 @@ function call<T>(action: string, args: Record<string, unknown> = {}) {
 interface AccountProps {
   billing?: boolean;
   modeSwitcher?: ReactNode;
+  onOpenTool?: (app: MituanToolId) => void;
 }
 
 interface ActiveAutoSetupState {
@@ -45,7 +46,11 @@ interface ActiveAutoSetupState {
   fallbackLines?: string[];
 }
 
-export function Account({ billing = false, modeSwitcher }: AccountProps) {
+export function Account({
+  billing = false,
+  modeSwitcher,
+  onOpenTool,
+}: AccountProps) {
   const cache = useQueryClient();
   const [session, setSession] = useState<Session>();
   const [pools, setPools] = useState<Pool[]>([]);
@@ -183,11 +188,61 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
       });
       await refreshCards();
       setNotice(
-        `${toolNames[app]} 卡片已同步就绪，可前往对应工具页启用或切换连接模式。`,
+        `${toolNames[app]} 卡片已更新，可点击「前往工具页启用」或到对应工具页切换连接模式。`,
       );
     }).finally(() => {
       setBusyToolKey(null);
     });
+  };
+
+  const handleOpenTool = (app: MituanToolId) => {
+    if (onOpenTool) {
+      onOpenTool(app);
+      return;
+    }
+    const navButton = document
+      .querySelector(`[data-tour="apps"] [data-app-glyph="${app}"]`)
+      ?.closest("button");
+    if (navButton instanceof HTMLButtonElement) {
+      navButton.click();
+      return;
+    }
+    try {
+      localStorage.setItem("cc-switch-last-app", app);
+      localStorage.setItem("cc-switch-last-view", "providers");
+    } catch {
+      // ignore storage write failures
+    }
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void (async () => {
+        try {
+          const current = await invoke<Record<string, unknown>>("get_settings");
+          const visible =
+            current &&
+            typeof current.visibleApps === "object" &&
+            current.visibleApps !== null
+              ? (current.visibleApps as Record<string, boolean>)
+              : {};
+          if (visible[app] === false) {
+            await invoke("save_settings", {
+              settings: {
+                ...current,
+                visibleApps: { ...visible, [app]: true },
+              },
+            });
+            await cache.invalidateQueries({ queryKey: ["settings"] });
+            requestAnimationFrame(() => {
+              document
+                .querySelector(`[data-tour="apps"] [data-app-glyph="${app}"]`)
+                ?.closest("button")
+                ?.click();
+            });
+          }
+        } catch {
+          // ignore fallback settings read failures
+        }
+      })();
+    }
   };
 
   const applyDefaults = () =>
@@ -313,6 +368,7 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
               resolveConnection={resolveConnection}
               onApplyDefaults={() => void applyDefaults()}
               onProvision={handleProvision}
+              onOpenTool={handleOpenTool}
               onReload={() => void reload()}
               onOpenLogout={openLogoutDialog}
             />

@@ -151,57 +151,51 @@ export function AutoSetupResultView({
                 <SettingsCard>
                   {groupedEnabled.map((group) => (
                     <div key={group.app} className="space-y-2.5 px-4 py-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <AppGlyph
-                            app={group.app}
-                            size={18}
-                            badgeClassName="bg-surface"
-                          />
-                          <span className="text-strong font-medium text-fg-1">
-                            {toolNames[group.app]}
-                          </span>
-                          <CardChipBadge
-                            chip={modeChipForItem(group.items[0])}
-                          />
-                        </div>
-                        <CardChipBadge
-                          chip={
-                            group.restartRequired
-                              ? {
-                                  key: "restart",
-                                  label: "需重启工具",
-                                  tone: "warning",
-                                }
-                              : {
-                                  key: "ready",
-                                  label: "已就绪",
-                                  tone: "success",
-                                }
-                          }
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <AppGlyph
+                          app={group.app}
+                          size={18}
+                          badgeClassName="bg-surface"
                         />
+                        <span className="text-strong font-medium text-fg-1">
+                          {toolNames[group.app]}
+                        </span>
+                        <CardChipBadge chip={modeChipForItem(group.items[0])} />
                       </div>
 
                       <div className="grid gap-2 rounded-control bg-subtle px-3 py-2.5 text-caption sm:grid-cols-2">
                         <div className="min-w-0 space-y-1">
                           <div className="text-fg-3">启用的号池与默认模型</div>
-                          <div className="space-y-0.5 font-medium text-fg-1">
-                            {group.items.map((item, idx) => (
-                              <div
-                                key={`${item.plan_id ?? item.pool_title}-${idx}`}
-                                className="truncate"
-                              >
-                                {item.mituan_card_name || item.pool_title}
-                                {item.model ? (
-                                  <>
-                                    {" · "}
-                                    <code className="font-mono text-caption text-fg-1">
-                                      {item.model}
-                                    </code>
-                                  </>
-                                ) : null}
-                              </div>
-                            ))}
+                          <div className="space-y-1 font-medium text-fg-1">
+                            {group.items.map((item, idx) => {
+                              const poolLabel =
+                                item.mituan_card_name || item.pool_title;
+                              return (
+                                <div
+                                  key={`${item.plan_id ?? item.pool_title}-${idx}`}
+                                  className="flex min-w-0 items-center gap-1.5"
+                                  title={
+                                    item.model
+                                      ? `${poolLabel} · ${item.model}`
+                                      : poolLabel
+                                  }
+                                >
+                                  <span className="min-w-0 truncate">
+                                    {poolLabel}
+                                  </span>
+                                  {item.model ? (
+                                    <>
+                                      <span className="shrink-0 text-fg-3">
+                                        ·
+                                      </span>
+                                      <code className="shrink-0 rounded-[4px] bg-surface px-1.5 py-0.5 font-mono text-caption text-fg-1">
+                                        {item.model}
+                                      </code>
+                                    </>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                         <div className="min-w-0 space-y-1">
