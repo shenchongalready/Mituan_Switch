@@ -114,14 +114,88 @@ fn eligible(a: &AppType, kind: &str) -> bool {
     )
 }
 
+// Allowlist IPC fields instead of serializing a Provider (which contains the Key).
+struct Candidate {
+    id: String,
+    name: String,
+    pool_title: String,
+    pool_type: &'static str,
+    plan_id: Option<String>,
+    model: Option<String>,
+}
+impl Candidate {
+    fn new(row: &Provider, pool: &PoolView) -> Self {
+        Self {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            pool_title: pool.title.clone(),
+            pool_type: pool.pool_type,
+            plan_id: pool.plan_id.clone(),
+            model: pool.allowed_models.first().cloned(),
+        }
+    }
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Report {
+    lines: Vec<String>,
+    enabled: Vec<Value>,
+    skipped: std::collections::BTreeMap<String, String>,
+    restart: Vec<String>,
+}
+impl Report {
+    fn enabled(&mut self, a: &AppType, c: &Candidate, original: Option<&Provider>) {
+        let app = a.as_str().to_string();
+        if !self.restart.contains(&app) {
+            self.restart.push(app.clone());
+        }
+        self.enabled.push(json!({
+            "app":app, "pool_title":c.pool_title, "pool_type":c.pool_type,
+            "plan_id":c.plan_id, "model":c.model, "mode":"direct",
+            "mituan_card_name":c.name, "original_card_name":original.map(|p| &p.name),
+            "original_card_id":original.map(|p| &p.id), "restart_required":true
+        }));
+    }
+    fn skip(&mut self, a: &AppType, why: &str) {
+        self.lines.push(format!("{}：{why}", tool(a)));
+        self.skipped
+            .entry(a.as_str().into())
+            .or_default()
+            .push_str(why);
+    }
+    pub(super) fn incomplete() -> Self {
+        let mut report = Self::default();
+        for a in TOOLS {
+            report.skip(
+                &a,
+                "自动加载未完成，请刷新号池并使用「添加或刷新」检查卡片。",
+            );
+        }
+        report
+    }
+    pub(super) fn attach(self, session: &mut Value) {
+        if self.lines.is_empty() {
+            return;
+        }
+        let skipped: Vec<_> = self
+            .skipped
+            .into_iter()
+            .map(|(app, reason)| json!({"app":app,"reason":reason}))
+            .collect();
+        session["auto_setup"] =
+            json!({"enabled":self.enabled,"skipped":skipped,"restart_tools":self.restart});
+        session["setup"] = json!(self.lines);
+    }
+}
+
 struct Target {
     app: AppType,
     prior: Check<(String, Value)>,
-    defaults: Vec<(String, String)>,
+    defaults: Vec<Candidate>,
 }
 
 impl Target {
-    fn activate(&self, s: &AppState) -> Check<String> {
+    fn activate(&self, s: &AppState, report: &mut Report) -> Check<String> {
         let a = &self.app;
         let prior = self.prior.as_ref().map_err(|e| *e)?;
         if self.defaults.is_empty() {
@@ -131,29 +205,41 @@ impl Target {
             return Err("原配置刚刚发生变化，未自动切换");
         }
         if *a == AppType::OpenCode {
+            if self
+                .defaults
+                .iter()
+                .any(|c| prior.1["provider"].get(&c.id).is_some())
+            {
+                return Err(UNKNOWN);
+            }
             let mut names = vec![];
-            for (id, name) in &self.defaults {
-                if prior.1["provider"].get(id).is_some() {
-                    return Err(UNKNOWN);
-                }
-                match ProviderService::switch(s, a.clone(), id) {
-                    Ok(_) => names.push(name.as_str()),
-                    Err(_) => names.push("有卡片写入失败，请手动检查"),
+            for c in &self.defaults {
+                match ProviderService::switch(s, a.clone(), &c.id) {
+                    Ok(_) => {
+                        report.enabled(a, c, None);
+                        names.push(c.name.as_str());
+                    }
+                    Err(_) => report.skip(a, &format!("{} 写入失败，请手动检查。", c.name)),
                 }
             }
+            if names.is_empty() {
+                return Err("未添加新供应商");
+            }
             return Ok(format!(
-                "已保留原供应商和默认模型。添加结果：{}。",
+                "已保留原供应商和默认模型。已添加{}。",
                 names.join("、")
             ));
         }
-        let [(id, name)] = &self.defaults[..] else {
+        let [c] = &self.defaults[..] else {
             return Err("默认号池不唯一，未自动切换");
         };
+        let name = &c.name;
         let original =
             s.db.get_provider_by_id(&prior.0, a)
                 .map_err(|_| UNKNOWN)?
                 .ok_or(UNKNOWN)?;
-        let result = ProviderService::switch(s, a.clone(), id).map_err(|_| "自动切换失败")?;
+        let result = ProviderService::switch(s, a.clone(), &c.id).map_err(|_| "自动切换失败")?;
+        report.enabled(a, c, Some(&original));
         let warning = if result.warnings.is_empty() {
             ""
         } else {
@@ -166,17 +252,14 @@ impl Target {
     }
 }
 
-fn targets(s: &AppState) -> (Vec<Target>, Vec<String>) {
+fn targets(s: &AppState) -> (Vec<Target>, Report) {
     let mut apps = vec![];
-    let mut notes = vec![];
+    let mut notes = Report::default();
     for app in TOOLS {
         if crate::commands::tool_runs_in_wsl(app.as_str())
             || crate::commands::locate_detected_tool(app.as_str(), Duration::from_secs(3)).is_err()
         {
-            notes.push(format!(
-                "{}：未检测到可用的本机命令，安装后可手动添加。",
-                tool(&app)
-            ));
+            notes.skip(&app, "未检测到可用的本机命令，安装后可手动添加。");
             continue;
         }
         apps.push(Target {
@@ -188,9 +271,9 @@ fn targets(s: &AppState) -> (Vec<Target>, Vec<String>) {
     (apps, notes)
 }
 
-pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Vec<String>> {
+pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Report> {
     if !claim(s)? {
-        return Ok(vec![]);
+        return Ok(Report::default());
     }
     let state = s.clone();
     let (mut apps, mut notes) = tokio::task::spawn_blocking(move || targets(&state))
@@ -220,26 +303,27 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Vec<String>> 
                     p.pool_type,
                     category(&e)
                 );
-                notes.push(format!(
-                    "{}：未取得设备令牌，请用「添加或刷新」重试。",
-                    p.title
-                ));
+                for target in &apps {
+                    notes.skip(
+                        &target.app,
+                        &format!("{} 未取得设备令牌，请用「添加或刷新」重试。", p.title),
+                    );
+                }
                 continue;
             }
         };
         for target in &mut apps {
             let app = &target.app;
             let row = make_card(app, owner, &pool, &key)?;
-            let candidate = (row.id.clone(), row.name.clone());
+            let candidate = Candidate::new(&row, &pool);
             if store_card(s, app.clone(), row, "auto", pool.pool_type)
                 .await
                 .is_err()
             {
-                notes.push(format!(
-                    "{}：{} 卡片未确认写入，请用「添加或刷新」检查。",
-                    tool(app),
-                    pool.title
-                ));
+                notes.skip(
+                    app,
+                    &format!("{} 卡片未确认写入，请用「添加或刷新」检查。", pool.title),
+                );
             } else if eligible(app, pool.pool_type) {
                 target.defaults.push(candidate);
             }
@@ -248,14 +332,18 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Vec<String>> 
     let state = s.clone();
     tokio::task::spawn_blocking(move || {
         for target in apps {
-            let result = target.activate(&state);
+            let result = target.activate(&state, &mut notes);
             log::info!(
                 "[MITUAN] auto tool={} activate={}",
                 target.app.as_str(),
                 result.as_ref().err().copied().unwrap_or("ok")
             );
-            let summary = result.unwrap_or_else(|why| format!("{why}。{MANUAL}"));
-            notes.push(format!("{}：{summary}", tool(&target.app)));
+            match result {
+                Ok(summary) => notes
+                    .lines
+                    .push(format!("{}：{summary}", tool(&target.app))),
+                Err(why) => notes.skip(&target.app, &format!("{why}。{MANUAL}")),
+            }
         }
         notes
     })
@@ -267,6 +355,20 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Vec<String>> 
 mod tests {
     use super::*;
     use crate::Database;
+
+    #[test]
+    fn skipped_report_is_scoped_and_repeat_login_has_no_summary() {
+        let mut out = json!({"state":"signed_in"});
+        Report::default().attach(&mut out);
+        assert!(out.get("auto_setup").is_none());
+        let mut r = Report::default();
+        r.skip(&AppType::Claude, ROUTED);
+        r.skip(&AppType::Claude, MANUAL);
+        r.attach(&mut out);
+        assert_eq!(out["auto_setup"]["skipped"].as_array().unwrap().len(), 1);
+        assert_eq!(out["auto_setup"]["skipped"][0]["app"], "claude");
+        assert_eq!(out["auto_setup"]["restart_tools"], json!([]));
+    }
 
     #[test]
     fn first_login_matrix() {
@@ -342,6 +444,7 @@ mod tests {
             }
         }
         s.db.init_default_official_providers().unwrap();
+        let mut report = Report::default();
         for (app, path, _) in source {
             let mut target = Target {
                 app: app.clone(),
@@ -352,7 +455,7 @@ mod tests {
                 let pool = super::super::tests::pool(gpt);
                 let row = make_card(&app, 4, &pool, &Secret::new("test-only")).unwrap();
                 if eligible(&app, pool.pool_type) {
-                    target.defaults.push((row.id.clone(), row.name.clone()));
+                    target.defaults.push(Candidate::new(&row, &pool));
                 }
                 rt.block_on(store_card(&s, app.clone(), row, "auto", pool.pool_type))
                     .unwrap();
@@ -374,18 +477,18 @@ mod tests {
                     &s,
                     &app,
                     case == "stack",
-                    Some(&target.defaults[0].0),
+                    Some(&target.defaults[0].id),
                 ))
                 .unwrap();
-                assert_eq!(target.activate(&s), Err(ROUTED));
+                assert_eq!(target.activate(&s, &mut report), Err(ROUTED));
                 rt.block_on(controller::exit(&s, &app)).unwrap();
             } else if matches!(case, "edited" | "invalid") {
                 let before = std::fs::read(&path).unwrap();
-                assert!(target.activate(&s).is_err());
+                assert!(target.activate(&s, &mut report).is_err());
                 assert_eq!(std::fs::read(&path).unwrap(), before);
             } else {
                 target
-                    .activate(&s)
+                    .activate(&s, &mut report)
                     .unwrap_or_else(|e| panic!("{}: {e}", app.as_str()));
                 if app == AppType::OpenCode {
                     let v = crate::opencode_config::read_opencode_config().unwrap();
@@ -407,6 +510,19 @@ mod tests {
             }
         }
         if matches!(case, "fresh" | "import") {
+            let mut session = json!({});
+            report.attach(&mut session);
+            let auto = &session["auto_setup"];
+            assert_eq!(auto["enabled"].as_array().unwrap().len(), 4);
+            assert_eq!(
+                auto["restart_tools"],
+                json!(["claude", "codex", "opencode"])
+            );
+            assert_eq!(auto["enabled"][0]["plan_id"], "27");
+            assert_eq!(auto["enabled"][1]["pool_type"], "gpt");
+            assert!(auto["enabled"][1]["original_card_name"].is_string());
+            assert!(auto["enabled"][2]["original_card_name"].is_null());
+            assert!(!session.to_string().contains("test-only"));
             rt.block_on(cleanup(&s, 4)).unwrap();
             assert!(!claim(&s).unwrap());
         }

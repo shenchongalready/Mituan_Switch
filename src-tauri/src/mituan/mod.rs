@@ -408,11 +408,9 @@ pub async fn mituan_account(
                     .await
                     .unwrap_or_else(|_| {
                         log::warn!("[MITUAN] auto setup incomplete");
-                        vec!["自动加载未完成，请刷新号池并使用「添加或刷新」检查卡片。".into()]
+                        first_login::Report::incomplete()
                     });
-                if !notes.is_empty() {
-                    view["setup"] = json!(notes);
-                }
+                notes.attach(&mut view);
             } else {
                 log::info!("[MITUAN] {action} verify_required");
             }
