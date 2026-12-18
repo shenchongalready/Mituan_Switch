@@ -159,6 +159,20 @@ pub struct KeyringStore;
 
 impl KeyringStore {
     fn entry(name: &str) -> Result<keyring::Entry> {
+        // The upstream home override must isolate keychain entries just like the DB.
+        // Keep the service and all ordinary account names unchanged.
+        let scoped;
+        let name = if let Some(home) = std::env::var_os("CC_SWITCH_TEST_HOME")
+            .filter(|h| !h.to_string_lossy().trim().is_empty())
+        {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            home.hash(&mut hash);
+            scoped = format!("test/{:016x}/{name}", hash.finish());
+            scoped.as_str()
+        } else {
+            name
+        };
         keyring::Entry::new(SERVICE, name).map_err(|e| CredError::Keychain(e.to_string()))
     }
 }

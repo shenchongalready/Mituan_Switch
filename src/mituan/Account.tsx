@@ -33,6 +33,7 @@ type Session = {
     | "expired"
     | "account_disabled";
   username?: string;
+  setup?: string[];
 };
 function call<T>(action: string, args: Record<string, unknown> = {}) {
   return invoke<T>("mituan_account", { action, args });
@@ -110,6 +111,13 @@ export function Account({ billing = false }: { billing?: boolean }) {
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [disableTokens, setDisableTokens] = useState(true);
+  const refreshCards = async () => {
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ["providers"] }),
+      cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
+      invoke("update_tray_menu").catch(() => false),
+    ]);
+  };
   const refresh = async () => {
     setPools([]);
     setBills({});
@@ -138,7 +146,10 @@ export function Account({ billing = false }: { billing?: boolean }) {
   const change = async (action: string, args?: Record<string, unknown>) => {
     const s = await call<Session>(action, args);
     setSession(s);
-    if (s.state === "signed_in") await refresh();
+    if (s.state === "signed_in") {
+      if (s.setup?.length) await refreshCards();
+      await refresh();
+    }
   };
   const reload = () => task(() => change("restore"));
   useEffect(() => {
@@ -159,7 +170,7 @@ export function Account({ billing = false }: { billing?: boolean }) {
     task(async () => {
       const r = await call<{ remote: string }>("logout", {
         disableTokens,
-      }).finally(() => cache.invalidateQueries({ queryKey: ["providers"] }));
+      }).finally(refreshCards);
       setPools([]);
       setBills({});
       setSession({ state: "signed_out" });
@@ -206,6 +217,21 @@ export function Account({ billing = false }: { billing?: boolean }) {
           session.state !== "offline" &&
           session.state !== "account_disabled" && (
             <form className="max-w-sm space-y-4" onSubmit={submit}>
+              {!verify && (
+                <aside className="space-y-2 rounded-lg bg-surface p-3 text-fg-2">
+                  <h2 className="font-semibold text-fg-1">第一次使用</h2>
+                  <p>
+                    首次登录会为已安装的工具申请设备令牌并添加可用号池。请先关闭工具，避免同时修改配置。
+                  </p>
+                  <p>
+                    Codex 默认直连 GPT，Claude Code 默认直连 MiniMax。OpenCode
+                    添加两个池，不改默认模型。
+                  </p>
+                  <p>
+                    正在路由、聚合或无法识别原配置时，请手动选择。之后登录不会自动切换。
+                  </p>
+                </aside>
+              )}
               {verify ? (
                 <Input
                   name="code"
@@ -252,11 +278,25 @@ export function Account({ billing = false }: { billing?: boolean }) {
           )}
         {signed && (
           <>
+            {!billing && session.setup?.length ? (
+              <section
+                role="status"
+                className="space-y-2 rounded-xl border border-border p-4"
+              >
+                <h2 className="font-semibold">已登录 · 首次加载结果</h2>
+                {session.setup.map((line, i) => (
+                  <p key={i}>{line}</p>
+                ))}
+                <p className="font-medium">
+                  配置生效前，请完全退出并重开已接入的工具。
+                </p>
+              </section>
+            ) : null}
             <div className="text-fg-2">
               {session.username} ·{" "}
               {billing
                 ? "当前周期，包含此账号所有设备。费用以米团账本为准。"
-                : "添加卡片会核验或创建设备令牌。添加后到对应工具选择卡片和连接模式。"}
+                : "「添加或刷新」会核验或创建设备令牌。需要调整时，到工具页选择卡片和连接模式。"}
             </div>
             {!busy && !pools.length && <p>暂无可用号池。</p>}
             {pools.map((p, i) => (
@@ -296,9 +336,7 @@ export function Account({ billing = false }: { billing?: boolean }) {
                                 app,
                                 models: p.allowed_models,
                               });
-                              await cache.invalidateQueries({
-                                queryKey: ["providers", app],
-                              });
+                              await refreshCards();
                               setNotice(
                                 toolNames[app] +
                                   " 卡片已就绪，请到工具页选择。",

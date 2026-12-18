@@ -14,7 +14,10 @@ mod tokens;
 mod transport;
 pub use desktop::{DesktopAuth, DesktopSession, LogoutReceipt, RemoteLogout};
 pub use pools::{Bill, PoolView};
+// Closed vocabulary only: no URL, request body, headers, account or server messages.
+pub type Trace = fn(&'static str, &'static str, u16, u128);
 pub struct Client {
+    trace: Trace,
     store: Arc<dyn Store>,
 
     helper_lock: Mutex<()>,
@@ -35,6 +38,7 @@ impl Client {
     pub fn new(panel_url: impl Into<String>, api_url: impl Into<String>) -> Self {
         Self {
             store: Arc::new(KeyringStore),
+            trace: |_, _, _, _| {},
 
             helper_lock: Mutex::new(()),
             panel_url: panel_url.into().trim_end_matches('/').to_owned(),
@@ -52,6 +56,11 @@ impl Client {
             #[cfg(test)]
             replies: Default::default(),
         }
+    }
+
+    pub fn with_trace(mut self, trace: Trace) -> Self {
+        self.trace = trace;
+        self
     }
 
     pub fn panel_url(&self) -> &str {

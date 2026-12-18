@@ -1,4 +1,5 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
+mod first_login;
 use crate::{
     mode::{
         controller,
@@ -320,6 +321,55 @@ fn device(state: &AppState) -> Result<String> {
     state.db.set_setting(slot, &value).map_err(err)?;
     Ok(value)
 }
+fn category(e: &mituan_account::ApiError) -> &'static str {
+    use mituan_account::ApiError::*;
+    match e {
+        Network(_) => "network",
+        Incompatible { .. } => "protocol",
+        Credentials(_) => "keychain",
+        RateLimited => "rate_limit",
+        AlreadySignedIn | SessionChanged | Unauthorized | VerificationEnded => "auth",
+        TokenDisabled | AccountDisabled => "disabled",
+        _ => "rejected",
+    }
+}
+
+async fn store_card(
+    s: &AppState,
+    app: AppType,
+    row: Provider,
+    source: &'static str,
+    pool: &'static str,
+) -> Result<()> {
+    let state = s.clone();
+    tokio::task::spawn_blocking(move || {
+        let start = std::time::Instant::now();
+        let id = row.id.clone();
+        let mut stage = "write";
+        let result = (|| {
+            save(&state, app.clone(), row)?;
+            stage = "readback";
+            if !ProviderService::list(&state, app.clone())
+                .map_err(err)?
+                .contains_key(&id)
+            {
+                return Err("工具列表未读到刚保存的卡片，请核对后再操作".into());
+            }
+            stage = "listed";
+            Ok(())
+        })();
+        log::info!(
+            "[MITUAN] {source} tool={} pool={pool} stage={stage} ok={} ms={}",
+            app.as_str(),
+            result.is_ok(),
+            start.elapsed().as_millis()
+        );
+        result
+    })
+    .await
+    .map_err(err)?
+}
+
 #[tauri::command]
 pub async fn mituan_account(
     state: State<'_, AppState>,
@@ -328,22 +378,46 @@ pub async fn mituan_account(
     args: Value,
 ) -> Result<Value> {
     let mut auth = account.0.lock().await;
-    let client = Client::new(PANEL, format!("{API}/v1"));
+    let client = Client::new(PANEL, format!("{API}/v1")).with_trace(|stage, result, status, ms| {
+        log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms}");
+    });
     let field = |n: &str| args[n].as_str().ok_or("缺少参数");
     match action.as_str() {
         "restore" => Ok(json!(auth.restore(&client).await.map_err(err)?)),
-        "login" => Ok(json!(auth
-            .login(
-                &client,
-                field("username")?,
-                &Secret::new(field("password")?)
-            )
-            .await
-            .map_err(err)?)),
-        "verify" => Ok(json!(auth
-            .verify(&client, &Secret::new(field("code")?))
-            .await
-            .map_err(err)?)),
+        "login" | "verify" => {
+            use mituan_account::DesktopSession;
+            log::info!("[MITUAN] {action} begin");
+            let result = if action == "login" {
+                auth.login(
+                    &client,
+                    field("username")?,
+                    &Secret::new(field("password")?),
+                )
+                .await
+            } else {
+                auth.verify(&client, &Secret::new(field("code")?)).await
+            };
+            let session = result.map_err(|e| {
+                log::warn!("[MITUAN] {action} failed={}", category(&e));
+                err(e)
+            })?;
+            let mut view = json!(session);
+            if matches!(session, DesktopSession::SignedIn { .. }) {
+                log::info!("[MITUAN] {action} ok");
+                let notes = first_login::setup(&state, &client)
+                    .await
+                    .unwrap_or_else(|_| {
+                        log::warn!("[MITUAN] auto setup incomplete");
+                        vec!["自动加载未完成，请刷新号池并使用「添加或刷新」检查卡片。".into()]
+                    });
+                if !notes.is_empty() {
+                    view["setup"] = json!(notes);
+                }
+            } else {
+                log::info!("[MITUAN] {action} verify_required");
+            }
+            Ok(view)
+        }
         "cancel" => {
             auth.cancel_verification();
             Ok(Value::Null)
@@ -355,18 +429,23 @@ pub async fn mituan_account(
                 .into_iter()
                 .find(|a| Some(a.as_str()) == args["app"].as_str())
                 .ok_or("暂不支持该工具")?;
+            log::info!("[MITUAN] manual tool={} begin", a.as_str());
             let owner = client.owner().map_err(err)?.ok_or("请先登录")?;
             let models: Vec<String> =
                 serde_json::from_value(args["models"].clone()).map_err(|_| "模型名单无效")?;
             let (pool, key) = client
                 .provision(owner, field("plan")?, &device(&state)?, &models)
                 .await
-                .map_err(err)?;
+                .map_err(|e| {
+                    log::warn!(
+                        "[MITUAN] manual tool={} provision={}",
+                        a.as_str(),
+                        category(&e)
+                    );
+                    err(e)
+                })?;
             let row = make_card(&a, owner, &pool, &key)?;
-            let s = state.inner().clone();
-            tokio::task::spawn_blocking(move || save(&s, a, row))
-                .await
-                .map_err(err)??;
+            store_card(&state, a, row, "manual", pool.pool_type).await?;
             Ok(Value::Null)
         }
         "logout" => {

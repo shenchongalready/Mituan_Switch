@@ -2,7 +2,7 @@ use super::*;
 use crate::Database;
 use std::sync::Arc;
 
-fn pool(gpt: bool) -> PoolView {
+pub(super) fn pool(gpt: bool) -> PoolView {
     PoolView {
         plan_id: Some(if gpt { "17" } else { "27" }.into()),
         pool_type: if gpt { "gpt" } else { "claude" },

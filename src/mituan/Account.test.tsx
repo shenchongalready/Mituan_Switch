@@ -52,13 +52,14 @@ it("allows five direct combinations and restricts proxy modes to two tools", () 
     }
   expect(canConnect("gemini", "gpt", "direct")).toBe(false);
 });
-it("login and verification do not issue keys; adding a card submits the displayed plan and list", async () => {
+it("UI leaves first login setup to the host and submits the displayed plan and list on manual add", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_out" })
     .mockResolvedValueOnce({ state: "verification_required" })
     .mockResolvedValueOnce({ state: "signed_in", username: "test" })
     .mockResolvedValueOnce([sample])
-    .mockResolvedValueOnce(null);
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(true);
   mount();
   fireEvent.change(await screen.findByPlaceholderText("用户名或邮箱"), {
     target: { value: "test" },
@@ -76,7 +77,7 @@ it("login and verification do not issue keys; adding a card submits the displaye
   expect(mock).toHaveBeenCalledTimes(4);
   fireEvent.click(add);
   await waitFor(() =>
-    expect(mock).toHaveBeenLastCalledWith("mituan_account", {
+    expect(mock).toHaveBeenCalledWith("mituan_account", {
       action: "add",
       args: { app: "codex", models: sample.allowed_models, plan: "27" },
     }),
@@ -109,13 +110,14 @@ it("keeps account on cleanup conflict", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([])
-    .mockRejectedValueOnce("恢复失败");
+    .mockRejectedValueOnce("恢复失败")
+    .mockResolvedValueOnce(true);
   mount();
   fireEvent.click(await screen.findByText("退出米团账号"));
   fireEvent.click(screen.getByText("确认退出"));
   expect(await screen.findByRole("alert")).toHaveTextContent("恢复失败");
   expect(screen.getByText(/member/)).toBeTruthy();
-  expect(mock).toHaveBeenCalledTimes(3);
+  expect(mock).toHaveBeenCalledTimes(4);
 });
 
 import { managed, protectCard } from "./policy";
@@ -154,7 +156,8 @@ it.each([true, false])(
     mock
       .mockResolvedValueOnce({ state: "signed_in", username: "member" })
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce({ remote: "confirmed" });
+      .mockResolvedValueOnce({ remote: "confirmed" })
+      .mockResolvedValueOnce(true);
     mount();
     fireEvent.click(await screen.findByText("退出米团账号"));
     const option = screen.getByRole("checkbox", {
@@ -164,7 +167,7 @@ it.each([true, false])(
     if (!retire) fireEvent.click(option);
     fireEvent.click(screen.getByText("确认退出"));
     await waitFor(() =>
-      expect(mock).toHaveBeenLastCalledWith("mituan_account", {
+      expect(mock).toHaveBeenCalledWith("mituan_account", {
         action: "logout",
         args: { disableTokens: retire },
       }),
@@ -287,4 +290,42 @@ it("sends Codex MiniMax to routing help and Claude GPT directly to switch", asyn
     expect(needsRouteDialog).toHaveBeenCalledTimes(app === "codex" ? 1 : 0);
     expect(switchDirect).toHaveBeenCalledTimes(app === "codex" ? 0 : 1);
   }
+});
+
+it("shows first-login results even when the subsequent quota refresh fails", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_out" })
+    .mockResolvedValueOnce({
+      state: "signed_in",
+      setup: [
+        "Codex：已直连「米团 · GPT」，原配置在「原卡」。",
+        "Claude Code：正在路由或聚合，已保留当前模式。",
+      ],
+    })
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce("刷新失败");
+  mount();
+  expect(await screen.findByText("第一次使用")).toBeTruthy();
+  fireEvent.submit(screen.getByText("登录米团").closest("form")!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("刷新失败");
+  expect(screen.getByRole("status")).toHaveTextContent("原配置在「原卡」");
+  expect(screen.getByRole("status")).toHaveTextContent("已保留当前模式");
+  expect(screen.getByRole("status")).toHaveTextContent("重开");
+  expect(mock.mock.calls.map((c) => c[0])).toEqual([
+    "mituan_account",
+    "mituan_account",
+    "update_tray_menu",
+    "mituan_account",
+  ]);
+});
+it("restoration does not start provisioning", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_in" })
+    .mockResolvedValueOnce([sample]);
+  mount();
+  expect(await screen.findByText(/添加或刷新 Claude Code/)).toBeTruthy();
+  expect(screen.queryByText(/首次加载结果/)).toBeNull();
+  expect(
+    mock.mock.calls.map((c) => (c[1] as { action: string }).action),
+  ).toEqual(["restore", "pools"]);
 });

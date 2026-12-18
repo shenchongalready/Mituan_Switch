@@ -178,26 +178,49 @@ impl Client {
                 panic!("Unexpected panel call {endpoint}")
             }
         }
-        let http = self
-            .http
-            .as_ref()
-            .map_err(|_| ApiError::Network("无法初始化 HTTP 客户端".into()))?;
+        let stage = match endpoint.split('?').next().unwrap_or("") {
+            "/api/status" => "status",
+            "/api/user/login/encryption-key" => "challenge",
+            "/api/user/login" => "login",
+            "/api/user/login/2fa" => "verify",
+            "/api/user/auth/refresh" => "refresh",
+            "/api/subscription/self/managed" => "pools",
+            "/api/token/" if method == Method::POST => "issue",
+            "/api/token/" if method == Method::GET => "lookup",
+            path if path.starts_with("/api/token/") && path.ends_with("/key") => "fetch",
+            _ => "other",
+        };
+        let start = std::time::Instant::now();
+        let trace =
+            |result, status| (self.trace)(stage, result, status, start.elapsed().as_millis());
+        let http = self.http.as_ref().map_err(|_| {
+            trace("init", 0);
+            ApiError::Network("无法初始化 HTTP 客户端".into())
+        })?;
         let mut request = http.request(method, url).headers(headers);
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let mut response = request.send().await.map_err(network_error)?;
+        let mut response = request.send().await.map_err(|e| {
+            trace(failure(&e), 0);
+            network_error(e)
+        })?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         if response
             .content_length()
             .is_some_and(|size| size > MAX_RESPONSE as u64)
         {
+            trace("oversize", status);
             return Err(incompatible(endpoint, "响应大小"));
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(network_error)? {
+        while let Some(chunk) = response.chunk().await.map_err(|e| {
+            trace("read_failed", status);
+            network_error(e)
+        })? {
             if bytes.len() + chunk.len() > MAX_RESPONSE {
+                trace("oversize", status);
                 return Err(incompatible(endpoint, "响应大小"));
             }
             bytes.extend_from_slice(&chunk);
@@ -205,8 +228,19 @@ impl Client {
         let body = match serde_json::from_slice(&bytes) {
             Ok(value) => value,
             Err(_) if !(200..300).contains(&status) => Value::Null,
-            Err(_) => return Err(incompatible(endpoint, "JSON 响应")),
+            Err(_) => {
+                trace("invalid_json", status);
+                return Err(incompatible(endpoint, "JSON 响应"));
+            }
         };
+        trace(
+            if body["success"] == false {
+                "rejected"
+            } else {
+                "received"
+            },
+            status,
+        );
         Ok(Response {
             status,
             headers,
@@ -222,4 +256,41 @@ fn network_error(error: reqwest::Error) -> ApiError {
         "连接失败，请检查网络和服务器地址"
     };
     ApiError::Network(message.into())
+}
+
+// reqwest errors may embed URLs. Only return static categories, even for chained I/O errors.
+fn failure(e: &reqwest::Error) -> &'static str {
+    use std::{error::Error, io::ErrorKind};
+    if e.is_timeout() {
+        return if e.is_connect() {
+            "connect_timeout"
+        } else {
+            "request_timeout"
+        };
+    }
+    let mut source = e.source();
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                ErrorKind::ConnectionRefused => return "refused",
+                ErrorKind::ConnectionReset => return "reset",
+                ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => return "unreachable",
+                ErrorKind::UnexpectedEof => return "eof",
+                _ => {}
+            }
+        }
+        let detail = cause.to_string().to_ascii_lowercase();
+        if detail.contains("dns") || detail.contains("lookup address") {
+            return "dns";
+        }
+        if detail.contains("certificate") || detail.contains("tls") {
+            return "tls";
+        }
+        source = cause.source();
+    }
+    if e.is_connect() {
+        "connect_failed"
+    } else {
+        "send_failed"
+    }
 }
