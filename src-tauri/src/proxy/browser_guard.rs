@@ -62,7 +62,8 @@ pub(super) async fn reject_browser_requests(
                 Json(json!({
                     "error": {
                         "type": "forbidden",
-                        "message": format!("CC Switch local proxy: {reason}"),
+                        // MITUAN: 面向工具的报错使用发行名称。
+                        "message": format!("Mituan Switch local proxy: {reason}"),
                     }
                 })),
             )
