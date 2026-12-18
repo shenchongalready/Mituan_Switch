@@ -14,6 +14,7 @@ import { toolNames, type MituanToolId } from "./policy";
 import type { AutoSetupReport, AutoSetupToolItem } from "./types";
 
 interface AutoSetupResultViewProps {
+  manual?: boolean;
   username?: string;
   report?: AutoSetupReport | null;
   fallbackLines?: string[];
@@ -74,6 +75,7 @@ function groupEnabledByTool(items: AutoSetupToolItem[]): GroupedToolItems[] {
 }
 
 export function AutoSetupResultView({
+  manual = false,
   username,
   report,
   fallbackLines,
@@ -112,11 +114,17 @@ export function AutoSetupResultView({
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="m-0 text-title text-fg-1">
-                登录成功，已完成首次自动加载
+                {manual
+                  ? "默认配置结果"
+                  : report && groupedEnabled.length === 0
+                    ? "登录成功，未自动切换工具"
+                    : "登录成功，已完成首次自动加载"}
               </h2>
               <p className="mt-1 text-body text-fg-2">
                 {username ? `账号 ${username} 已登录。` : "账号已登录。"}
-                以下是为本机工具自动启用的号池、原有配置保存位置及重启说明。
+                {report && !groupedEnabled.length
+                  ? "请查看下方原因，处理后可在账号页点击「启用默认配置」。"
+                  : "下方列出已启用的号池、原配置和重启说明。"}
               </p>
             </div>
           </div>

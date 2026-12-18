@@ -36,7 +36,7 @@ struct Pool {
 }
 
 fn refused() -> ApiError {
-    ApiError::Rejected("请检查当前计划的授权或设备令牌".into())
+    ApiError::PoolUnavailable
 }
 
 fn parse_pool(item: &Value) -> Result<Pool> {

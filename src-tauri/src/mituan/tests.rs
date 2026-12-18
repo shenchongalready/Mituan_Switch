@@ -187,7 +187,10 @@ fn isolated_logout() {
     if case == "conflict" {
         s.db.set_setting(&restore_slot(&AppType::Codex), "missing")
             .unwrap();
-        assert!(rt.block_on(cleanup(&s, 4)).is_err());
+        assert_eq!(
+            rt.block_on(cleanup(&s, 4)),
+            Err(AccountError::OriginalNotFound)
+        );
         assert!(s
             .db
             .get_all_providers(&AppType::Codex)
@@ -371,5 +374,37 @@ fn local_defaults_and_explicit_choices() {
         !serde_json::from_value::<AppSettings>(saved)
             .unwrap()
             .preserve_codex_official_auth_on_switch
+    );
+}
+
+#[test]
+fn account_ipc_only_serializes_known_codes() {
+    use mituan_account::ApiError;
+    for (e, code) in [
+        (ApiError::LoginRejected, "LOGIN_REJECTED"),
+        (ApiError::VerificationRejected, "VERIFICATION_REJECTED"),
+        (
+            ApiError::Network("private: https://example.invalid/?session=secret".into()),
+            "NETWORK",
+        ),
+        (ApiError::Rejected("账号已被禁用".into()), "REJECTED"),
+        (
+            ApiError::Incompatible {
+                endpoint: "private".into(),
+                field: "private".into(),
+            },
+            "PROTOCOL",
+        ),
+        (
+            ApiError::TokenRetirementUnconfirmed,
+            "TOKEN_RETIREMENT_UNCONFIRMED",
+        ),
+        (ApiError::SessionChanged, "SESSION_CHANGED"),
+    ] {
+        assert_eq!(json!(AccountError::from(e)), json!({"code":code}));
+    }
+    assert_eq!(
+        json!(AccountError::CardReadbackFailed),
+        json!({"code":"CARD_READBACK_FAILED"})
     );
 }

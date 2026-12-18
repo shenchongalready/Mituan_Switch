@@ -32,7 +32,7 @@ impl Client {
             let mut headers = HeaderMap::new();
             let mut value =
                 HeaderValue::from_str(&format!("Bearer {}", session.access_token.expose()))
-                    .map_err(|_| ApiError::Rejected("本地会话格式无效".into()))?;
+                    .map_err(|_| ApiError::InvalidSession)?;
             value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
             let response = self

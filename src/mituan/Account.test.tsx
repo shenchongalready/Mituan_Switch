@@ -16,6 +16,7 @@ import { resolveRequestLogColumns } from "@/components/usage/requestLogColumns";
 import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";
 import zh from "@/i18n/locales/zh.json";
 import { parseView } from "@/lib/navigation";
+import { formatMituanError } from "./errors";
 import { Account, Usage } from "./Account";
 import { canConnect, managed, matchesPoolCardId, protectCard } from "./policy";
 
@@ -156,7 +157,7 @@ it("renders device tool connection statuses and differentiates active vs unadded
 it("translates raw backend and runtime login failures into member-friendly notices", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_out" })
-    .mockRejectedValueOnce("服务器拒绝：验证未通过，请检查输入或重新登录")
+    .mockRejectedValueOnce({ code: "LOGIN_REJECTED", message: "网络错误：429" })
     .mockRejectedValueOnce(
       new Error("InvokeError: http://127.0.0.1/api/user/login stack panicked"),
     );
@@ -251,9 +252,10 @@ it("shows account ledger blocks, empty state and read-failure state cleanly", as
   mock
     .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
     .mockResolvedValueOnce([sample])
-    .mockRejectedValueOnce(
-      new Error("reqwest::Error timeout https://internal"),
-    );
+    .mockRejectedValueOnce({
+      code: "NETWORK",
+      message: "reqwest::Error https://internal",
+    });
   mount(<Account billing />);
   const errCard = await screen.findByRole("alert");
   expect(errCard).toHaveTextContent("暂时无法连接米团服务");
@@ -264,7 +266,7 @@ it("keeps account on cleanup conflict", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([])
-    .mockRejectedValueOnce("恢复失败")
+    .mockRejectedValueOnce({ code: "RESTORE_FAILED" })
     .mockResolvedValueOnce(true);
   mount();
   fireEvent.click(await screen.findByText("退出米团账号"));
@@ -480,7 +482,7 @@ it("shows structured first-login auto_setup results even when the subsequent quo
       },
     })
     .mockResolvedValueOnce(true)
-    .mockRejectedValueOnce("网络错误：刷新失败");
+    .mockRejectedValueOnce({ code: "NETWORK" });
   mount();
   fireEvent.change(await screen.findByLabelText("账号"), {
     target: { value: "shen" },
@@ -521,4 +523,51 @@ it("restoration does not start provisioning", async () => {
   expect(
     mock.mock.calls.map((c) => (c[1] as { action: string }).action),
   ).toEqual(["restore", "pools"]);
+});
+
+it("uses only a known IPC error code and ignores arbitrary error messages", () => {
+  expect(
+    formatMituanError(
+      { code: "CARD_READBACK_FAILED", message: "登录已失效" },
+      "add",
+    ).title,
+  ).toContain("已写入");
+  expect(
+    formatMituanError({ code: "VERIFICATION_REJECTED" }, "verify").title,
+  ).toContain("验证码不正确");
+  for (const raw of [
+    "网络错误",
+    new Error("验证未通过"),
+    { message: "连接超时" },
+    { code: "__proto__" },
+    { code: "constructor" },
+    { code: "BAD", message: "账号已被禁用" },
+  ]) {
+    expect(formatMituanError(raw, "login").title).toBe("登录未成功");
+  }
+});
+
+it("reuses the protected defaults action only on explicit request and shows skips", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "local" })
+    .mockResolvedValueOnce([sample])
+    .mockResolvedValueOnce({
+      auto_setup: {
+        enabled: [],
+        skipped: [{ app: "codex", reason: "保留现有路由" }],
+      },
+    })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce([sample]);
+  mount();
+  const button = await screen.findByRole("button", { name: "启用默认配置" });
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(mock).toHaveBeenCalledTimes(2);
+  fireEvent.click(button);
+  expect(await screen.findByText("默认配置结果")).toBeTruthy();
+  expect(screen.getByRole("status")).toHaveTextContent("保留现有路由");
+  expect(mock.mock.calls[2]).toEqual([
+    "mituan_account",
+    { action: "apply_defaults", args: {} },
+  ]);
 });

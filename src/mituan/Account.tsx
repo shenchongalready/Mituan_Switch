@@ -40,6 +40,7 @@ interface AccountProps {
 }
 
 interface ActiveAutoSetupState {
+  manual?: boolean;
   report?: AutoSetupReport | null;
   fallbackLines?: string[];
 }
@@ -189,6 +190,19 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
     });
   };
 
+  const applyDefaults = () =>
+    runTask("add", async () => {
+      const next =
+        await call<Pick<Session, "auto_setup" | "setup">>("apply_defaults");
+      setAutoSetupState({
+        manual: true,
+        report: next.auto_setup,
+        fallbackLines: next.setup,
+      });
+      await refreshCards();
+      await refresh();
+    });
+
   const openLogoutDialog = () => {
     setError(null);
     setDisableTokens(true);
@@ -282,6 +296,7 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
           autoSetupState ? (
             <AutoSetupResultView
               username={session?.username}
+              manual={autoSetupState.manual}
               report={autoSetupState.report}
               fallbackLines={autoSetupState.fallbackLines}
               error={confirmOpen ? null : error}
@@ -296,6 +311,7 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
               error={confirmOpen ? null : error}
               notice={notice}
               resolveConnection={resolveConnection}
+              onApplyDefaults={() => void applyDefaults()}
               onProvision={handleProvision}
               onReload={() => void reload()}
               onOpenLogout={openLogoutDialog}

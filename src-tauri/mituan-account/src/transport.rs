@@ -51,9 +51,11 @@ impl Response {
         match self.body.get("success").and_then(Value::as_bool) {
             Some(true) => Ok(()),
             // 不透传服务器的 message/code：其中可能回显提交过的凭据。
-            Some(false) => Err(ApiError::Rejected(
-                "验证未通过，请检查输入或重新登录".into(),
-            )),
+            Some(false) => Err(match endpoint {
+                crate::auth::LOGIN => ApiError::LoginRejected,
+                crate::auth::VERIFY => ApiError::VerificationRejected,
+                _ => ApiError::Rejected("请求未通过校验".into()),
+            }),
             None => Err(incompatible(endpoint, "success")),
         }
     }
@@ -185,6 +187,10 @@ impl Client {
             "/api/user/login/2fa" => "verify",
             "/api/user/auth/refresh" => "refresh",
             "/api/subscription/self/managed" => "pools",
+            "/api/user/auth/logout" => "logout",
+            "/api/subscription/self/usage" => "usage",
+            "/api/user/self" => "identity",
+            "/api/token/" if method == Method::PUT => "retire",
             "/api/token/" if method == Method::POST => "issue",
             "/api/token/" if method == Method::GET => "lookup",
             path if path.starts_with("/api/token/") && path.ends_with("/key") => "fetch",

@@ -309,3 +309,41 @@ async fn partial_retirement_holds_session_and_only_retries_unconfirmed_pool() {
     assert_eq!(c.owner().unwrap(), None);
     assert!(c.replies.lock().unwrap().is_empty());
 }
+
+#[test]
+fn rejection_depends_on_endpoint_not_message() {
+    let response = crate::transport::Response {
+        status: 200,
+        headers: Default::default(),
+        body: json!({"success":false, "message":"network error 429", "code":"UNTRUSTED"}),
+    };
+    assert!(matches!(
+        response.success(LOGIN),
+        Err(ApiError::LoginRejected)
+    ));
+    assert!(matches!(
+        response.success(crate::auth::VERIFY),
+        Err(ApiError::VerificationRejected)
+    ));
+    assert!(matches!(
+        response.success(MANAGED),
+        Err(ApiError::Rejected(_))
+    ));
+}
+
+#[tokio::test]
+async fn invalid_input_and_disabled_login_have_distinct_errors() {
+    let c = client(&[]);
+    assert!(matches!(
+        c.login("", &Secret::new("test")).await,
+        Err(ApiError::InvalidLoginInput)
+    ));
+    let c = client(&[(
+        "/api/status",
+        json!({"password_login_enabled":false,"password_login_encryption_enabled":false,"turnstile_check":false}),
+    )]);
+    assert!(matches!(
+        c.login("name", &Secret::new("test")).await,
+        Err(ApiError::PasswordLoginDisabled)
+    ));
+}

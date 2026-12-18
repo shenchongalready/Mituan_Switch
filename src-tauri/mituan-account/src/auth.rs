@@ -11,13 +11,13 @@ use crate::{
     transport::{Response, incompatible, integer, text},
 };
 
-const LOGIN: &str = "/api/user/login?turnstile=";
-const VERIFY: &str = "/api/user/login/2fa";
+pub(crate) const LOGIN: &str = "/api/user/login?turnstile=";
+pub(crate) const VERIFY: &str = "/api/user/login/2fa";
 const REFRESH: &str = "/api/user/auth/refresh";
 const LOGOUT: &str = "/api/user/auth/logout";
 
 fn invalid_local_session() -> ApiError {
-    ApiError::Rejected("本地会话内容无效或与服务器不匹配，请重新登录".into())
+    ApiError::InvalidSession
 }
 
 impl Client {
@@ -52,13 +52,11 @@ impl Client {
             || password.expose().is_empty()
             || password.expose().chars().count() > 128
         {
-            return Err(ApiError::Rejected(
-                "请输入用户名和不超过 128 个字符的密码".into(),
-            ));
+            return Err(ApiError::InvalidLoginInput);
         }
         let status = self.status().await?;
         if !status.password_login_enabled {
-            return Err(ApiError::Rejected("站点未开放密码登录".into()));
+            return Err(ApiError::PasswordLoginDisabled);
         }
         if status.turnstile_check {
             return Err(ApiError::UnsupportedVerification("Turnstile".into()));
@@ -130,7 +128,7 @@ impl Client {
             ));
         }
         if code.is_empty() {
-            return Err(ApiError::Rejected("请输入验证码".into()));
+            return Err(ApiError::MissingVerificationCode);
         }
         let response = self
             .send(

@@ -16,16 +16,31 @@ fn tool(a: &AppType) -> &'static str {
     }
 }
 
-// An existing device has already had a chance to choose providers in a previous release.
-fn claim(s: &AppState) -> Result<bool> {
-    const FLAG: &str = "mituan.first-login";
-    if s.db.get_setting(FLAG).map_err(err)?.is_some() {
-        return Ok(false);
+// A successful sign-in is never replayed. The separate success marker records only
+// an actual switch. A manual request is always explicit, including on old installs.
+const USED: &str = "mituan.first-login";
+const SEEN: &str = "mituan.login-seen";
+fn begin_login(s: &AppState) -> AccountResult<bool> {
+    for key in [SEEN, USED, "mituan.device"] {
+        if s.db
+            .get_setting(key)
+            .map_err(|_| AccountError::DatabaseUnavailable)?
+            .is_some()
+        {
+            return Ok(false);
+        }
     }
-    let fresh = s.db.get_setting("mituan.device").map_err(err)?.is_none();
-    // Consume before side effects. A failed or interrupted setup must not switch on re-login.
-    s.db.set_setting(FLAG, "1").map_err(err)?;
-    Ok(fresh)
+    s.db.set_setting(SEEN, "1")
+        .map_err(|_| AccountError::DatabaseUnavailable)?;
+    Ok(true)
+}
+
+fn record_success(s: &AppState, report: &Report) -> AccountResult<()> {
+    if !report.enabled.is_empty() {
+        s.db.set_setting(USED, "1")
+            .map_err(|_| AccountError::DatabaseUnavailable)?;
+    }
+    Ok(())
 }
 
 fn exists(path: &Path) -> Check<bool> {
@@ -34,6 +49,71 @@ fn exists(path: &Path) -> Check<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         _ => Err(UNKNOWN),
     }
+}
+
+// A native ChatGPT refresh rotates secrets. Keep both subject and workspace,
+// and compare all non-rotating fields. Unknown or third party auth stays exact.
+fn codex_baseline(mut live: Value, imported: &Value) -> Check<Value> {
+    let t: toml::Table = live["config"]
+        .as_str()
+        .ok_or(UNKNOWN)?
+        .parse()
+        .map_err(|_| UNKNOWN)?;
+    if !live["auth"].is_object() || live["config"] != imported["config"] {
+        return Err(UNKNOWN);
+    }
+    let provider = match t.get("model_provider") {
+        None => "openai",
+        Some(v) => v.as_str().ok_or(UNKNOWN)?,
+    };
+    if provider != "openai"
+        && !t
+            .get("model_providers")
+            .and_then(|m| m.get(provider))
+            .is_some_and(|v| v.is_table())
+    {
+        return Err(UNKNOWN);
+    }
+    if provider == "openai"
+        && t.get("openai_base_url").is_none()
+        && t.get("model_providers")
+            .and_then(|m| m.get("openai"))
+            .is_none()
+    {
+        if let (Some(a), Some(b)) = (
+            official_identity(&live["auth"]),
+            official_identity(&imported["auth"]),
+        ) {
+            if a != b {
+                return Err(UNKNOWN);
+            }
+            live["auth"] = a;
+            return Ok(live);
+        }
+    }
+    if live["auth"] != imported["auth"] {
+        return Err(UNKNOWN);
+    }
+    Ok(live)
+}
+
+fn official_identity(auth: &Value) -> Option<Value> {
+    if auth.get("auth_mode")?.as_str()? != "chatgpt" || !auth["OPENAI_API_KEY"].is_null() {
+        return None;
+    }
+    let sub = crate::codex_config::extract_codex_auth_user_identity(auth)?;
+    let mut stable = auth.clone();
+    let tokens = stable.get_mut("tokens")?.as_object_mut()?;
+    for field in ["account_id", "refresh_token", "access_token"] {
+        if tokens.get(field)?.as_str()?.trim().is_empty() {
+            return None;
+        }
+    }
+    tokens.remove("access_token");
+    tokens.remove("refresh_token");
+    tokens.insert("id_token".into(), json!(sub));
+    stable.as_object_mut()?.remove("last_refresh");
+    Some(stable)
 }
 
 // Check both before provisioning and immediately before the upstream switch. Never
@@ -78,26 +158,7 @@ fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
                 | exists(&crate::codex_config::get_codex_auth_path())? =>
         {
             let v = crate::codex_config::read_codex_live_settings().map_err(|_| UNKNOWN)?;
-            let t: toml::Table = v["config"]
-                .as_str()
-                .ok_or(UNKNOWN)?
-                .parse()
-                .map_err(|_| UNKNOWN)?;
-            if !v["auth"].is_object()
-                || v["auth"] != row.settings_config["auth"]
-                || v["config"] != row.settings_config["config"]
-                || t.get("model_provider").is_some_and(|p| {
-                    !p.as_str().is_some_and(|id| {
-                        id == "openai"
-                            || t.get("model_providers")
-                                .and_then(|m| m.get(id))
-                                .is_some_and(|v| v.is_table())
-                    })
-                })
-            {
-                return Err(UNKNOWN);
-            }
-            v
+            codex_baseline(v, &row.settings_config)?
         }
         _ if id == format!("{}-official", a.as_str()) => Value::Null,
         _ => return Err(UNKNOWN),
@@ -105,12 +166,13 @@ fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
     Ok((id, live))
 }
 
-fn eligible(a: &AppType, kind: &str) -> bool {
+fn eligible(a: &AppType, kind: &str, has_minimax: bool) -> bool {
+    if *a == AppType::Claude {
+        return kind == if has_minimax { "claude" } else { "gpt" };
+    }
     matches!(
         (a, kind),
-        (AppType::Claude, "claude")
-            | (AppType::Codex, "gpt")
-            | (AppType::OpenCode, "gpt" | "claude")
+        (AppType::Codex, "gpt") | (AppType::OpenCode, "gpt" | "claude")
     )
 }
 
@@ -271,20 +333,42 @@ fn targets(s: &AppState) -> (Vec<Target>, Report) {
     (apps, notes)
 }
 
-pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Report> {
-    if !claim(s)? {
+pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> AccountResult<Report> {
+    if !manual && !begin_login(s)? {
         return Ok(Report::default());
     }
     let state = s.clone();
     let (mut apps, mut notes) = tokio::task::spawn_blocking(move || targets(&state))
         .await
-        .map_err(err)?;
+        .map_err(|_| AccountError::DatabaseUnavailable)?;
+    if manual {
+        apps.retain(|target| {
+            if target.app != AppType::OpenCode
+                && current::provider_for(&s.db, &target.app, Purpose::Direct)
+                    .map(|v| v.as_deref().is_some_and(reserved))
+                    .unwrap_or(true)
+            {
+                notes.skip(&target.app, "已接入米团或暂时无法确认，保留当前卡片。");
+                return false;
+            }
+            if let Err(reason) = &target.prior {
+                notes.skip(&target.app, &format!("{reason}。{MANUAL}"));
+                return false;
+            }
+            true
+        });
+    }
     if apps.is_empty() {
         return Ok(notes);
     }
-    let owner = client.owner().map_err(err)?.ok_or("请先登录")?;
-    let device = device(s)?;
-    let pools = client.list().await.map_err(err)?;
+    let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
+    let pools = client.list().await?;
+    let device = device(s).map_err(|_| AccountError::DatabaseUnavailable)?;
+    // Decide from entitlements, never switch to GPT just because issuing MiniMax failed.
+    let has_minimax = pools
+        .iter()
+        .any(|p| p.authorized && p.pool_type == "claude");
+    let source = if manual { "defaults" } else { "auto" };
     for p in pools
         .iter()
         .filter(|p| p.authorized && !p.allowed_models.is_empty())
@@ -299,7 +383,7 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Report> {
             Ok(pair) => pair,
             Err(e) => {
                 log::warn!(
-                    "[MITUAN] auto pool={} provision={}",
+                    "[MITUAN] {source} pool={} provision={}",
                     p.pool_type,
                     category(&e)
                 );
@@ -314,9 +398,23 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Report> {
         };
         for target in &mut apps {
             let app = &target.app;
-            let row = make_card(app, owner, &pool, &key)?;
+            let row =
+                make_card(app, owner, &pool, &key).map_err(|_| AccountError::PoolUnavailable)?;
+            // Upstream update can rewrite live files. Don't refresh a live row on a retry.
+            if manual
+                && (baseline(s, app).as_ref() != target.prior.as_ref()
+                    || (*app == AppType::OpenCode
+                        && target
+                            .prior
+                            .as_ref()
+                            .ok()
+                            .is_some_and(|(_, live)| live["provider"].get(&row.id).is_some())))
+            {
+                notes.skip(app, "现有配置已接入或刚刚发生变化，已保留。");
+                continue;
+            }
             let candidate = Candidate::new(&row, &pool);
-            if store_card(s, app.clone(), row, "auto", pool.pool_type)
+            if store_card(s, app.clone(), row, source, pool.pool_type)
                 .await
                 .is_err()
             {
@@ -324,7 +422,7 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Report> {
                     app,
                     &format!("{} 卡片未确认写入，请用「添加或刷新」检查。", pool.title),
                 );
-            } else if eligible(app, pool.pool_type) {
+            } else if eligible(app, pool.pool_type, has_minimax) {
                 target.defaults.push(candidate);
             }
         }
@@ -334,7 +432,7 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Report> {
         for target in apps {
             let result = target.activate(&state, &mut notes);
             log::info!(
-                "[MITUAN] auto tool={} activate={}",
+                "[MITUAN] {source} tool={} activate={}",
                 target.app.as_str(),
                 result.as_ref().err().copied().unwrap_or("ok")
             );
@@ -345,16 +443,67 @@ pub(super) async fn setup(s: &AppState, client: &Client) -> Result<Report> {
                 Err(why) => notes.skip(&target.app, &format!("{why}。{MANUAL}")),
             }
         }
-        notes
+        record_success(&state, &notes)?;
+        Ok(notes)
     })
     .await
-    .map_err(err)
+    .map_err(|_| AccountError::DatabaseUnavailable)?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Database;
+
+    #[test]
+    fn codex_refresh_requires_the_same_user_workspace_and_route() {
+        let bundle = |user: &str, account: &str, token: &str| {
+            json!({
+                "config":"model = 'original'\n",
+                "auth":crate::codex_config::codex_managed_oauth_auth_value(
+                    account, token, Some(&crate::codex_config::test_codex_id_token(user)), token, token)
+            })
+        };
+        let old = bundle("first", "workspace", "old");
+        let new = bundle("first", "workspace", "rotated");
+        assert_eq!(
+            codex_baseline(new.clone(), &old).unwrap(),
+            codex_baseline(old.clone(), &old).unwrap()
+        );
+        for changed in [
+            bundle("second", "workspace", "new"),
+            bundle("first", "another", "new"),
+            bundle("first", "workspace", ""),
+        ] {
+            assert!(codex_baseline(changed, &old).is_err());
+        }
+        for path in [
+            "/config",
+            "/auth/OPENAI_API_KEY",
+            "/auth/tokens/id_token",
+            "/auth/auth_mode",
+        ] {
+            let mut changed = new.clone();
+            *changed.pointer_mut(path).unwrap() = json!("other");
+            assert!(codex_baseline(changed, &old).is_err());
+        }
+        let third_party = "model_provider='other'\n[model_providers.other]\nname='third'\n";
+        let mut a = old.clone();
+        let mut b = new;
+        a["config"] = json!(third_party);
+        b["config"] = json!(third_party);
+        assert!(codex_baseline(b, &a).is_err());
+    }
+
+    #[test]
+    fn claude_falls_back_only_when_minimax_is_not_authorized() {
+        for available in [false, true] {
+            assert_eq!(eligible(&AppType::Claude, "claude", available), available);
+            assert_eq!(eligible(&AppType::Claude, "gpt", available), !available);
+            assert!(eligible(&AppType::Codex, "gpt", available));
+            assert!(!eligible(&AppType::Codex, "claude", available));
+        }
+    }
 
     #[test]
     fn skipped_report_is_scoped_and_repeat_login_has_no_summary() {
@@ -405,11 +554,13 @@ mod tests {
         let s = AppState::new(std::sync::Arc::new(Database::init().unwrap()));
         if case == "upgrade" {
             device(&s).unwrap();
-            assert!(!claim(&s).unwrap());
+            assert!(!begin_login(&s).unwrap());
             return;
         }
-        assert!(claim(&s).unwrap());
-        assert!(!claim(&s).unwrap());
+        assert!(begin_login(&s).unwrap());
+        record_success(&s, &Report::incomplete()).unwrap();
+        assert_eq!(s.db.get_setting(USED).unwrap(), None);
+        assert!(!begin_login(&s).unwrap());
         let mut g = rt.block_on(s.db.get_global_proxy_config()).unwrap();
         g.listen_port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -454,7 +605,7 @@ mod tests {
             for gpt in [true, false] {
                 let pool = super::super::tests::pool(gpt);
                 let row = make_card(&app, 4, &pool, &Secret::new("test-only")).unwrap();
-                if eligible(&app, pool.pool_type) {
+                if eligible(&app, pool.pool_type, true) {
                     target.defaults.push(Candidate::new(&row, &pool));
                 }
                 rt.block_on(store_card(&s, app.clone(), row, "auto", pool.pool_type))
@@ -510,6 +661,11 @@ mod tests {
                 }
             }
         }
+        record_success(&s, &report).unwrap();
+        assert_eq!(
+            s.db.get_setting(USED).unwrap().is_some(),
+            !report.enabled.is_empty()
+        );
         if matches!(case, "fresh" | "import") {
             let mut session = json!({});
             report.attach(&mut session);
@@ -525,7 +681,7 @@ mod tests {
             assert!(auto["enabled"][2]["original_card_name"].is_null());
             assert!(!session.to_string().contains("test-only"));
             rt.block_on(cleanup(&s, 4)).unwrap();
-            assert!(!claim(&s).unwrap());
+            assert!(!begin_login(&s).unwrap());
         }
     }
 }

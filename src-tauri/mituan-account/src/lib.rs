@@ -132,6 +132,20 @@ pub enum TokenState {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
+    #[error("请输入用户名和不超过 128 个字符的密码")]
+    InvalidLoginInput,
+    #[error("站点未开放密码登录")]
+    PasswordLoginDisabled,
+    #[error("请输入验证码")]
+    MissingVerificationCode,
+    #[error("登录验证未通过")]
+    LoginRejected,
+    #[error("两步验证未通过")]
+    VerificationRejected,
+    #[error("本地会话与服务器不匹配，请重新登录")]
+    InvalidSession,
+    #[error("请检查当前计划的授权或设备令牌")]
+    PoolUnavailable,
     #[error("请先退出当前账号")]
     AlreadySignedIn,
     #[error("本机登录状态已变化，请重新读取")]

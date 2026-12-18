@@ -1,4 +1,5 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
+mod error;
 mod first_login;
 use crate::{
     mode::{
@@ -7,6 +8,7 @@ use crate::{
     },
     AppError, AppState, AppType, Provider, ProviderService,
 };
+use error::{AccountError, AccountResult};
 use mituan_account::{Client, DesktopAuth, PoolView, Secret};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -203,21 +205,25 @@ fn paths() -> Result<Vec<std::path::PathBuf>> {
         crate::opencode_config::get_opencode_config_path().map_err(err)?,
     ])
 }
-async fn cleanup(s: &AppState, uid: i64) -> Result<()> {
+async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
     {
-        let mut flag = CLOSING.lock().map_err(|_| "账号状态异常")?;
+        let mut flag = CLOSING
+            .lock()
+            .map_err(|_| AccountError::DatabaseUnavailable)?;
         if *flag {
-            return Err("正在退出".into());
+            return Err(AccountError::LogoutInProgress);
         }
         *flag = true;
     }
     let _reset = Reset;
-    secure(s)?;
+    secure(s).map_err(|_| AccountError::DatabaseUnavailable)?;
     let prefix = tag(uid);
     let mut jobs = vec![];
     let mut keys = vec![];
     for app in TOOLS {
-        let rows = s.db.get_all_providers(&app).map_err(err)?;
+        let rows =
+            s.db.get_all_providers(&app)
+                .map_err(|_| AccountError::RestoreFailed)?;
         let ids: Vec<_> = rows
             .keys()
             .filter(|id| id.starts_with(&prefix))
@@ -229,15 +235,15 @@ async fn cleanup(s: &AppState, uid: i64) -> Result<()> {
         for id in &ids {
             let key = contains_key(&rows[id].settings_config)
                 .filter(|k| !k.is_empty())
-                .ok_or("卡片的凭据无法核验")?;
+                .ok_or(AccountError::RestoreFailed)?;
             keys.push(key.to_owned());
         }
         let prev = if app != AppType::OpenCode
             && current::provider_for(&s.db, &app, Purpose::Direct)
-                .map_err(err)?
+                .map_err(|_| AccountError::RestoreFailed)?
                 .is_some_and(|id| ids.contains(&id))
         {
-            Some(original(s, &app)?)
+            Some(original(s, &app).map_err(|_| AccountError::OriginalNotFound)?)
         } else {
             None
         };
@@ -251,7 +257,9 @@ async fn cleanup(s: &AppState, uid: i64) -> Result<()> {
                         || crate::mode::stack::is_member(a, id).unwrap_or(true)
                 }))
         {
-            controller::exit(s, a).await?;
+            controller::exit(s, a)
+                .await
+                .map_err(|_| AccountError::RestoreFailed)?;
         }
         if let Some(id) = prev {
             let state = s.clone();
@@ -259,8 +267,8 @@ async fn cleanup(s: &AppState, uid: i64) -> Result<()> {
             let target = id.clone();
             tokio::task::spawn_blocking(move || ProviderService::switch(&state, app, &target))
                 .await
-                .map_err(err)?
-                .map_err(err)?;
+                .map_err(|_| AccountError::RestoreFailed)?
+                .map_err(|_| AccountError::RestoreFailed)?;
         }
     }
     // Never discard the mapping required for a retry if an external tool changed a live file.
@@ -268,7 +276,7 @@ async fn cleanup(s: &AppState, uid: i64) -> Result<()> {
         if *a == AppType::OpenCode {
             for id in ids {
                 if crate::opencode_config::get_providers()
-                    .map_err(err)?
+                    .map_err(|_| AccountError::RestoreFailed)?
                     .contains_key(id)
                 {
                     let state = s.clone();
@@ -277,39 +285,45 @@ async fn cleanup(s: &AppState, uid: i64) -> Result<()> {
                         ProviderService::remove_from_live_config(&state, AppType::OpenCode, &id)
                     })
                     .await
-                    .map_err(err)?
-                    .map_err(err)?;
+                    .map_err(|_| AccountError::RestoreFailed)?
+                    .map_err(|_| AccountError::RestoreFailed)?;
                 }
             }
         }
     }
-    for path in paths()? {
-        if !path.try_exists().map_err(err)? {
+    for path in paths().map_err(|_| AccountError::RestoreFailed)? {
+        if !path.try_exists().map_err(|_| AccountError::RestoreFailed)? {
             continue;
         }
-        let b = std::fs::read(path).map_err(err)?;
+        let b = std::fs::read(path).map_err(|_| AccountError::RestoreFailed)?;
         if keys
             .iter()
             .any(|k| b.windows(k.len()).any(|w| w == k.as_bytes()))
         {
-            return Err("工具配置仍含米团凭据，请处理冲突后重试退出".into());
+            return Err(AccountError::RestoreFailed);
         }
     }
     for (a, ids, _) in jobs {
         let state = s.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
+        tokio::task::spawn_blocking(move || -> AccountResult<()> {
             for id in ids {
-                ProviderService::delete(&state, a.clone(), &id).map_err(err)?;
-                if state.db.provider_exists(&id, &a).map_err(err)? {
-                    return Err("卡片删除未完成".into());
+                ProviderService::delete(&state, a.clone(), &id)
+                    .map_err(|_| AccountError::RestoreFailed)?;
+                if state
+                    .db
+                    .provider_exists(&id, &a)
+                    .map_err(|_| AccountError::RestoreFailed)?
+                {
+                    return Err(AccountError::RestoreFailed);
                 }
             }
             Ok(())
         })
         .await
-        .map_err(err)??;
+        .map_err(|_| AccountError::RestoreFailed)??;
     }
-    s.db.checkpoint_wal().map_err(err)
+    s.db.checkpoint_wal()
+        .map_err(|_| AccountError::RestoreFailed)
 }
 
 fn device(state: &AppState) -> Result<String> {
@@ -340,20 +354,20 @@ async fn store_card(
     row: Provider,
     source: &'static str,
     pool: &'static str,
-) -> Result<()> {
+) -> AccountResult<()> {
     let state = s.clone();
     tokio::task::spawn_blocking(move || {
         let start = std::time::Instant::now();
         let id = row.id.clone();
         let mut stage = "write";
         let result = (|| {
-            save(&state, app.clone(), row)?;
+            save(&state, app.clone(), row).map_err(|_| AccountError::CardWriteFailed)?;
             stage = "readback";
             if !ProviderService::list(&state, app.clone())
-                .map_err(err)?
+                .map_err(|_| AccountError::CardReadbackFailed)?
                 .contains_key(&id)
             {
-                return Err("工具列表未读到刚保存的卡片，请核对后再操作".into());
+                return Err(AccountError::CardReadbackFailed);
             }
             stage = "listed";
             Ok(())
@@ -367,7 +381,7 @@ async fn store_card(
         result
     })
     .await
-    .map_err(err)?
+    .map_err(|_| AccountError::CardWriteFailed)?
 }
 
 #[tauri::command]
@@ -376,14 +390,14 @@ pub async fn mituan_account(
     account: State<'_, Account>,
     action: String,
     args: Value,
-) -> Result<Value> {
+) -> AccountResult<Value> {
     let mut auth = account.0.lock().await;
     let client = Client::new(PANEL, format!("{API}/v1")).with_trace(|stage, result, status, ms| {
         log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms}");
     });
-    let field = |n: &str| args[n].as_str().ok_or("缺少参数");
+    let field = |n: &str| args[n].as_str().ok_or(AccountError::InvalidRequest);
     match action.as_str() {
-        "restore" => Ok(json!(auth.restore(&client).await.map_err(err)?)),
+        "restore" => Ok(json!(auth.restore(&client).await?)),
         "login" | "verify" => {
             use mituan_account::DesktopSession;
             log::info!("[MITUAN] {action} begin");
@@ -399,12 +413,12 @@ pub async fn mituan_account(
             };
             let session = result.map_err(|e| {
                 log::warn!("[MITUAN] {action} failed={}", category(&e));
-                err(e)
+                AccountError::from(e)
             })?;
             let mut view = json!(session);
             if matches!(session, DesktopSession::SignedIn { .. }) {
                 log::info!("[MITUAN] {action} ok");
-                let notes = first_login::setup(&state, &client)
+                let notes = first_login::setup(&state, &client, false)
                     .await
                     .unwrap_or_else(|_| {
                         log::warn!("[MITUAN] auto setup incomplete");
@@ -420,19 +434,31 @@ pub async fn mituan_account(
             auth.cancel_verification();
             Ok(Value::Null)
         }
-        "pools" => Ok(json!(client.list().await.map_err(err)?)),
-        "usage" => Ok(json!(client.bill(field("plan")?).await.map_err(err)?)),
+        "apply_defaults" => {
+            let mut view = json!({});
+            first_login::setup(&state, &client, true)
+                .await?
+                .attach(&mut view);
+            Ok(view)
+        }
+        "pools" => Ok(json!(client.list().await?)),
+        "usage" => Ok(json!(client.bill(field("plan")?).await?)),
         "add" => {
             let a = TOOLS
                 .into_iter()
                 .find(|a| Some(a.as_str()) == args["app"].as_str())
-                .ok_or("暂不支持该工具")?;
+                .ok_or(AccountError::UnsupportedTool)?;
             log::info!("[MITUAN] manual tool={} begin", a.as_str());
-            let owner = client.owner().map_err(err)?.ok_or("请先登录")?;
-            let models: Vec<String> =
-                serde_json::from_value(args["models"].clone()).map_err(|_| "模型名单无效")?;
+            let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
+            let models: Vec<String> = serde_json::from_value(args["models"].clone())
+                .map_err(|_| AccountError::PoolUnavailable)?;
             let (pool, key) = client
-                .provision(owner, field("plan")?, &device(&state)?, &models)
+                .provision(
+                    owner,
+                    field("plan")?,
+                    &device(&state).map_err(|_| AccountError::DatabaseUnavailable)?,
+                    &models,
+                )
                 .await
                 .map_err(|e| {
                     log::warn!(
@@ -440,23 +466,24 @@ pub async fn mituan_account(
                         a.as_str(),
                         category(&e)
                     );
-                    err(e)
+                    AccountError::from(e)
                 })?;
-            let row = make_card(&a, owner, &pool, &key)?;
+            let row =
+                make_card(&a, owner, &pool, &key).map_err(|_| AccountError::PoolUnavailable)?;
             store_card(&state, a, row, "manual", pool.pool_type).await?;
             Ok(Value::Null)
         }
         "logout" => {
-            let owner = client.owner().map_err(err)?;
+            let owner = client.owner()?;
             if let Some(id) = owner {
                 cleanup(&state, id).await?;
             }
-            Ok(json!(auth
-                .logout_after_cleanup(&client, owner, args["disableTokens"].as_bool())
-                .await
-                .map_err(err)?))
+            Ok(json!(
+                auth.logout_after_cleanup(&client, owner, args["disableTokens"].as_bool())
+                    .await?
+            ))
         }
-        _ => Err("未知操作".into()),
+        _ => Err(AccountError::InvalidRequest),
     }
 }
 

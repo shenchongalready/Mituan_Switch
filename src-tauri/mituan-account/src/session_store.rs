@@ -113,7 +113,7 @@ impl Client {
         if !current.as_ref().is_some_and(|s| {
             s.user_id == session.user_id && s.sid == session.sid && s.origin == session.origin
         }) {
-            return Err(ApiError::Rejected("当前登录状态已变化，请重新读取".into()));
+            return Err(ApiError::SessionChanged);
         }
         if matches!(
             &result,
@@ -141,7 +141,7 @@ impl Client {
     /// 退出成功后清理；保留 HelperTokenId、设备备份密钥和配置备份。
     pub fn clear_session(&self, store: &dyn Store, session: &Session) -> Result<()> {
         if session.origin != self.origin()? {
-            return Err(ApiError::Rejected("本地会话与服务器不匹配".into()));
+            return Err(ApiError::InvalidSession);
         }
         self.clear_account_credentials(store, &self.account(session.user_id)?)
     }
@@ -150,7 +150,7 @@ impl Client {
     pub fn clear_current_credentials(&self, store: &dyn Store) -> Result<()> {
         if let Some(account) = credentials::current_account(store).map_err(|_| store_error())? {
             if account != self.account(account.user_id)? {
-                return Err(ApiError::Rejected("当前账号不属于此面板".into()));
+                return Err(ApiError::InvalidSession);
             }
             self.clear_account_credentials(store, &account)?;
         }

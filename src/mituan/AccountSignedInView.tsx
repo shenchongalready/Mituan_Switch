@@ -35,6 +35,7 @@ interface AccountSignedInViewProps {
   notice: string;
   resolveConnection: (pool: Pool, app: MituanToolId) => ToolConnectionInfo;
   onProvision: (pool: Pool, app: MituanToolId) => void;
+  onApplyDefaults: () => void;
   onReload: () => void;
   onOpenLogout: () => void;
 }
@@ -64,6 +65,7 @@ export function AccountSignedInView({
   error,
   notice,
   resolveConnection,
+  onApplyDefaults,
   onProvision,
   onReload,
   onOpenLogout,
@@ -128,6 +130,21 @@ export function AccountSignedInView({
                 onClick={onOpenLogout}
               >
                 退出米团账号
+              </Button>
+            }
+          />
+          <SettingsRow
+            label="工具默认配置"
+            description="Codex 直连 GPT，Claude Code 优先直连 MiniMax，没有该池时使用 GPT。OpenCode 追加可用卡片。保留路由、聚合和无法确认的配置。"
+            control={
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                disabled={busy}
+                onClick={onApplyDefaults}
+              >
+                启用默认配置
               </Button>
             }
           />
