@@ -201,6 +201,7 @@ impl Candidate {
 pub(super) struct Report {
     lines: Vec<String>,
     enabled: Vec<Value>,
+    prepared: Vec<Value>,
     skipped: std::collections::BTreeMap<String, (String, bool)>,
     restart: Vec<String>,
 }
@@ -246,8 +247,7 @@ impl Report {
             .into_iter()
             .map(|(app, (reason, retryable))| json!({"app":app,"reason":reason,"retryable":retryable}))
             .collect();
-        session["auto_setup"] =
-            json!({"enabled":self.enabled,"skipped":skipped,"restart_tools":self.restart});
+        session["auto_setup"] = json!({"enabled":self.enabled,"prepared":self.prepared,"skipped":skipped,"restart_tools":self.restart});
         session["setup"] = json!(self.lines);
     }
 }
@@ -323,6 +323,34 @@ impl Target {
     }
 }
 
+fn save_only(
+    s: &AppState,
+    app: &AppType,
+    row: Provider,
+    c: &Candidate,
+    notes: &mut Report,
+) -> Result<()> {
+    if !extended::PASSIVE.contains(app) {
+        return Err(UNKNOWN.into());
+    }
+    extended::check_saved(s, app, &row, false)?;
+    let id = row.id.clone();
+    save(s, app.clone(), row)?;
+    if !s.db.provider_exists(&id, app).map_err(err)? {
+        return Err(UNKNOWN.into());
+    }
+    notes.lines.push(format!(
+        "{}：已创建「{}」，未切换当前配置。",
+        tool(app),
+        c.name
+    ));
+    notes.prepared.push(
+        json!({"app":app.as_str(),"pool_title":c.pool_title,"pool_type":c.pool_type,
+        "plan_id":c.plan_id,"model":c.model,"mituan_card_name":c.name,"restart_required":false}),
+    );
+    Ok(())
+}
+
 fn targets(s: &AppState) -> (Vec<Target>, Vec<AppType>, Report) {
     let mut apps = vec![];
     let mut notes = Report::default();
@@ -338,7 +366,7 @@ fn targets(s: &AppState) -> (Vec<Target>, Vec<AppType>, Report) {
             );
             continue;
         }
-        if additive::APPS.contains(&app) {
+        if additive::APPS.contains(&app) || extended::PASSIVE.contains(&app) {
             extras.push(app);
             continue;
         }
@@ -382,20 +410,28 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
     let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
     let pools = client.list().await?;
     let mut pending = vec![];
+    let mut passive = vec![];
     for a in extras {
         let preflight = (|| -> Result<_> {
             let rows = additive::ordered(&a, &pools)?
                 .into_iter()
                 .map(|p| make_card(&a, owner, p, &Secret::new("preview")).map_err(|_| UNKNOWN))
                 .collect::<Check<Vec<_>>>()?;
-            Ok((additive::Batch::preflight(s, &a, &rows)?, rows))
+            if extended::PASSIVE.contains(&a) {
+                for row in &rows {
+                    extended::check_saved(s, &a, row, false)?;
+                }
+                return Ok((None, rows));
+            }
+            Ok((Some(additive::Batch::preflight(s, &a, &rows)?), rows))
         })();
         match preflight {
-            Ok(item) => pending.push(item),
+            Ok((Some(batch), rows)) => pending.push((batch, rows)),
+            Ok((None, rows)) => passive.push((a, rows)),
             Err(why) => notes.blocked(&a, &why),
         }
     }
-    if apps.is_empty() && pending.is_empty() {
+    if apps.is_empty() && pending.is_empty() && passive.is_empty() {
         return Ok(notes);
     }
     let mut added = std::collections::HashMap::new();
@@ -412,6 +448,14 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
         let Some(plan) = p.plan_id.as_deref() else {
             continue;
         };
+        if apps.is_empty()
+            && pending.is_empty()
+            && !passive
+                .iter()
+                .any(|(a, _)| extended::supports(a, p.pool_type))
+        {
+            continue;
+        }
         let (pool, key) = match client
             .provision(owner, plan, &device, &p.allowed_models)
             .await
@@ -433,8 +477,14 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                 continue;
             }
         };
-        for (batch, expected) in &pending {
-            let a = &batch.app;
+        for (a, expected) in pending
+            .iter()
+            .map(|(batch, rows)| (&batch.app, rows))
+            .chain(passive.iter().map(|(a, rows)| (a, rows)))
+        {
+            if !extended::supports(a, pool.pool_type) {
+                continue;
+            }
             let row =
                 make_card(a, owner, &pool, &key).map_err(|_| AccountError::PoolUnavailable)?;
             if expected
@@ -479,6 +529,17 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
     }
     let state = s.clone();
     tokio::task::spawn_blocking(move || {
+        for (app, expected) in passive {
+            for entry in expected {
+                let Some((candidate, row)) = added.remove(&entry.id) else {
+                    notes.skip(&app, "部分号池或设备令牌未就绪，未切换。");
+                    continue;
+                };
+                if save_only(&state, &app, row, &candidate, &mut notes).is_err() {
+                    notes.skip(&app, "卡片保存失败，原配置未切换。");
+                }
+            }
+        }
         let mut changes = vec![];
         let mut reports = vec![];
         for (b, expected) in pending {

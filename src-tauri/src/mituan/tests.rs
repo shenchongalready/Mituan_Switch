@@ -20,7 +20,10 @@ pub(super) fn pool(gpt: bool) -> PoolView {
 }
 #[test]
 fn cards_have_expected_shape() {
-    for app in CARD_TOOLS {
+    for app in STANDARD
+        .into_iter()
+        .chain([AppType::Qoder, AppType::ZCode, AppType::Mcode])
+    {
         for g in [false, true] {
             let p = make_card(&app, 7, &pool(g), &Secret::new("sk-only-a-test")).unwrap();
             assert_eq!(contains_key(&p.settings_config), Some("sk-only-a-test"));
@@ -92,7 +95,7 @@ fn cards_have_expected_shape() {
     let mut denied = pool(true);
     denied.authorized = false;
     assert!(make_card(&AppType::Codex, 4, &denied, &Secret::new("test")).is_err());
-    assert!(make_card(&AppType::Gemini, 4, &pool(true), &Secret::new("test")).is_err());
+    assert!(make_card(&AppType::Gemini, 4, &pool(false), &Secret::new("test")).is_err());
     assert!(upstream_dir(std::path::Path::new("/tmp/.cc-switch")));
 }
 
@@ -427,6 +430,10 @@ fn account_ipc_only_serializes_known_codes() {
         assert_eq!(json!(AccountError::from(e)), json!({"code":code}));
     }
     assert_eq!(
+        json!(AccountError::WorkBuddyModelConflict { index: 1 }),
+        json!({"code":"WORK_BUDDY_MODEL_CONFLICT","index":1})
+    );
+    assert_eq!(
         json!(AccountError::CardReadbackFailed),
         json!({"code":"CARD_READBACK_FAILED"})
     );
@@ -452,17 +459,7 @@ fn display_and_device_card_scopes() {
             "qoder",
         ]
     );
-    assert_eq!(
-        CARD_TOOLS,
-        [
-            AppType::Claude,
-            AppType::Codex,
-            AppType::OpenCode,
-            AppType::Qoder,
-            AppType::Mcode,
-            AppType::ZCode
-        ]
-    );
+    assert_eq!(CARD_TOOLS, TOOLS);
     for app in AppType::all() {
         let visible = !matches!(
             app,
@@ -476,7 +473,11 @@ fn display_and_device_card_scopes() {
         assert_eq!(supported(&app), visible);
         for g in [true, false] {
             let card = make_card(&app, 7, &pool(g), &Secret::new("fake-test"));
-            assert_eq!(card.is_ok(), CARD_TOOLS.contains(&app), "{app:?}");
+            assert_eq!(
+                card.is_ok(),
+                visible && (app != AppType::Gemini || g),
+                "{app:?}"
+            );
         }
         let url = format!("mituanswitch://v1/import?resource=provider&app={}&name=test&endpoint=https%3A%2F%2Fexample.invalid&apiKey=dummy&model=example", app.as_str());
         assert_eq!(
@@ -534,4 +535,66 @@ fn qoder_import_uses_shared_inline_config_and_checks_the_final_target() {
     assert_eq!(merged.api_key.as_deref(), Some("dummy"));
     merged.app = Some("pi".into());
     assert!(crate::commands::merge_deeplink_config(merged).is_err());
+}
+
+#[test]
+fn seven_tool_transports_and_aliases() {
+    use AppType::*;
+    for (app, formats) in [
+        (ClaudeDesktop, ["anthropic", "anthropic"]),
+        (Gemini, ["gemini_native", ""]),
+        (Agy, ["openai_chat", "openai_chat"]),
+        (GrokBuild, ["openai_responses", "anthropic"]),
+        (Dsh, ["openai_responses", "anthropic"]),
+        (Kimi, ["openai_responses", "anthropic"]),
+        (WorkBuddy, ["openai_chat", "openai_chat"]),
+    ] {
+        for (g, format) in [true, false].into_iter().zip(formats) {
+            let p = pool(g);
+            let mut other = pool(!g);
+            other.authorized = false;
+            let sources = [pool(g), other];
+            if format.is_empty() {
+                assert!(additive::ordered(&app, &sources).is_err());
+                continue;
+            }
+            assert_eq!(
+                additive::ordered(&app, &sources).unwrap()[0].plan_id,
+                p.plan_id
+            );
+            let row = make_card(&app, 4, &p, &Secret::new("fixture")).unwrap();
+            assert_eq!(
+                row.meta.as_ref().unwrap().api_format.as_deref(),
+                Some(format)
+            );
+            let data = &row.settings_config;
+            match app {
+                ClaudeDesktop => {
+                    let menu = crate::mode::stack::desktop_models("sample", &row);
+                    assert_eq!(menu.len(), 1);
+                    assert_eq!(menu[0].upstream, p.allowed_models[0]);
+                    assert!(row.notes.unwrap().contains("仅路由或聚合"));
+                }
+                Gemini => assert_eq!(data["env"]["GEMINI_MODEL"], p.allowed_models[0]),
+                Agy => assert_eq!(data["gateway"]["defaultModel"], p.allowed_models[0]),
+                GrokBuild => assert_eq!(
+                    crate::grok_config::extract_model_config(data["config"].as_str().unwrap())
+                        .unwrap()
+                        .api_backend,
+                    "responses"
+                ),
+                Dsh => assert_eq!(
+                    data["api"],
+                    if g {
+                        "openai-responses"
+                    } else {
+                        "anthropic-messages"
+                    }
+                ),
+                Kimi => assert_eq!(data["provider"]["type"], format),
+                WorkBuddy => assert_eq!(data["url"], format!("{API}/v1/chat/completions")),
+                _ => unreachable!(),
+            }
+        }
+    }
 }

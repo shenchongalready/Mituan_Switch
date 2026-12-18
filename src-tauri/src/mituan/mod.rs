@@ -1,6 +1,7 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
 mod additive;
 mod error;
+mod extended;
 mod first_login;
 pub(crate) mod gate;
 use crate::{
@@ -35,14 +36,7 @@ pub const TOOLS: [AppType; 13] = [
     AppType::Qoder,
 ];
 const STANDARD: [AppType; 3] = [AppType::Claude, AppType::Codex, AppType::OpenCode];
-const CARD_TOOLS: [AppType; 6] = [
-    AppType::Claude,
-    AppType::Codex,
-    AppType::OpenCode,
-    AppType::Qoder,
-    AppType::Mcode,
-    AppType::ZCode,
-];
+const CARD_TOOLS: [AppType; 13] = TOOLS;
 const PREFIX: &str = "mituan-device-";
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
@@ -125,6 +119,15 @@ pub fn before_switch(s: &AppState, app: &AppType, id: &str) -> std::result::Resu
     if app.spec().additive || current::is_proxy(app) {
         return Ok(());
     }
+    if *app == AppType::ClaudeDesktop {
+        // Preserve upstream's switch.desktop_needs_routing refusal.
+        return Ok(());
+    }
+    if *app == AppType::GrokBuild && id.contains("-claude-") {
+        return Err(AppError::Message(
+            "Grok Build 使用 MiniMax 需要先切换到路由".into(),
+        ));
+    }
     if app == &AppType::Codex && id.contains("-claude-") {
         return Err(AppError::Message(
             "Codex 使用 MiniMax 需要先切换到路由或聚合".into(),
@@ -152,7 +155,7 @@ fn original(s: &AppState, a: &AppType) -> Result<String> {
 fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Provider> {
     let m = p.allowed_models.first().ok_or("默认模型暂不可用")?;
     let plan = p.plan_id.as_ref().ok_or("缺少计划编号")?;
-    if !p.authorized || !CARD_TOOLS.contains(app) || !matches!(p.pool_type, "gpt" | "claude") {
+    if !p.authorized || !extended::supports(app, p.pool_type) {
         return Err("该号池暂不支持桌面接入".into());
     }
     let g = p.pool_type == "gpt";
@@ -175,6 +178,10 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
     };
     let name = format!("米团 · {display}{suffix}");
     let (format, modes) = match (app, g) {
+        (AppType::ClaudeDesktop, _) => ("anthropic", "仅路由或聚合"),
+        (AppType::Gemini, _) => ("gemini_native", "直连"),
+        (AppType::Agy | AppType::WorkBuddy, _) => ("openai_chat", "直连"),
+        (AppType::GrokBuild, false) => ("anthropic", "仅路由"),
         (AppType::Claude, _) => ("anthropic", "直连、路由、聚合"),
         (AppType::Codex, true) => ("openai_responses", "直连、路由、聚合"),
         (AppType::Codex, false) => ("anthropic", "路由、聚合"),
@@ -182,7 +189,10 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         (_, false) => ("anthropic", "直连"),
     };
     let v = match app {
-        AppType::Claude => {
+        AppType::Gemini | AppType::Agy | AppType::GrokBuild => {
+            extended::settings(app, &name, &key, &p.allowed_models, g)
+        }
+        AppType::Claude | AppType::ClaudeDesktop => {
             json!({"env":{"ANTHROPIC_BASE_URL":API,"ANTHROPIC_AUTH_TOKEN":key,"ANTHROPIC_MODEL":m,
                 "ANTHROPIC_DEFAULT_SONNET_MODEL":m,"ANTHROPIC_DEFAULT_OPUS_MODEL":m,
                 "ANTHROPIC_DEFAULT_FABLE_MODEL":m,"ANTHROPIC_DEFAULT_HAIKU_MODEL":m,
@@ -199,7 +209,7 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         AppType::OpenCode => {
             json!({"npm":if g{"@ai-sdk/openai"}else{"@ai-sdk/anthropic"},"name":name,"options":{"baseURL":format!("{API}/v1"),"apiKey":key},"models":p.allowed_models.iter().map(|m|(m.clone(),json!({"name":m}))).collect::<serde_json::Map<_,_>>() })
         }
-        _ => additive::config(app, g, &name, &key, &p.allowed_models),
+        _ => additive::config(app, g, &name, &key, &p.allowed_models, &id),
     };
     let mut row = Provider::with_id(id, name, v, None);
     row.icon = Some(if g { "openai" } else { "minimax" }.into());
@@ -208,6 +218,9 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         meta["stackModels"] = json!(models)
     }
     row.meta = Some(serde_json::from_value(meta).map_err(err)?);
+    if *app == AppType::ClaudeDesktop {
+        extended::desktop(&mut row, m);
+    }
     row.notes = Some(format!(
         "{display} 池{suffix}｜默认模型 {m}｜适用模式 {modes}"
     ));
@@ -215,6 +228,9 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
 }
 fn save(s: &AppState, a: AppType, p: Provider) -> Result<()> {
     secure(s)?;
+    if extended::PASSIVE.contains(&a) && reserved(&p.id) {
+        return extended::persist(s, a, p);
+    }
     if s.db.provider_exists(&p.id, &a).map_err(err)? {
         ProviderService::update(s, a, None, p).map_err(err)?;
     } else {
@@ -224,6 +240,8 @@ fn save(s: &AppState, a: AppType, p: Provider) -> Result<()> {
 }
 fn contains_key(config: &Value) -> Option<&str> {
     [
+        "/env/GEMINI_API_KEY",
+        "/provider/api_key",
         "/auth/OPENAI_API_KEY",
         "/env/ANTHROPIC_AUTH_TOKEN",
         "/options/apiKey",
@@ -232,18 +250,25 @@ fn contains_key(config: &Value) -> Option<&str> {
     .iter()
     .find_map(|p| config.pointer(p)?.as_str())
 }
+fn card_key(config: &Value) -> Option<String> {
+    contains_key(config).map(str::to_owned).or_else(|| {
+        crate::grok_config::extract_model_config(config.get("config")?.as_str()?)?.api_key
+    })
+}
 // A copy with a new id would escape owner-scoped cleanup.
 pub fn check_manual(s: &AppState, p: &Provider, old: Option<&str>) -> Result<()> {
     if reserved(&p.id) || old.is_some_and(reserved) {
         return Err("米团卡片请在米团账号中管理".into());
     }
-    if let Some(key) = contains_key(&p.settings_config).filter(|v| !v.is_empty()) {
+    if let Some(key) = card_key(&p.settings_config).filter(|v| !v.is_empty()) {
         for app in CARD_TOOLS {
             if s.db
                 .get_all_providers(&app)
                 .map_err(err)?
                 .values()
-                .any(|row| reserved(&row.id) && contains_key(&row.settings_config) == Some(key))
+                .any(|row| {
+                    reserved(&row.id) && card_key(&row.settings_config).as_ref() == Some(&key)
+                })
             {
                 return Err("设备令牌不能复制到普通卡片".into());
             }
@@ -274,20 +299,23 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
     let prefix = tag(uid);
     let mut jobs = vec![];
     let mut keys = vec![];
-    for app in STANDARD {
+    for app in STANDARD.into_iter().chain(extended::PASSIVE) {
         let rows =
             s.db.get_all_providers(&app)
                 .map_err(|_| AccountError::RestoreFailed)?;
-        let ids: Vec<_> = rows
-            .keys()
-            .filter(|id| id.starts_with(&prefix))
-            .cloned()
-            .collect();
+        let mut ids = Vec::new();
+        for (id, row) in rows.iter().filter(|(id, _)| id.starts_with(&prefix)) {
+            if !extended::PASSIVE.contains(&app)
+                || extended::owned(s, row).map_err(|_| AccountError::RestoreFailed)?
+            {
+                ids.push(id.clone());
+            }
+        }
         if ids.is_empty() {
             continue;
         }
         for id in &ids {
-            let key = contains_key(&rows[id].settings_config)
+            let key = card_key(&rows[id].settings_config)
                 .filter(|k| !k.is_empty())
                 .ok_or(AccountError::RestoreFailed)?;
             keys.push(key.to_owned());
@@ -297,6 +325,15 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
                 .map_err(|_| AccountError::RestoreFailed)?
                 .is_some_and(|id| ids.contains(&id))
         {
+            if extended::PASSIVE.contains(&app) && !current::is_proxy(&app) {
+                let active = current::provider_for(&s.db, &app, Purpose::Direct)
+                    .map_err(|_| AccountError::RestoreFailed)?
+                    .ok_or(AccountError::RestoreFailed)?;
+                let row = rows.get(&active).ok_or(AccountError::RestoreFailed)?;
+                if !extended::matches_live(&app, row).unwrap_or(false) {
+                    return Err(AccountError::RestoreFailed);
+                }
+            }
             Some(original(s, &app).map_err(|_| AccountError::OriginalNotFound)?)
         } else {
             None
@@ -314,6 +351,15 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
             controller::exit(s, a)
                 .await
                 .map_err(|_| AccountError::RestoreFailed)?;
+        }
+        if *a == AppType::Agy {
+            for id in ids {
+                let row =
+                    s.db.get_provider_by_id(id, a)
+                        .map_err(|_| AccountError::RestoreFailed)?
+                        .ok_or(AccountError::RestoreFailed)?;
+                extended::clear_agy_profile(&row).map_err(|_| AccountError::RestoreFailed)?;
+            }
         }
         if let Some(id) = prev {
             let state = s.clone();
@@ -345,7 +391,16 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
             }
         }
     }
-    for path in paths().map_err(|_| AccountError::RestoreFailed)? {
+    let mut paths = paths().map_err(|_| AccountError::RestoreFailed)?;
+    for (app, _, _) in &jobs {
+        match app {
+            AppType::Gemini => paths.push(crate::gemini_config::get_gemini_env_path()),
+            AppType::GrokBuild => paths.push(crate::grok_config::get_grok_config_path()),
+            AppType::Agy => paths.push(crate::agy_config::gateway_config_path()),
+            _ => {}
+        }
+    }
+    for path in paths {
         if !path.try_exists().map_err(|_| AccountError::RestoreFailed)? {
             continue;
         }
@@ -368,6 +423,9 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
             for id in ids {
                 ProviderService::delete(&state, a.clone(), &id)
                     .map_err(|_| AccountError::RestoreFailed)?;
+                if extended::PASSIVE.contains(&a) {
+                    extended::release(&state, &id).map_err(|_| AccountError::RestoreFailed)?;
+                }
                 if state
                     .db
                     .provider_exists(&id, &a)
@@ -420,6 +478,10 @@ async fn store_card(
         let id = row.id.clone();
         let mut stage = "write";
         let result = (|| {
+            if extended::PASSIVE.contains(&app) {
+                extended::check_saved(&state, &app, &row, source == "manual")
+                    .map_err(|_| AccountError::CardWriteFailed)?;
+            }
             if additive::APPS.contains(&app) {
                 additive::manual(&state, &app, row).map_err(|_| AccountError::CardWriteFailed)?;
                 return Ok(());
@@ -529,8 +591,22 @@ async fn run_account(
                 .ok_or(AccountError::UnsupportedTool)?;
             log::info!("[MITUAN] manual tool={} begin", a.as_str());
             let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
+            if a == AppType::Gemini {
+                let plan = field("plan")?;
+                let list = client.list().await?;
+                if !list.iter().any(|p| {
+                    p.plan_id.as_deref() == Some(plan)
+                        && p.authorized
+                        && extended::supports(&a, p.pool_type)
+                }) {
+                    return Err(AccountError::PoolUnavailable);
+                }
+            }
             let models: Vec<String> = serde_json::from_value(args["models"].clone())
                 .map_err(|_| AccountError::PoolUnavailable)?;
+            if a == AppType::WorkBuddy {
+                additive::check_work_models(state, owner, field("plan")?, &models)?;
+            }
             let (pool, key) = client
                 .provision(
                     owner,

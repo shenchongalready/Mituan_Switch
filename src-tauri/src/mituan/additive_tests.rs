@@ -14,11 +14,13 @@ fn cards(app: &AppType) -> Vec<Provider> {
 #[test]
 fn defaults_fallback_only_on_missing_entitlement() {
     for a in APPS {
-        assert!(cards(&a)[0].id.contains(if a == AppType::Mcode {
-            "-claude-"
-        } else {
-            "-gpt-"
-        }));
+        assert!(cards(&a)[0]
+            .id
+            .contains(if matches!(a, AppType::Mcode | AppType::WorkBuddy) {
+                "-claude-"
+            } else {
+                "-gpt-"
+            }));
         for g in [false, true] {
             let mut p = [pool(g), pool(!g)];
             p[0].authorized = false;
@@ -84,7 +86,7 @@ fn isolated_native_cards() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let mut changes = vec![];
     let mut original = vec![];
-    for a in APPS {
+    for a in [AppType::Qoder, AppType::Mcode, AppType::ZCode] {
         let p = path(&a);
         assert!(p.starts_with(crate::config::get_home_dir()));
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -190,14 +192,14 @@ fn isolated_native_cards() {
     }
     commit(&s, changes, false).unwrap();
     if case == "refresh" {
-        for a in APPS {
+        for a in [AppType::Qoder, AppType::Mcode, AppType::ZCode] {
             for p in cards(&a) {
                 manual(&s, &a, p).unwrap();
             }
         }
     }
     let mut snapshots = vec![];
-    for a in APPS {
+    for a in [AppType::Qoder, AppType::Mcode, AppType::ZCode] {
         let bytes = contents(&path(&a)).unwrap();
         let doc = document(&a, bytes.as_deref()).unwrap();
         let native = nodes(&a, &doc).unwrap();
@@ -350,5 +352,298 @@ fn isolated_native_cards() {
         for row in cards(&a) {
             assert!(!s.db.provider_exists(&row.id, &a).unwrap());
         }
+    }
+}
+
+#[test]
+fn seven_tools_in_private_home() {
+    if std::env::var_os("MITUAN_SEVEN_TEST").is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mituan::additive::tests::seven_tools_in_private_home",
+                "--nocapture",
+            ])
+            .current_dir(tmp.path())
+            .env("MITUAN_SEVEN_TEST", "1")
+            .env("HOME", tmp.path())
+            .env("CC_SWITCH_TEST_HOME", tmp.path())
+            .env("CFFIXED_USER_HOME", tmp.path())
+            .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
+            .env_remove("WORKBUDDY_CONFIG_DIR")
+            .env_remove("WORKBUDDY_AI_CONFIG_DIR")
+            .env_remove("KIMI_CODE_HOME")
+            .env_remove("DSH_HOME")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    use crate::{dsh_config as dsh, kimi_config as kimi, workbuddy_config as wb};
+    use AppType::*;
+    let home = crate::config::get_home_dir();
+    assert_eq!(
+        home.canonicalize().unwrap(),
+        std::env::current_dir().unwrap().canonicalize().unwrap()
+    );
+    let s = AppState::new(Arc::new(crate::Database::init().unwrap()));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let write = |p: PathBuf, v: &str| {
+        assert!(p.starts_with(&home));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, v).unwrap();
+    };
+    let local= "default_model = 'daily'\n[providers.mine]\ntype='anthropic'\napi_key='local-test'\n[models.daily]\nprovider='mine'\nmodel='MiniMax-M4'\nmax_context_size=4000\n";
+    write(path(&Kimi), local);
+    let my_wb = r#"{"models":[{"id":"mine","vendor":"other","apiKey":"local-test"}],"availableModels":["mine"],"selected":"mine"}"#;
+    write(
+        path(&WorkBuddy),
+        r#"{"models":[{"id":"MiniMax-M4","vendor":"other"}]}"#,
+    );
+    assert!(Batch::preflight(&s, &WorkBuddy, &cards(&WorkBuddy))
+        .err()
+        .unwrap()
+        .contains("MiniMax-M4"));
+    assert_eq!(
+        check_work_models(&s, 4, "27", &["mine".into(), "MiniMax-M4".into()]),
+        Err(AccountError::WorkBuddyModelConflict { index: 1 })
+    );
+    write(path(&WorkBuddy), my_wb);
+    let patch="- id: llm-pi-ai\n  config:\n    providers:\n      member:\n        displayName: Original\n        apiKeyEnv: LOCAL\n        models: []\n    defaultModel: original\n";
+    for profile in ["desktop", "web", "acp", "headless"] {
+        write(dsh::profile_path(profile), patch);
+    }
+    let creds = "version: 1\nrefs:\n  LOCAL: local-test\nrecords: {}\n";
+    write(path(&Dsh), creds);
+    let batch = || {
+        [Kimi, WorkBuddy, Dsh]
+            .into_iter()
+            .map(|a| {
+                let c = cards(&a);
+                (Batch::preflight(&s, &a, &c).unwrap(), c)
+            })
+            .collect()
+    };
+    s.db.conn.lock().unwrap().execute_batch("CREATE TRIGGER late_failure BEFORE INSERT ON providers WHEN NEW.app_type='dsh' AND NEW.id LIKE '%-claude-27' BEGIN SELECT RAISE(ABORT, 'stop'); END;").unwrap();
+    assert!(commit(&s, batch(), false).is_err());
+    for f in dsh::target_paths() {
+        assert_eq!(fs::read_to_string(f).unwrap(), patch)
+    }
+    for (app, data) in [(Dsh, creds), (WorkBuddy, my_wb), (Kimi, local)] {
+        assert_eq!(fs::read_to_string(path(&app)).unwrap(), data);
+        assert!(s.db.get_all_providers(&app).unwrap().is_empty());
+        assert!(s.db.get_setting(&slot(&app)).unwrap().is_none());
+    }
+    s.db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER late_failure")
+        .unwrap();
+    commit(&s, batch(), false).unwrap();
+    let k = kimi::read(&path(&Kimi)).unwrap();
+    assert_eq!(k["default_model"], "daily");
+    for a in [Dsh, WorkBuddy, Kimi] {
+        let rows = cards(&a);
+        assert_eq!(s.db.get_all_providers(&a).unwrap().len(), 2);
+        for card in &rows {
+            assert!(s.db.provider_exists(&card.id, &a).unwrap());
+            manual(&s, &a, card.clone()).unwrap();
+        }
+        let data = fs::read_to_string(path(&a)).unwrap();
+        write(
+            path(&a),
+            &data.replace("sk-fixture-gpt", "sk-member-change"),
+        );
+        assert!(manual(
+            &s,
+            &a,
+            rows.iter()
+                .find(|c| c.id.contains("-gpt-"))
+                .unwrap()
+                .clone()
+        )
+        .is_err());
+        assert!(cleanup(&s, 4).is_err());
+        assert!(fs::read_to_string(path(&a))
+            .unwrap()
+            .contains("sk-member-change"));
+        write(path(&a), &data);
+    }
+    for f in dsh::target_paths() {
+        let text = fs::read_to_string(&f).unwrap();
+        assert!(
+            text.contains("defaultModel: original")
+                && text.contains("mituan-device-4-dsh-gpt-17")
+                && text.contains("mituan-device-4-dsh-claude-27")
+        );
+    }
+    let kb = fs::read_to_string(path(&Kimi)).unwrap();
+    let alias = "mituan-device-4-kimi-claude-27/MiniMax-M4";
+    let mut doc = kb.parse::<toml_edit::DocumentMut>().unwrap();
+    doc["default_model"] = toml_edit::value(alias);
+    write(path(&Kimi), &doc.to_string());
+    assert!(kimi::current_provider().unwrap().starts_with("mituan-"));
+    assert!(wb::model_owners()
+        .unwrap()
+        .iter()
+        .any(|x| x.id == "MiniMax-M4"));
+    for app in extended::PASSIVE {
+        let defaults = ordered(&app, &[pool(false), pool(true)])
+            .unwrap()
+            .into_iter()
+            .map(|p| p.pool_type)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            defaults[0],
+            if app == ClaudeDesktop {
+                "claude"
+            } else {
+                "gpt"
+            }
+        );
+        for g in [false, true] {
+            let card = make_card(&app, 4, &pool(g), &Secret::new("fixture-ext"));
+            if app == Gemini && !g {
+                assert!(card.is_err());
+                continue;
+            }
+            let row = card.unwrap();
+            assert_eq!(
+                card_key(&row.settings_config).as_deref(),
+                Some("sk-fixture-ext")
+            );
+            if app == ClaudeDesktop {
+                for r in crate::claude_desktop_config::DEFAULT_PROXY_ROUTES {
+                    let mapped = crate::claude_desktop_config::map_proxy_request_model(
+                        json!({"model":r.route_id}),
+                        &row,
+                    )
+                    .unwrap();
+                    assert_eq!(mapped["model"], pool(g).allowed_models[0]);
+                }
+            }
+            if app == Agy {
+                assert_eq!(row.settings_config["gateway"]["wireProtocol"], "openai")
+            }
+            if app == GrokBuild && !g {
+                assert!(row.notes.as_deref().unwrap().contains("仅路由"));
+            }
+            let id = row.id.clone();
+            save(&s, app.clone(), row).unwrap();
+            assert!(!current::is_proxy(&app));
+            assert!(!current::provider_for(&s.db, &app, Purpose::Direct)
+                .unwrap()
+                .is_some_and(|x| x == id));
+            if app == ClaudeDesktop || (app == GrokBuild && !g) {
+                assert!(ProviderService::switch(&s, app.clone(), &id).is_err());
+            }
+        }
+    }
+    let mut edited = cards(&Gemini).remove(0);
+    let saved =
+        s.db.get_provider_by_id(&edited.id, &Gemini)
+            .unwrap()
+            .unwrap();
+    edited.name = "changed".into();
+    s.db.save_provider(&Gemini, &edited).unwrap();
+    assert!(rt.block_on(super::super::cleanup(&s, 4)).is_err());
+    s.db.save_provider(&Gemini, &saved).unwrap();
+    for app in [Gemini, Agy, GrokBuild] {
+        let mut own = make_card(&app, 4, &pool(true), &Secret::new("own-key")).unwrap();
+        own.name = "member".into();
+        own.id = "own-card".into();
+        save(&s, app.clone(), own).unwrap();
+        ProviderService::switch(&s, app.clone(), "own-card").unwrap();
+        let row = make_card(&app, 4, &pool(true), &Secret::new("fixture-ext")).unwrap();
+        ProviderService::switch(&s, app.clone(), &row.id).unwrap();
+        assert!(extended::matches_live(&app, &row).unwrap(), "{app:?}");
+        let config = match app {
+            Gemini => crate::gemini_config::get_gemini_env_path(),
+            Agy => crate::agy_config::gateway_config_path(),
+            _ => crate::grok_config::get_grok_config_path(),
+        };
+        let current = fs::read_to_string(&config).unwrap();
+        let modified = current.replace("sk-fixture-ext", "edited-by-user");
+        assert_ne!(current, modified);
+        write(config.clone(), &modified);
+        assert!(rt.block_on(super::super::cleanup(&s, 4)).is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), modified);
+        write(config, &current);
+    }
+    let agy = cards(&Agy).remove(0);
+    let profile = crate::agy_config::prepare_launch(
+        &agy.id,
+        &s.db
+            .get_provider_by_id(&agy.id, &Agy)
+            .unwrap()
+            .unwrap()
+            .settings_config,
+    )
+    .unwrap()
+    .gemini_dir
+    .unwrap()
+    .join("config/config.json");
+    let mut extra: Value = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+    extra["member"] = json!(true);
+    write(profile.clone(), &extra.to_string());
+    rt.block_on(super::super::cleanup(&s, 4)).unwrap();
+    let cleared: Value = serde_json::from_slice(&fs::read(profile).unwrap()).unwrap();
+    assert_eq!(cleared["member"], true);
+    assert!(cleared.get("gateway").is_none() && cleared.get("models").is_none());
+    for app in [Gemini, Agy, GrokBuild] {
+        let live = ProviderService::read_live_settings(app).unwrap();
+        assert_eq!(card_key(&live).as_deref(), Some("sk-own-key"));
+    }
+    assert_eq!(
+        kimi::read(&path(&Kimi)).unwrap(),
+        toml::from_str::<Value>(local).unwrap()
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(path(&WorkBuddy)).unwrap()).unwrap(),
+        serde_json::from_str::<Value>(my_wb).unwrap()
+    );
+    assert_eq!(
+        serde_yaml::from_slice::<Value>(&fs::read(path(&Dsh)).unwrap()).unwrap(),
+        serde_yaml::from_str::<Value>(creds).unwrap()
+    );
+    for p in dsh::target_paths() {
+        assert_eq!(
+            dsh::entries(&fs::read_to_string(p).unwrap()).unwrap(),
+            dsh::entries(patch).unwrap()
+        );
+    }
+    for app in [Kimi, WorkBuddy, Dsh] {
+        fs::remove_file(path(&app)).unwrap();
+    }
+    for f in dsh::target_paths() {
+        fs::remove_file(f).unwrap();
+    }
+    commit(&s, batch(), false).unwrap();
+    assert_eq!(
+        kimi::current_provider().unwrap(),
+        "mituan-device-4-kimi-gpt-17"
+    );
+    assert_eq!(
+        check_work_models(&s, 4, "27", &["MiniMax-M4".into()]),
+        Ok(())
+    );
+    assert!(check_work_models(&s, 4, "123", &["MiniMax-M4".into()]).is_err());
+    cleanup(&s, 4).unwrap();
+    assert!(kimi::read(&path(&Kimi))
+        .unwrap()
+        .get("default_model")
+        .is_none());
+    for app in CARD_TOOLS {
+        assert!(!s
+            .db
+            .get_all_providers(&app)
+            .unwrap()
+            .keys()
+            .any(|id| reserved(id)));
     }
 }

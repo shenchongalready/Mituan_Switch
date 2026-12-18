@@ -31,6 +31,7 @@ pub enum AccountError {
     UnsupportedTool,
     DatabaseUnavailable,
     CardWriteFailed,
+    WorkBuddyModelConflict { index: usize },
     CardReadbackFailed,
     OriginalNotFound,
     RestoreFailed,

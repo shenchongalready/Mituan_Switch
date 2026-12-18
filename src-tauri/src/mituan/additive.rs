@@ -5,7 +5,16 @@ use crate::{mcode_config as mcode, qoder_config as qoder, qoder_models, zcode_co
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 
-pub(super) const APPS: [AppType; 3] = [AppType::Qoder, AppType::Mcode, AppType::ZCode];
+#[path = "native.rs"]
+mod native;
+pub(super) const APPS: [AppType; 6] = [
+    AppType::Qoder,
+    AppType::Mcode,
+    AppType::ZCode,
+    AppType::Kimi,
+    AppType::WorkBuddy,
+    AppType::Dsh,
+];
 const UNKNOWN: &str = "无法确认本机供应商或模型，已保留原配置。";
 const CONFLICT: &str = "供应商或当前选择已变化，已保留。请先在工具中核对设置。";
 const WRITE: &str = "写入失败，已撤销本次追加。";
@@ -13,6 +22,15 @@ type Check<T> = std::result::Result<T, &'static str>;
 
 pub(super) fn installed(app: &AppType) -> bool {
     let cmd = match app {
+        AppType::ClaudeDesktop => return crate::desktop_app::is_installed("Claude"),
+        AppType::GrokBuild => "grok",
+        AppType::Dsh if crate::dsh_config::desktop_status().installed => return true,
+        AppType::Agy if crate::agy_config::desktop_status().installed => return true,
+        AppType::WorkBuddy => {
+            return crate::workbuddy_config::is_app_installed(
+                crate::workbuddy_config::current_edition(),
+            )
+        }
         AppType::ZCode => return crate::desktop_app::is_installed("ZCode"),
         AppType::Mcode if crate::desktop_app::is_installed("MiniMax Code") => return true,
         AppType::Qoder => qoder::command(qoder::current_edition()),
@@ -22,8 +40,23 @@ pub(super) fn installed(app: &AppType) -> bool {
         && crate::commands::locate_detected_tool(cmd, Duration::from_secs(3)).is_ok()
 }
 
-pub(super) fn config(app: &AppType, gpt: bool, name: &str, key: &str, ids: &[String]) -> Value {
+pub(super) fn config(
+    app: &AppType,
+    gpt: bool,
+    name: &str,
+    key: &str,
+    ids: &[String],
+    id: &str,
+) -> Value {
     let base = if gpt { format!("{API}/v1") } else { API.into() };
+    if *app == AppType::WorkBuddy {
+        return json!({"vendor":name,"url":format!("{API}/v1/chat/completions"),"apiKey":key,
+            "models":ids.iter().map(|m|json!({"id":m,"supportsToolCall":true})).collect::<Vec<_>>()});
+    }
+    if *app == AppType::Kimi {
+        return json!({"provider":{"type":if gpt{"openai_responses"}else{"anthropic"},"base_url":base,"api_key":key},
+            "models":ids.iter().map(|m|(format!("{id}/{m}"),json!({"model":m,"provider":id,"max_context_size":131072,"capabilities":["tool_use"]}))).collect::<serde_json::Map<_,_>>()});
+    }
     if *app == AppType::Qoder {
         return json!({"displayName":name,"type":"openai-compatible",
             "protocol":if gpt {"openai-responses"} else {"anthropic"},
@@ -36,7 +69,7 @@ pub(super) fn config(app: &AppType, gpt: bool, name: &str, key: &str, ids: &[Str
         .map(|id| (id.clone(), json!({"name":id})))
         .collect::<serde_json::Map<_, _>>();
     let options = json!({"baseURL":base,"apiKey":key});
-    if *app == AppType::Mcode {
+    if matches!(app, AppType::Mcode | AppType::Dsh) {
         json!({"kind":"custom","enabled":true,"name":name,"options":options,"models":models,
             "api":if gpt {"openai-responses"} else {"anthropic-messages"}})
     } else {
@@ -48,6 +81,9 @@ fn path(app: &AppType) -> PathBuf {
     match app {
         AppType::Qoder => qoder::data_dir(qoder::current_edition()).join("settings.json"),
         AppType::Mcode => mcode::config_path(),
+        AppType::Kimi => crate::kimi_config::config_path(),
+        AppType::WorkBuddy => crate::workbuddy_config::config_path(),
+        AppType::Dsh => crate::dsh_config::credentials_path(),
         AppType::ZCode => zcode::get_zcode_provider_config_path(),
         _ => unreachable!(),
     }
@@ -66,6 +102,16 @@ fn contents(p: &std::path::Path) -> Check<Option<Vec<u8>>> {
 
 // Read the complete native document, including providers that the upstream UI omits.
 fn document(app: &AppType, bytes: Option<&[u8]>) -> Check<Value> {
+    if matches!(app, AppType::Dsh | AppType::Kimi | AppType::WorkBuddy) {
+        return native::doc(
+            app,
+            bytes.unwrap_or(if *app == AppType::WorkBuddy {
+                b"{}"
+            } else {
+                b""
+            }),
+        );
+    }
     let Some(bytes) = bytes else {
         return Ok(json!({}));
     };
@@ -142,7 +188,7 @@ fn nodes<'a>(app: &AppType, doc: &'a Value) -> Check<BTreeMap<&'a str, &'a Value
 fn same(lhs: &str, rhs: &str) -> bool {
     lhs.trim().eq_ignore_ascii_case(rhs.trim())
 }
-// Models are scoped to a provider in all three native formats. Never scan
+// Check provider identity separately from global model slots. Never scan
 // unrelated strings (including credentials, selections or model labels).
 fn check_identity(row: &Provider, id: &str, name: Option<&str>) -> Result<()> {
     if same(id, &row.id) {
@@ -178,12 +224,12 @@ fn model_ids(p: &Provider) -> Vec<&str> {
         m.as_array()
             .into_iter()
             .flatten()
-            .filter_map(|v| v["model"].as_str())
+            .filter_map(|v| v["model"].as_str().or_else(|| v["id"].as_str()))
             .collect()
     }
 }
 
-fn fingerprint(p: &std::path::Path, v: &Value) -> String {
+pub(super) fn fingerprint(p: &std::path::Path, v: &Value) -> String {
     let mut data = v.clone();
     data.sort_all_objects();
     format!(
@@ -203,6 +249,10 @@ struct Receipt {
     slots: BTreeMap<String, String>,
     qoder_selection: Option<String>,
     qoder_model_object: bool,
+    #[serde(default)]
+    kimi_default: Option<String>,
+    #[serde(default)]
+    headless_added: bool,
 }
 fn slot(app: &AppType) -> String {
     format!("mituan.written.{}", app.as_str())
@@ -212,6 +262,7 @@ pub(super) struct Batch {
     pub app: AppType,
     path: PathBuf,
     before: Option<Vec<u8>>,
+    related: native::Images,
     old: Vec<Provider>,
     stamp: Option<String>,
     receipt: Receipt,
@@ -240,6 +291,7 @@ impl Batch {
                 .collect();
         Ok(Self {
             app: app.clone(),
+            related: native::related(app)?,
             path,
             before,
             old,
@@ -248,6 +300,7 @@ impl Batch {
         })
     }
     fn verify(&self, doc: &Value, id: &str) -> Check<()> {
+        native::verify(self, doc, id)?;
         let hash = self.receipt.slots.get(id).ok_or(UNKNOWN)?;
         if self.app == AppType::ZCode && zcode_rule_owners(doc).any(|owner| same(owner, id)) {
             return Err(CONFLICT);
@@ -276,6 +329,7 @@ impl Batch {
             }
             let existing = self.old.iter().any(|p| p.id == row.id);
             let updating = refresh && existing;
+            native::check(self, row, &doc, &cards[..i], updating)?;
             if updating {
                 self.verify(&doc, &row.id)?;
                 if self.app == AppType::Qoder
@@ -292,8 +346,8 @@ impl Batch {
                 }
             }
             let field = match self.app {
-                AppType::Qoder => "displayName",
-                AppType::Mcode => "name",
+                AppType::Qoder | AppType::Dsh => "displayName",
+                AppType::Mcode | AppType::Kimi | AppType::WorkBuddy => "name",
                 _ => "providerName",
             };
             for (id, node) in &native {
@@ -356,8 +410,9 @@ impl Batch {
         Ok(batch)
     }
     fn write(&mut self, s: &AppState, rows: &[Provider], remove: bool) -> Check<()> {
+        let doc = document(&self.app, self.before.as_deref())?;
+        native::prepare(self, rows, &doc, remove)?;
         let a = &self.app;
-        let doc = document(a, self.before.as_deref())?;
         let first = self.receipt.slots.is_empty();
         if *a == AppType::Qoder {
             let edition = qoder::current_edition();
@@ -407,6 +462,9 @@ impl Batch {
         if !remove && *a == AppType::Qoder && first && self.receipt.qoder_selection.is_none() {
             ProviderService::set_qoder_default(s, &rows[0].id, None).map_err(|_| WRITE)?;
         }
+        if remove && *a == AppType::Dsh {
+            native::forget_dsh(self, rows)?;
+        }
         let bytes = contents(&self.path)?;
         let after = document(a, bytes.as_deref())?;
         let live = nodes(a, &after)?;
@@ -444,11 +502,21 @@ impl Batch {
             (!self.receipt.slots.is_empty()).then_some(stamp.as_str()),
         )
     }
-    fn restore(&self, s: &AppState, rows: &[Provider], written: &Option<Vec<u8>>) -> Check<()> {
-        if contents(&self.path)? != *written {
+    fn restore(
+        &self,
+        s: &AppState,
+        rows: &[Provider],
+        written: &(Option<Vec<u8>>, native::Images),
+    ) -> Check<()> {
+        if contents(&self.path)? != written.0 || native::related(&self.app)? != written.1 {
             return Err(UNKNOWN);
         }
-        if self.before != *written {
+        for (path, old) in &self.related {
+            if written.1.get(path) != Some(old) {
+                native::undo(path, old)?;
+            }
+        }
+        if self.before != written.0 {
             if let Some(bytes) = &self.before {
                 crate::config::atomic_write_private(&self.path, bytes).map_err(|_| UNKNOWN)?;
             } else {
@@ -483,6 +551,7 @@ pub(super) fn commit(
             let current = Batch::read(s, &b.app)?;
             if current.path != b.path
                 || current.before != b.before
+                || current.related != b.related
                 || current.stamp != b.stamp
                 || rows.is_empty()
             {
@@ -502,7 +571,9 @@ pub(super) fn commit(
                 current.check(rows, true).map_err(|_| CONFLICT)?;
             }
             let outcome = b.write(s, rows, remove);
-            touched.push(contents(&b.path));
+            touched.push(
+                contents(&b.path).and_then(|v| native::related(&b.app).map(|extra| (v, extra))),
+            );
             outcome?;
         }
         Ok(())
@@ -517,6 +588,32 @@ pub(super) fn commit(
         }
     }
     result
+}
+
+pub(super) fn check_work_models(
+    s: &AppState,
+    owner: i64,
+    plan: &str,
+    models: &[String],
+) -> AccountResult<()> {
+    let b = Batch::read(s, &AppType::WorkBuddy).map_err(|_| AccountError::CardWriteFailed)?;
+    let doc = document(&b.app, b.before.as_deref()).map_err(|_| AccountError::CardWriteFailed)?;
+    // Only ignore our own previous slot for this plan, never a different Mituan pool.
+    let own = ["gpt", "claude"].map(|kind| format!("{}workbuddy-{kind}-{plan}", tag(owner)));
+    let current = own
+        .iter()
+        .find(|id| b.receipt.slots.contains_key(*id))
+        .map(String::as_str);
+    for (index, model) in models.iter().enumerate() {
+        if native::work_taken(&doc, model, current)
+            || b.old.iter().any(|p| {
+                Some(p.id.as_str()) != current && model_ids(p).iter().any(|m| same(m, model))
+            })
+        {
+            return Err(AccountError::WorkBuddyModelConflict { index });
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn manual(s: &AppState, app: &AppType, row: Provider) -> Check<()> {
@@ -549,11 +646,14 @@ pub(super) fn cleanup(s: &AppState, uid: i64) -> Check<()> {
 
 pub(super) fn ordered<'a>(app: &AppType, pools: &'a [PoolView]) -> Check<Vec<&'a PoolView>> {
     let mut items = vec![];
-    for kind in if *app == AppType::Mcode {
+    for kind in if extended::prefer_mini(app) {
         ["claude", "gpt"]
     } else {
         ["gpt", "claude"]
     } {
+        if !extended::supports(app, kind) {
+            continue;
+        }
         let mut matches = pools.iter().filter(|p| p.authorized && p.pool_type == kind);
         if let Some(p) = matches.next() {
             if matches.next().is_some() || p.plan_id.is_none() || p.allowed_models.is_empty() {
