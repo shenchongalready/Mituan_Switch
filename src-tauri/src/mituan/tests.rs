@@ -181,3 +181,143 @@ fn isolated_logout() {
         }
     }
 }
+
+#[test]
+#[serial_test::serial]
+fn codex_file_login_roundtrip() {
+    use crate::services::provider::codex_official_models as catalog;
+    use std::fs;
+    struct ResetEnv;
+    impl Drop for ResetEnv {
+        fn drop(&mut self) {
+            catalog::reset_test_env();
+        }
+    }
+    let _guard = ResetEnv;
+    catalog::set_test_env(catalog::Env {
+        codex_version: Box::new(|| None),
+        fetch: Box::new(|_, _, _| panic!("must not contact catalog")),
+        bundled: Box::new(|| Err(catalog::BundledSkip::NoCli)),
+        keychain: Box::new(|| panic!("must not read keychain")),
+        now: Box::new(|| 100),
+    });
+    for preserve in [false, true] {
+        let _home = crate::test_support::TestHome::new();
+        crate::settings::update_settings(crate::settings::AppSettings {
+            preserve_codex_official_auth_on_switch: preserve,
+            ..Default::default()
+        })
+        .unwrap();
+        let s = AppState::new(Arc::new(Database::memory().unwrap()));
+        s.db.init_default_official_providers().unwrap();
+        let app = AppType::Codex;
+        let official = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
+        s.db.set_current_provider(&app, official).unwrap();
+        crate::settings::set_current_provider(&app, Some(official)).unwrap();
+        let login = json!({"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fake","account_id":"fixture","access_token":"local-only","refresh_token":"fixture-refresh"},"last_refresh":"2026-09-01T00:00:00Z"});
+        let auth = crate::codex_config::get_codex_auth_path();
+        let config = crate::codex_config::get_codex_config_path();
+        assert!(config.starts_with(_home.path()));
+        fs::create_dir_all(auth.parent().unwrap()).unwrap();
+        fs::write(&config, "cli_auth_credentials_store = 'file'\n").unwrap();
+        fs::write(&auth, login.to_string()).unwrap();
+        let read = || {
+            fs::read(&auth)
+                .ok()
+                .map(|v| serde_json::from_slice::<Value>(&v).unwrap())
+        };
+        let p = make_card(&app, 4, &pool(true), &Secret::new("sk-local-probe")).unwrap();
+        let id = p.id.clone();
+        save(&s, app.clone(), p).unwrap();
+        ProviderService::switch(&s, app.clone(), &id).unwrap();
+        let doc = fs::read_to_string(&config).unwrap();
+        let live = read() == Some(login.clone());
+        let stash = crate::live::engine::DeviceStore::for_device().file("codex-login-stash.json");
+        let stashed = fs::read_to_string(stash)
+            .unwrap_or_default()
+            .contains("fixture-refresh");
+        let key = doc.contains("sk-local-probe");
+        let requires = toml::from_str::<toml::Table>(&doc).unwrap()["model_providers"]["custom"]
+            .get("requires_openai_auth")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        ProviderService::switch(&s, app.clone(), official).unwrap();
+        let restored = read() == Some(login.clone());
+        let clean = !fs::read_to_string(&config)
+            .unwrap()
+            .contains("sk-local-probe");
+        println!("preserve={preserve} live={live} stashed={stashed} routed_key={key} requires_openai_auth={requires} restored={restored} key_removed={clean}");
+        assert_eq!(live, preserve);
+        assert_eq!(stashed, !preserve);
+        assert_eq!(requires, preserve);
+        assert!(restored && key && clean);
+        assert!(!s
+            .db
+            .get_provider_by_id(official, &app)
+            .unwrap()
+            .unwrap()
+            .settings_config
+            .to_string()
+            .contains("fixture-refresh"));
+    }
+}
+
+#[test]
+fn local_defaults_and_explicit_choices() {
+    use crate::services::model_pricing::ModelsDevSyncConfig;
+    use crate::settings::AppSettings;
+    let db = Database::memory().unwrap();
+    db.init_default_official_providers().unwrap();
+    let mut seeded = vec![];
+    for app in AppType::all() {
+        for (id, row) in db.get_all_providers(&app).unwrap() {
+            seeded.push((id, row.name));
+        }
+    }
+    seeded.sort();
+    assert_eq!(
+        seeded,
+        vec![
+            ("claude-official".into(), "Claude Official".into()),
+            ("codex-official".into(), "OpenAI Official".into())
+        ]
+    );
+    assert_eq!(db.init_default_skill_repos().unwrap(), 1);
+    let repos = db.get_skill_repos().unwrap();
+    assert_eq!(repos.len(), 1);
+    assert_eq!(
+        format!("{}/{}", repos[0].owner, repos[0].name),
+        "anthropics/skills"
+    );
+    assert!(repos[0].enabled);
+    assert!(!ModelsDevSyncConfig::default().auto_sync_enabled);
+    assert!(
+        !serde_json::from_value::<ModelsDevSyncConfig>(json!({}))
+            .unwrap()
+            .auto_sync_enabled
+    );
+    assert!(
+        serde_json::from_value::<ModelsDevSyncConfig>(json!({"autoSyncEnabled":true}))
+            .unwrap()
+            .auto_sync_enabled
+    );
+    let defaults = AppSettings::default();
+    assert!(!defaults.auto_update_enabled);
+    assert!(defaults.preserve_codex_official_auth_on_switch);
+    let mut saved = serde_json::to_value(defaults).unwrap();
+    saved
+        .as_object_mut()
+        .unwrap()
+        .remove("preserveCodexOfficialAuthOnSwitch");
+    assert!(
+        serde_json::from_value::<AppSettings>(saved.clone())
+            .unwrap()
+            .preserve_codex_official_auth_on_switch
+    );
+    saved["preserveCodexOfficialAuthOnSwitch"] = json!(false);
+    assert!(
+        !serde_json::from_value::<AppSettings>(saved)
+            .unwrap()
+            .preserve_codex_official_auth_on_switch
+    );
+}

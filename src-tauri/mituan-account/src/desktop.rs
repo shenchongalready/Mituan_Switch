@@ -26,7 +26,6 @@ pub enum DesktopSession {
 pub enum RemoteLogout {
     Confirmed,
     Unconfirmed,
-    LocalOnly,
     NoSession,
 }
 
@@ -162,30 +161,41 @@ impl DesktopAuth {
         }
     }
 
-    pub async fn logout(&mut self, client: &Client, local_only: bool) -> Result<LogoutReceipt> {
+    /// The host must have finished restoring this owner's tools and removing cards.
+    pub async fn logout_after_cleanup(
+        &mut self,
+        client: &Client,
+        owner: Option<i64>,
+        disable_tokens: Option<bool>,
+    ) -> Result<LogoutReceipt> {
         self.cancel_verification();
         let store = client.store.as_ref();
-        // 用户明确选择本地清理时，允许绕过已损坏的会话内容。
         let account = current_account(client)?;
-        let disk = if local_only {
-            None
-        } else {
-            client.load_session(store)?
-        };
+        if account.as_ref().map(|a| a.user_id) != owner {
+            return Err(ApiError::SessionChanged);
+        }
+        if let Some(id) = owner.filter(|_| disable_tokens != Some(false)) {
+            client
+                .retire_bound_tokens(id)
+                .await
+                .map_err(|_| ApiError::TokenRetirementUnconfirmed)?;
+        }
+        // A stop can rotate the refresh cookie. Use the latest session on sign-out.
+        if current_account(client)? != account {
+            return Err(ApiError::SessionChanged);
+        }
+        let disk = client.load_session(store)?;
         let mut session = disk.clone();
         let remote = match &mut session {
             Some(session) => match client.logout(session).await {
                 Ok(()) => RemoteLogout::Confirmed,
                 Err(_) => RemoteLogout::Unconfirmed,
             },
-            None if local_only => RemoteLogout::LocalOnly,
             None => RemoteLogout::NoSession,
         };
         *client.refreshed.lock().await = None;
         // 远程请求期间如有另一进程换号，不清除新会话。
-        if current_account(client)? != account
-            || (!local_only && client.load_session(store)? != disk)
-        {
+        if current_account(client)? != account || client.load_session(store)? != disk {
             self.reset();
             return Err(ApiError::SessionChanged);
         }

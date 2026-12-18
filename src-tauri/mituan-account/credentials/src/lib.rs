@@ -92,6 +92,9 @@ pub struct DeviceBinding {
     pub name: String,
     pub group: String,
     pub disabled: bool,
+    /// ID of the retired predecessor. Pre-rotation bindings use the original name.
+    #[serde(default)]
+    pub generation: i64,
     #[serde(default)]
     pub limited: bool,
 }

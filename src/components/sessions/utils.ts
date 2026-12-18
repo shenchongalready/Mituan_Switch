@@ -1,3 +1,4 @@
+import { supported } from "@/mituan/policy"; // MITUAN
 import type { ReactNode } from "react";
 import { createElement } from "react";
 import type { AppId } from "@/lib/api";
@@ -7,7 +8,7 @@ import type { SessionMeta, SessionTextRange } from "@/types";
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
 /** 会话来源：18 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
-export const SESSION_APP_IDS = [
+const UPSTREAM_SESSION_APPS = [
   "claude",
   "codex",
   "opencode",
@@ -27,6 +28,8 @@ export const SESSION_APP_IDS = [
   "zcode",
   "qoder",
 ] as const satisfies readonly AppId[];
+
+export const SESSION_APP_IDS = UPSTREAM_SESSION_APPS.filter(supported);
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
 

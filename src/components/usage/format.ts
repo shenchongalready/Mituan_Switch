@@ -137,14 +137,14 @@ export function resolveTrendChartType(
 }
 
 /**
- * 侧栏「今日」要显示的项：没设置过只显示金额；空列表＝不显示。
+ * 侧栏「今日」要显示的项：MITUAN 默认显示词元数；空列表＝不显示。
  * 认不出的项忽略，按菜单顺序排，最多两项（手改设置文件多写了也只取前两项）。
  */
 export function resolveSidebarToday(
   settings: UsageDisplaySettings | undefined,
 ): SidebarTodayItem[] {
   const saved = settings?.sidebarTodayItems;
-  if (!Array.isArray(saved)) return ["cost"];
+  if (!Array.isArray(saved)) return ["tokens"]; // MITUAN
   return SIDEBAR_TODAY_ITEMS.filter((item) => saved.includes(item)).slice(
     0,
     SIDEBAR_TODAY_MAX_ITEMS,

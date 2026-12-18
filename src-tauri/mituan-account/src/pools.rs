@@ -171,11 +171,15 @@ impl Client {
         Ok(pools)
     }
 
-    fn binding(&self, account: &AccountRef, tool: Tool) -> Result<Option<DeviceBinding>> {
+    pub(crate) fn binding(
+        &self,
+        account: &AccountRef,
+        tool: Tool,
+    ) -> Result<Option<DeviceBinding>> {
         device_binding(self.store.as_ref(), account, tool).map_err(|_| store_error())
     }
 
-    fn save_binding(&self, account: &AccountRef, b: &DeviceBinding) -> Result<()> {
+    pub(crate) fn save_binding(&self, account: &AccountRef, b: &DeviceBinding) -> Result<()> {
         let json = serde_json::to_string(b).map_err(|_| store_error())?;
         self.store
             .put(
@@ -224,6 +228,66 @@ impl Client {
             });
         self.persist_session_result(self.store.as_ref(), &s, result)
     }
+    /// Stop only the two bindings in this account's local credential service.
+    /// Local restoration must finish first. Keep the session on partial failure.
+    pub(crate) async fn retire_bound_tokens(&self, user: i64) -> Result<()> {
+        let _guard = self.helper_lock.lock().await;
+        let account = self.account(user)?;
+        for tool in Tool::ALL {
+            let Some(mut binding) = self.binding(&account, tool)? else {
+                continue;
+            };
+            if binding.disabled {
+                continue;
+            }
+            let mut session = self.desktop_session()?;
+            if session.user_id != user || self.owner()? != Some(user) {
+                return Err(ApiError::SessionChanged);
+            }
+            let id = binding.token_id;
+            let matches = |v: &Value| {
+                v["id"] == id
+                    && v["user_id"] == user
+                    && v["name"] == binding.name
+                    && v["group"] == binding.group
+            };
+            let get = format!("/api/token/{id}");
+            let check = self
+                .panel_request(&mut session, Method::GET, &get, None)
+                .await
+                .and_then(|response| {
+                    let row = response.data(&get)?;
+                    if !matches(row) {
+                        return Err(refused());
+                    }
+                    integer(row, "status", &get)
+                });
+            let status = self.persist_session_result(self.store.as_ref(), &session, check)?;
+            if status != 2 {
+                let put = "/api/token/?status_only=true";
+                let result = self
+                    .panel_request(
+                        &mut session,
+                        Method::PUT,
+                        put,
+                        Some(json!({"id":id,"status":2})),
+                    )
+                    .await
+                    .and_then(|response| {
+                        let row = response.data(put)?;
+                        if !matches(row) || row["status"] != 2 {
+                            return Err(refused());
+                        }
+                        Ok(())
+                    });
+                self.persist_session_result(self.store.as_ref(), &session, result)?;
+            }
+            binding.disabled = true;
+            self.save_binding(&account, &binding)?;
+        }
+        Ok(())
+    }
+
     pub async fn provision(
         &self,
         user: i64,
@@ -255,8 +319,19 @@ impl Client {
         };
         let plan = plan_id.parse::<i64>().map_err(|_| refused())?;
         let account = self.account(s.user_id)?;
-        let name = token_name(device, s.user_id, tool, plan, &pool.bundle);
         let existing = self.binding(&account, tool)?;
+        // A retired device key may still exist in a backup. Never re-enable or fetch it.
+        // Derive a stable successor name so a lost create response is safe to retry.
+        let generation = existing
+            .as_ref()
+            .map_or(0, |b| if b.disabled { b.token_id } else { b.generation });
+        let seed = if generation == 0 {
+            device.to_owned()
+        } else {
+            format!("{device}/after/{generation}")
+        };
+        let name = token_name(&seed, s.user_id, tool, plan, &pool.bundle);
+        let existing = existing.filter(|b| !b.disabled);
         if existing
             .as_ref()
             .is_some_and(|b| b.name != name || b.plan_id != plan || b.group != pool.group)
@@ -291,7 +366,7 @@ impl Client {
                     .ok_or_else(refused)?
             }
         };
-        if token.limited {
+        if token.limited || token.id == generation {
             return Err(refused());
         }
         self.save_binding(
@@ -303,6 +378,7 @@ impl Client {
                 name,
                 group: pool.group,
                 disabled: false,
+                generation,
                 limited: false,
             },
         )?;

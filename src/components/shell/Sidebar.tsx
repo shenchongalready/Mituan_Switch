@@ -243,7 +243,7 @@ function MainDirectory({
   const todayValue = (item: SidebarTodayItem): string | null => {
     switch (item) {
       case "cost":
-        return upstreamExtras && todayCost > 0 ? moneyShort(todayCost) : null;
+        return todayCost > 0 ? `≈${moneyShort(todayCost)}` : null; // MITUAN
       case "tokens":
         return todayTokens > 0
           ? formatTokensCompact(todayTokens, locale)
@@ -279,7 +279,7 @@ function MainDirectory({
     { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
     { page: "plugins", label: t("nav.plugins"), icon: Puzzle },
     { page: "prompts", label: t("nav.prompts"), icon: BookOpen },
-    ...(upstreamExtras ? [{ page: "sessions" as const, label: t("nav.sessions"), icon: History }] : []),
+    { page: "sessions", label: t("nav.sessions"), icon: History },
     {
       page: "auth",
       label: "米团账号",

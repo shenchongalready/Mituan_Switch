@@ -1,4 +1,3 @@
-import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Loader2 } from "lucide-react";
@@ -326,14 +325,13 @@ export function UsageSettingsSheet({
             </div>
           </SettingsGroup>
 
-          {upstreamExtras && onUsageDisplayChange && (
+          {onUsageDisplayChange && (
             <UsageDisplaySection
               value={usageDisplay}
               onChange={onUsageDisplayChange}
             />
           )}
 
-          {upstreamExtras && ( // MITUAN
           <SettingsGroup title={t("usage.tabs.pricing")}>
             <div className={cn(settingsCardClass, "flex-row items-center")}>
               <p className="m-0 min-w-0 flex-1 text-caption text-fg-2">
@@ -351,7 +349,7 @@ export function UsageSettingsSheet({
                 {t("usage.settings.managePricing")}
               </Button>
             </div>
-          </SettingsGroup>)}
+          </SettingsGroup>
         </SheetBody>
       </SheetContent>
     </Sheet>

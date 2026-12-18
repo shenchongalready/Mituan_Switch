@@ -348,10 +348,14 @@ pub async fn mituan_account(
             Ok(Value::Null)
         }
         "logout" => {
-            if let Some(owner) = client.owner().map_err(err)? {
-                cleanup(&state, owner).await?;
+            let owner = client.owner().map_err(err)?;
+            if let Some(id) = owner {
+                cleanup(&state, id).await?;
             }
-            Ok(json!(auth.logout(&client, false).await.map_err(err)?))
+            Ok(json!(auth
+                .logout_after_cleanup(&client, owner, args["disableTokens"].as_bool())
+                .await
+                .map_err(err)?))
         }
         _ => Err("未知操作".into()),
     }

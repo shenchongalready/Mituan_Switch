@@ -41,7 +41,7 @@ export function normalizeSettings(
     silentStartup: data.silentStartup ?? false,
     skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
     preserveCodexOfficialAuthOnSwitch:
-      data.preserveCodexOfficialAuthOnSwitch ?? false,
+      data.preserveCodexOfficialAuthOnSwitch ?? true, // MITUAN
     unifyCodexSessionHistory: data.unifyCodexSessionHistory ?? false,
     codexStackClassicTools: data.codexStackClassicTools ?? true,
     ...sanitizeDirectoryFields(data),
@@ -119,7 +119,7 @@ export function useSettingsForm(): UseSettingsFormResult {
             useAppWindowControls: false,
             enableClaudePluginIntegration: false,
             skipClaudeOnboarding: false,
-            preserveCodexOfficialAuthOnSwitch: false,
+            preserveCodexOfficialAuthOnSwitch: true, // MITUAN
             unifyCodexSessionHistory: false,
             codexStackClassicTools: true,
             language: readPersistedLanguage(),

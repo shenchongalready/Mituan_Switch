@@ -105,7 +105,7 @@ it("shows account ledger even when local results disagree", async () => {
   fireEvent.click(screen.getByText("本机统计"));
   expect(screen.getByText("local-only")).toBeTruthy();
 });
-it("keeps account on cleanup conflict and never disables a token", async () => {
+it("keeps account on cleanup conflict", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([])
@@ -139,4 +139,85 @@ it("protects managed cards and excludes both direct actions for Codex MiniMax", 
     card.buttons,
   );
   expect(protectCard("manual", card)).toBe(card);
+});
+
+import { SESSION_APP_IDS } from "@/components/sessions/utils";
+import { parseView } from "@/lib/navigation";
+import zh from "@/i18n/locales/zh.json";
+
+it("keeps local sessions scoped to supported tools and names the local estimate", () => {
+  expect(parseView("sessions")).toBe("sessions");
+  expect([...SESSION_APP_IDS].sort()).toEqual(["claude", "codex", "opencode"]);
+  expect(zh.usage.totalCost).toBe("按官方标价估算");
+  expect(zh.usage.costLabel).toBe("按官方标价估算");
+});
+it.each([true, false])(
+  "sends the confirmed device retirement preference %s",
+  async (retire) => {
+    mock
+      .mockResolvedValueOnce({ state: "signed_in", username: "member" })
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce({ remote: "confirmed" });
+    mount();
+    fireEvent.click(await screen.findByText("退出米团账号"));
+    const option = screen.getByRole("checkbox", {
+      name: "同时停用本机绑定的设备令牌",
+    });
+    expect(option).toBeChecked();
+    if (!retire) fireEvent.click(option);
+    fireEvent.click(screen.getByText("确认退出"));
+    await waitFor(() =>
+      expect(mock).toHaveBeenLastCalledWith("mituan_account", {
+        action: "logout",
+        args: { disableTokens: retire },
+      }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      retire ? "已停用" : "未要求停用",
+    );
+  },
+);
+it("resets the opt-out on cancellation", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
+    .mockResolvedValueOnce([]);
+  mount();
+  fireEvent.click(await screen.findByText("退出米团账号"));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByText("取消"));
+  fireEvent.click(screen.getByText("退出米团账号"));
+  expect(screen.getByRole("checkbox")).toBeChecked();
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";
+import { act } from "@testing-library/react";
+const updateCheck = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/updater", () => ({
+  checkForUpdate: updateCheck,
+  UPDATE_READY_EVENT: "offline",
+}));
+it("does not start the upstream updater after mounting", async () => {
+  vi.useFakeTimers();
+  try {
+    let controls!: ReturnType<typeof useUpdate>;
+    function Probe() {
+      controls = useUpdate();
+      return null;
+    }
+    render(
+      <UpdateProvider>
+        <Probe />
+      </UpdateProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65_000);
+    });
+    expect(await controls.checkUpdate()).toBe(false);
+    await controls.startAutoDownload();
+    expect(updateCheck).not.toHaveBeenCalled();
+    expect(mock).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

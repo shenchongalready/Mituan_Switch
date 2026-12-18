@@ -1,4 +1,3 @@
-import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useTranslation } from "react-i18next";
 import { formatHitRatePercent, formatTokensShort } from "./format";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
@@ -33,10 +32,10 @@ export function UsageTooltipCard({
       label: t("usage.trend.requests"),
       value: formatTokensShort(requests, language),
     },
-    ...(upstreamExtras ? [{
+    {
       label: t("usage.trend.cost"),
       value: cost == null ? "—" : money(cost, 2),
-    }] : []),
+    },
     ...(hitRate === undefined
       ? []
       : [

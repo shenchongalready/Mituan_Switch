@@ -1856,7 +1856,20 @@ pub fn run() {
             // Stream health check
             commands::stream_check_provider,
             // Session manager
-            // MITUAN: omit upstream registration.
+            commands::list_sessions,
+            commands::sync_session_index,
+            commands::search_session_content,
+            commands::cancel_session_content_search,
+            commands::clear_session_index,
+            commands::get_session_messages,
+            commands::stream_session_messages,
+            commands::get_session_block_content,
+            commands::get_session_image,
+            commands::reveal_session_path,
+            commands::export_session_markdown,
+            commands::delete_session,
+            commands::delete_sessions,
+            commands::launch_session_terminal,
             commands::get_tool_versions,
             commands::run_tool_lifecycle_action,
             commands::get_install_manager_availability,

@@ -143,7 +143,7 @@ export function CodexAuthSettings({
           title: t("settings.preserveCodexOfficialAuthOnSwitch"),
           body: t("settings.preserveCodexOfficialAuthOnSwitchDescription"),
         }}
-        checked={settings.preserveCodexOfficialAuthOnSwitch ?? false}
+        checked={settings.preserveCodexOfficialAuthOnSwitch ?? true} // MITUAN
         onCheckedChange={(value) =>
           onChange({ preserveCodexOfficialAuthOnSwitch: value })
         }

@@ -126,6 +126,7 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
     std::thread::scope(|scope| {
         let handles: Vec<_> = scanners
             .into_iter()
+            .filter(|(id, _)| crate::mituan::TOOLS.iter().any(|a| a.as_str() == *id)) // MITUAN
             .map(|(provider, scanner)| {
                 (
                     provider,

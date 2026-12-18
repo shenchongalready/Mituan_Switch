@@ -155,6 +155,13 @@ impl Client {
             let step = self.replies.lock().unwrap().pop_front();
             if let Some((path, data)) = step {
                 assert_eq!(path, endpoint);
+                if endpoint == "/api/token/?status_only=true" {
+                    assert_eq!(method, Method::PUT);
+                    assert_eq!(body, Some(serde_json::json!({"id":data["id"],"status":2})));
+                }
+                if data.get("disconnect") == Some(&Value::Bool(true)) {
+                    return Err(ApiError::Network("simulated disconnect".into()));
+                }
                 let mut headers = HeaderMap::new();
                 headers.insert(
                     "set-cookie",

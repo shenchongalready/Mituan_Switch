@@ -133,6 +133,8 @@ pub enum ApiError {
     Unauthorized,
     #[error("账号已被禁用，请联系管理员")]
     AccountDisabled,
+    #[error("本机卡片已清理，设备令牌未全部确认停用。请重试，或取消勾选后退出并在网页核对。")]
+    TokenRetirementUnconfirmed,
     #[error("令牌已停用")]
     TokenDisabled,
     #[error("接口不兼容：{endpoint} 缺少或改了字段 {field}")]

@@ -602,8 +602,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub native_tray_menu: bool,
     /// Keep Codex ChatGPT login material in auth.json when switching to third-party providers.
-    /// Opt-in: defaults to false so third-party switches cleanly overwrite auth.json.
-    #[serde(default)]
+    /// MITUAN: keep the existing login unless the user opts out.
+    #[serde(default = "default_true")]
     pub preserve_codex_official_auth_on_switch: bool,
     /// Pre-exhaustion protection for ChatGPT requests passing through the Codex proxy.
     #[serde(default)]
@@ -882,7 +882,7 @@ impl Default for AppSettings {
             check_tool_updates_on_startup: false,
             auto_update_enabled: false,
             native_tray_menu: false,
-            preserve_codex_official_auth_on_switch: false,
+            preserve_codex_official_auth_on_switch: true, // MITUAN
             codex_quota_protection: CodexQuotaProtection::default(),
             codex_proxy_without_official_login: false,
             unify_codex_session_history: false,

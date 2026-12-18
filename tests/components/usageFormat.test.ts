@@ -557,9 +557,9 @@ describe("display currency", () => {
 });
 
 describe("sidebar Today items", () => {
-  it("shows only the cost until something is picked, and nothing for an empty list", () => {
-    expect(resolveSidebarToday(undefined)).toEqual(["cost"]);
-    expect(resolveSidebarToday({})).toEqual(["cost"]);
+  it("MITUAN shows tokens until something is picked, and nothing for an empty list", () => {
+    expect(resolveSidebarToday(undefined)).toEqual(["tokens"]);
+    expect(resolveSidebarToday({})).toEqual(["tokens"]);
     expect(resolveSidebarToday({ sidebarTodayItems: [] })).toEqual([]);
   });
 

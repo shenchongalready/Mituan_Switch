@@ -61,7 +61,10 @@ async fn create_reuse_and_logout_without_revoking_token() {
         assert!(!serde_json::to_string(&p).unwrap().contains("fake_key"));
     }
     assert_eq!(
-        auth.logout(&c, false).await.unwrap().remote,
+        auth.logout_after_cleanup(&c, Some(4), Some(false))
+            .await
+            .unwrap()
+            .remote,
         RemoteLogout::Confirmed
     );
     assert_eq!(c.owner().unwrap(), None);
@@ -124,4 +127,185 @@ async fn ledger_is_returned_verbatim_and_wrong_group_is_rejected() {
     assert_eq!(bill.used_quota, 467);
     assert_eq!(bill.unattributed_quota, 24);
     assert!(c.bill("17").await.is_err());
+}
+
+const STOP: &str = "/api/token/?status_only=true";
+fn bound(tool: credentials::Tool, id: i64, plan: i64, group: &str) -> credentials::DeviceBinding {
+    credentials::DeviceBinding {
+        tool,
+        plan_id: plan,
+        token_id: id,
+        name: crate::pools::token_name(DEVICE, 4, tool, plan, "bundle-x"),
+        group: group.into(),
+        disabled: false,
+        limited: false,
+        generation: 0,
+    }
+}
+fn token(b: &credentials::DeviceBinding, status: i64) -> Value {
+    json!({"id":b.token_id,"user_id":4,"name":b.name,"group":b.group,"status":status})
+}
+fn queue(c: &Client, steps: &[(&str, Value)]) {
+    c.replies
+        .lock()
+        .unwrap()
+        .extend(steps.iter().map(|(k, v)| (k.to_string(), v.clone())));
+}
+async fn with_binding(b: &credentials::DeviceBinding) -> (Client, DesktopAuth) {
+    let c = client(&[("/api/status", status()), (LOGIN, session())]);
+    let auth = login(&c).await;
+    c.save_binding(&c.account(4).unwrap(), b).unwrap();
+    (c, auth)
+}
+
+#[tokio::test]
+async fn retirement_is_scoped_retriable_and_does_not_reactivate_backups() {
+    use credentials::Tool::*;
+    let a = bound(Codex, 91, 17, "custom");
+    let b = bound(Claude, 92, 27, "other");
+    let (c, mut auth) = with_binding(&a).await;
+    let owner = c.account(4).unwrap();
+    c.save_binding(&owner, &b).unwrap();
+    let other = c.account(41).unwrap();
+    c.save_binding(&other, &bound(Codex, 93, 17, "custom"))
+        .unwrap();
+    queue(
+        &c,
+        &[
+            ("/api/token/91", token(&a, 1)),
+            (STOP, token(&a, 2)),
+            ("/api/token/92", token(&b, 1)),
+            (STOP, token(&b, 2)),
+            ("/api/user/auth/logout", json!({})),
+        ],
+    );
+    assert_eq!(
+        auth.logout_after_cleanup(&c, Some(4), None)
+            .await
+            .unwrap()
+            .remote,
+        RemoteLogout::Confirmed
+    );
+    for tool in [Codex, Claude] {
+        assert!(c.binding(&owner, tool).unwrap().unwrap().disabled);
+    }
+    assert!(!c.binding(&other, Codex).unwrap().unwrap().disabled);
+    let mut both = page(1, false);
+    both["items"][0]["status"] = json!(2);
+    let old = both.clone();
+    let mut new = page(1, false)["items"][0].clone();
+    new["name"] = json!(crate::pools::token_name(
+        &format!("{DEVICE}/after/91"),
+        4,
+        Codex,
+        17,
+        "bundle-x"
+    ));
+    new["id"] = json!(94);
+    both["items"].as_array_mut().unwrap().push(new);
+    both["total"] = json!(2);
+    queue(
+        &c,
+        &[
+            ("/api/status", status()),
+            (LOGIN, session()),
+            (MANAGED, pool()),
+            (TOKENS, old),
+            ("/api/token/", json!({})),
+            (TOKENS, both.clone()),
+            ("/api/token/94/key", json!({"key":"replacement"})),
+            (MANAGED, pool()),
+            (TOKENS, both),
+            ("/api/token/94/key", json!({"key":"replacement"})),
+        ],
+    );
+    login(&c).await;
+    for _ in 0..2 {
+        c.provision(4, "17", DEVICE, &["gpt-local".into()])
+            .await
+            .unwrap();
+        let fresh = c.binding(&owner, Codex).unwrap().unwrap();
+        assert_eq!(fresh.token_id, 94);
+        assert_ne!(fresh.name, a.name);
+        assert!(!fresh.disabled);
+    }
+    assert!(c.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mismatched_binding_never_sends_a_stop() {
+    let a = bound(credentials::Tool::Codex, 91, 17, "custom");
+    for k in ["user_id", "id", "name", "group"] {
+        let (c, _) = with_binding(&a).await;
+        let mut v = token(&a, 1);
+        v[k] = json!("wrong");
+        queue(&c, &[("/api/token/91", v)]);
+        assert!(c.retire_bound_tokens(4).await.is_err());
+        assert!(c.replies.lock().unwrap().is_empty());
+        assert_eq!(c.owner().unwrap(), Some(4));
+    }
+}
+
+#[tokio::test]
+async fn lost_stop_response_checks_again_before_writing() {
+    let a = bound(credentials::Tool::Codex, 91, 17, "custom");
+    let (c, _) = with_binding(&a).await;
+    queue(
+        &c,
+        &[
+            ("/api/token/91", token(&a, 1)),
+            (STOP, json!({"id":91,"disconnect":true})),
+            ("/api/token/91", token(&a, 2)),
+        ],
+    );
+    assert!(c.retire_bound_tokens(4).await.is_err());
+    assert_eq!(c.owner().unwrap(), Some(4));
+    assert!(
+        !c.binding(&c.account(4).unwrap(), a.tool)
+            .unwrap()
+            .unwrap()
+            .disabled
+    );
+    c.retire_bound_tokens(4).await.unwrap();
+    assert!(c.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn partial_retirement_holds_session_and_only_retries_unconfirmed_pool() {
+    use credentials::Tool::*;
+    let a = bound(Codex, 91, 17, "custom");
+    let b = bound(Claude, 92, 27, "other");
+    let (c, mut auth) = with_binding(&a).await;
+    c.save_binding(&c.account(4).unwrap(), &b).unwrap();
+    assert!(matches!(
+        auth.logout_after_cleanup(&c, Some(41), None).await,
+        Err(ApiError::SessionChanged)
+    ));
+    queue(
+        &c,
+        &[
+            ("/api/token/91", token(&a, 1)),
+            (STOP, token(&a, 2)),
+            ("/api/token/92", token(&b, 1)),
+            (STOP, token(&b, 1)),
+            ("/api/token/92", token(&b, 1)),
+            (STOP, token(&b, 2)),
+            ("/api/user/auth/logout", json!({})),
+        ],
+    );
+    assert!(matches!(
+        auth.logout_after_cleanup(&c, Some(4), None).await,
+        Err(ApiError::TokenRetirementUnconfirmed)
+    ));
+    assert_eq!(c.owner().unwrap(), Some(4));
+    assert!(c.load_session(c.store.as_ref()).unwrap().is_some());
+    assert_eq!(
+        auth.logout_after_cleanup(&c, Some(4), Some(true))
+            .await
+            .unwrap()
+            .remote,
+        RemoteLogout::Confirmed
+    );
+    assert_eq!(c.owner().unwrap(), None);
+    assert!(c.replies.lock().unwrap().is_empty());
 }

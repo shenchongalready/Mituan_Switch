@@ -1508,7 +1508,6 @@ function App() {
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[180px]">
-        {upstreamExtras && ( // MITUAN
         <DropdownMenuItem
           onSelect={() => {
             setSessionsAppFilter(sharedFeatureApp);
@@ -1516,7 +1515,7 @@ function App() {
           }}
         >
           {t("appPage.viewSessions")}
-        </DropdownMenuItem>)}
+        </DropdownMenuItem>
         {activeUsageApp && (
           <DropdownMenuItem
             onSelect={() => {
@@ -1941,7 +1940,6 @@ function App() {
           </div>
         );
       case "sessions":
-        if (!upstreamExtras) return null;
         // 页头（含 ⋯ 菜单）由会话页自己画：菜单里的操作都在页面状态里
         return (
           <SessionManagerPage

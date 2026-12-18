@@ -109,6 +109,7 @@ export function Account({ billing = false }: { billing?: boolean }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [disableTokens, setDisableTokens] = useState(true);
   const refresh = async () => {
     setPools([]);
     setBills({});
@@ -156,7 +157,9 @@ export function Account({ billing = false }: { billing?: boolean }) {
   };
   const logout = () =>
     task(async () => {
-      const r = await call<{ remote: string }>("logout");
+      const r = await call<{ remote: string }>("logout", {
+        disableTokens,
+      }).finally(() => cache.invalidateQueries({ queryKey: ["providers"] }));
       setPools([]);
       setBills({});
       setSession({ state: "signed_out" });
@@ -165,7 +168,9 @@ export function Account({ billing = false }: { billing?: boolean }) {
       setNotice(
         r.remote === "unconfirmed"
           ? "本机已退出。服务器未确认，请到网页登录设备里撤销会话。"
-          : "本机已退出，设备令牌未停用。",
+          : disableTokens
+            ? "已退出，本机绑定的设备令牌均已停用。"
+            : "已退出，未要求停用设备令牌。请妥善保管旧备份。",
       );
     });
   const signed = session?.state === "signed_in";
@@ -325,7 +330,22 @@ export function Account({ billing = false }: { billing?: boolean }) {
           (confirm ? (
             <div className="space-y-3">
               <p>
-                退出会移除此账号生成的米团卡片，正在使用的米团连接会切回原配置。设备令牌保留，需停用时请在网页端操作。请先关闭正在写入配置的工具。
+                请先关闭正在写入配置的工具。退出会切回原配置，移除本账号的米团卡片。
+              </p>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={disableTokens}
+                  disabled={busy}
+                  onChange={(e) => setDisableTokens(e.currentTarget.checked)}
+                />
+                同时停用本机绑定的设备令牌
+              </label>
+              <p className="text-sm text-fg-2">
+                备份和导出文件可能留有明文 Key。
+                {disableTokens
+                  ? "停用后旧 Key 将失效，下次添加卡片时会申请新令牌。"
+                  : "取消停用会让旧 Key 继续可用。"}
               </p>
               <Button disabled={busy} onClick={logout}>
                 确认退出
@@ -342,7 +362,10 @@ export function Account({ billing = false }: { billing?: boolean }) {
             <Button
               disabled={busy}
               variant="outline"
-              onClick={() => setConfirm(true)}
+              onClick={() => {
+                setDisableTokens(true);
+                setConfirm(true);
+              }}
             >
               退出米团账号
             </Button>
@@ -370,7 +393,16 @@ export function Usage({ children }: { children: ReactNode }) {
         </Button>
       </div>
       <div className="min-h-0 flex-1">
-        {local ? children : <Account billing />}
+        {local ? (
+          <div className="flex h-full min-h-0 flex-col">
+            <p className="px-5 py-2 text-sm text-fg-2">
+              本机金额按官方标价估算，受本地价格和倍率影响。实际扣费请看米团账本。
+            </p>
+            <div className="min-h-0 flex-1">{children}</div>
+          </div>
+        ) : (
+          <Account billing />
+        )}
       </div>
     </div>
   );

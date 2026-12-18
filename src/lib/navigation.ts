@@ -59,7 +59,7 @@ const GLOBAL_PAGES: GlobalPage[] = [
   "skillsDiscovery",
   "plugins",
   "prompts",
-  // MITUAN: no session page
+  "sessions",
   "apps",
 ];
 

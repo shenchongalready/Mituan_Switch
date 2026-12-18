@@ -64,7 +64,7 @@ where
 pub struct ModelsDevSyncConfig {
     #[serde(default, deserialize_with = "deserialize_model_catalog_source")]
     pub source: ModelCatalogSource,
-    #[serde(default = "default_true")]
+    #[serde(default)] // MITUAN
     pub auto_sync_enabled: bool,
     #[serde(default = "default_true")]
     pub include_common_models: bool,
@@ -82,7 +82,7 @@ impl Default for ModelsDevSyncConfig {
     fn default() -> Self {
         Self {
             source: ModelCatalogSource::ModelsDev,
-            auto_sync_enabled: true,
+            auto_sync_enabled: false, // MITUAN
             include_common_models: true,
             selected_model_keys: Vec::new(),
             excluded_common_model_keys: Vec::new(),
@@ -674,10 +674,17 @@ mod tests {
         }
     }
 
+    // MITUAN: these tests exercise an explicitly enabled sync.
+    fn enable_test_sync(db: &Database) {
+        let config = ModelsDevSyncConfig { auto_sync_enabled: true, ..Default::default() };
+        save_models_dev_sync_config(db, config).unwrap();
+    }
+
     #[test]
     #[serial]
     fn failed_sql_commit_restores_pricing_file_for_update_and_delete() {
         with_test_home(|db, path| {
+            enable_test_sync(db);
             update_model_pricing(db, sample_pricing()).unwrap();
             let original = fs::read(path).unwrap();
             #[cfg(unix)]
@@ -729,11 +736,11 @@ mod tests {
 
     #[test]
     #[serial]
-    fn creates_local_file_with_auto_sync_enabled_by_default() {
+    fn creates_local_file_with_auto_sync_disabled_by_default() {
         with_test_home(|db, path| {
             let state = get_models_dev_sync_state(db).expect("sync state");
             assert!(path.exists());
-            assert!(state.config.auto_sync_enabled);
+            assert!(!state.config.auto_sync_enabled); // MITUAN
             assert!(state.config.include_common_models);
             assert_eq!(state.config_path, path.display().to_string());
 
@@ -843,6 +850,7 @@ mod tests {
     #[serial]
     fn models_dev_batch_sync_overwrites_existing_manual_pricing() {
         with_test_home(|db, path| {
+            enable_test_sync(db);
             let mut manual = sample_pricing();
             manual.input_cost_per_million = "9".to_string();
             manual.output_cost_per_million = "18".to_string();
@@ -885,6 +893,7 @@ mod tests {
     #[serial]
     fn batch_update_and_delete_are_persisted_to_local_file() {
         with_test_home(|db, path| {
+            enable_test_sync(db);
             assert_eq!(
                 record_models_dev_sync_result(
                     db,
@@ -1081,6 +1090,7 @@ mod tests {
     fn switched_catalog_rejects_prices_and_outcomes_from_the_previous_source() {
         with_test_home(|db, path| {
             let config = ModelsDevSyncConfig {
+                auto_sync_enabled: true, // MITUAN
                 source: ModelCatalogSource::ModelInfoDev,
                 ..Default::default()
             };
