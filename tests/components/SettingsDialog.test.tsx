@@ -224,16 +224,36 @@ describe("SettingsPage", () => {
     expect(screen.getByText("global-proxy-settings")).toBeInTheDocument();
   });
 
-  it("places IP diagnostics under Network, after the global proxy", () => {
+  // MITUAN: test the shipped settings and supported tools.
+  it("keeps global proxy settings without external IP diagnostics", () => {
     renderSettingsPage({ section: "network" });
-    const proxy = screen.getByText("global-proxy-settings");
-    const diagnostics = screen.getByRole("heading", {
-      name: "settings.ipDiagnostics.title",
-    });
+    expect(screen.getByText("global-proxy-settings")).toBeInTheDocument();
     expect(
-      proxy.compareDocumentPosition(diagnostics) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      screen.queryByText("settings.ipDiagnostics.title"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("exposes silent startup only when login startup is enabled", () => {
+    const { rerenderWith } = renderSettingsPage();
+    expect(
+      screen.queryByText("settings.silentStartup"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("switch", { name: "settings.launchOnStartup" }),
+    );
+    expect(settingsMock.updateSettings).toHaveBeenCalledWith({
+      launchOnStartup: true,
+    });
+    settingsMock = createSettingsMock({
+      settings: { ...savedSettings, launchOnStartup: true },
+    });
+    rerenderWith({});
+    fireEvent.click(
+      screen.getByRole("switch", { name: "settings.silentStartup" }),
+    );
+    expect(settingsMock.updateSettings).toHaveBeenCalledWith({
+      silentStartup: true,
+    });
   });
 
   it("saves general switches immediately and links to the Apps page", async () => {
@@ -284,7 +304,7 @@ describe("SettingsPage", () => {
     expect(toastErrorMock).toHaveBeenCalledWith("settings.saveFailedGeneric");
   });
 
-  it("wires import, export and sync into the data section", () => {
+  it("wires import and export without cloud sync into the data section", () => {
     renderSettingsPage({ section: "data" });
 
     fireEvent.click(screen.getByRole("button", { name: /settings\.import/ }));
@@ -296,7 +316,7 @@ describe("SettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "common.clear" }));
     expect(importExportMock.clearSelection).toHaveBeenCalled();
 
-    expect(screen.getByText("webdav-sync-section")).toBeInTheDocument();
+    expect(screen.queryByText("webdav-sync-section")).not.toBeInTheDocument();
     expect(screen.getByText("backup-list-section")).toBeInTheDocument();
     expect(screen.getByText("log-config-panel")).toBeInTheDocument();
   });
@@ -312,12 +332,10 @@ describe("SettingsPage", () => {
     expect(Array.from(appSections).map((el) => el.id)).toEqual(
       APP_IDS.map((id) => `app-config-${id}`),
     );
-    const copilotSection = container.querySelector("#app-config-copilot");
-    expect(copilotSection).not.toBeNull();
-    expect(
-      copilotSection?.querySelector('[role="switch"]'),
-    ).toBeInTheDocument();
-    expect(copilotSection?.querySelector("input")).toBeInTheDocument();
+    const claudeSection = container.querySelector("#app-config-claude");
+    expect(claudeSection).not.toBeNull();
+    expect(claudeSection?.querySelector('[role="switch"]')).toBeInTheDocument();
+    expect(claudeSection?.querySelector("input")).toBeInTheDocument();
 
     expect(screen.getByText("codex-auth-settings")).toBeInTheDocument();
     // 没改过目录：没有保存按钮
@@ -332,11 +350,11 @@ describe("SettingsPage", () => {
     fireEvent.click(
       screen.getAllByRole("button", { name: "settings.resetDefault" })[1],
     );
-    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("claude-desktop");
+    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("codex");
     fireEvent.click(
       screen.getAllByRole("button", { name: "settings.resetDefault" })[2],
     );
-    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("codex");
+    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("opencode");
 
     settingsMock = createSettingsMock({
       settings: { ...savedSettings, codexConfigDir: "/new/codex" },
@@ -395,10 +413,10 @@ describe("SettingsPage", () => {
     ) as HTMLDivElement;
 
     scrollContainer.scrollTop = 640;
-    rerenderWith({ section: "about" });
+    rerenderWith({ section: "network" });
 
     expect(scrollContainer.scrollTop).toBe(0);
-    expect(screen.getByText("about:false")).toBeInTheDocument();
+    expect(screen.getByText("global-proxy-settings")).toBeInTheDocument();
   });
 
   describe("app configuration navigation", () => {
@@ -438,12 +456,13 @@ describe("SettingsPage", () => {
     const startNavigation = () => {
       const view = renderSettingsPage({
         section: "appConfig",
-        appConfigScrollTarget: "pi",
+        appConfigScrollTarget: "opencode",
       });
       const container =
         view.container.querySelector<HTMLDivElement>("#main-content")!;
-      const target =
-        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      const target = view.container.querySelector<HTMLElement>(
+        "#app-config-opencode",
+      )!;
       Object.defineProperties(container, {
         clientHeight: { value: 500 },
         scrollHeight: { value: 1500 },
@@ -568,8 +587,9 @@ describe("SettingsPage", () => {
       const view = renderSettingsPage({ section: "appConfig" });
       const container =
         view.container.querySelector<HTMLDivElement>("#main-content")!;
-      const target =
-        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      const target = view.container.querySelector<HTMLElement>(
+        "#app-config-opencode",
+      )!;
       Object.defineProperties(container, {
         clientHeight: { value: 500 },
         scrollHeight: { value: 1500 },
@@ -587,12 +607,12 @@ describe("SettingsPage", () => {
       const nav = screen.getByRole("navigation", {
         name: "settings.appConfig.quickJump",
       });
-      const piBtn = nav.querySelector<HTMLButtonElement>(
-        'button[data-app-nav="pi"]',
+      const openCodeBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="opencode"]',
       )!;
-      fireEvent.click(piBtn);
+      fireEvent.click(openCodeBtn);
 
-      expect(piBtn).toHaveAttribute("aria-current", "location");
+      expect(openCodeBtn).toHaveAttribute("aria-current", "location");
       advanceFrames(12);
       expect(container.scrollTop).toBe(800);
       expect(animate).toHaveBeenCalledTimes(1);
@@ -605,15 +625,15 @@ describe("SettingsPage", () => {
     it("highlights the appConfigScrollTarget in the side selector", () => {
       const view = renderSettingsPage({
         section: "appConfig",
-        appConfigScrollTarget: "pi",
+        appConfigScrollTarget: "opencode",
       });
       const nav = view.getByRole("navigation", {
         name: "settings.appConfig.quickJump",
       });
-      const piBtn = nav.querySelector<HTMLButtonElement>(
-        'button[data-app-nav="pi"]',
+      const openCodeBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="opencode"]',
       )!;
-      expect(piBtn).toHaveAttribute("aria-current", "location");
+      expect(openCodeBtn).toHaveAttribute("aria-current", "location");
     });
 
     it("updates the active side selector item when scrolling manually", () => {
@@ -643,8 +663,8 @@ describe("SettingsPage", () => {
         name: "settings.appConfig.quickJump",
       });
 
-      // Scroll to codex (idx = 2, offset = 240; at scrollTop = 200, top = 40 <= 64)
-      container.scrollTop = 200;
+      // Scroll to codex (idx = 1, offset = 120; at scrollTop = 80, top = 40 <= 64)
+      container.scrollTop = 80;
       fireEvent.scroll(container);
       act(() => {
         advanceFrames(1);
@@ -693,19 +713,19 @@ describe("SettingsPage", () => {
 
     it("orders app config cards and side nav identically to AppsPage (installed first in appOrder)", () => {
       const installedMap = Object.fromEntries(
-        APP_IDS.map((id) => [id, id === "codex" || id === "pi"]),
+        APP_IDS.map((id) => [id, id === "codex" || id === "opencode"]),
       ) as Record<(typeof APP_IDS)[number], boolean>;
       writeInstalledAppsCache(installedMap);
 
       settingsMock = createSettingsMock({
         settings: {
           ...savedSettings,
-          appOrder: ["pi", "codex", "claude"],
+          appOrder: ["opencode", "codex", "claude"],
         },
       });
       const { container } = renderSettingsPage({ section: "appConfig" });
 
-      const expectedBaseOrder = orderAppIds(["pi", "codex", "claude"]);
+      const expectedBaseOrder = orderAppIds(["opencode", "codex", "claude"]);
       const expectedOrder = [
         ...expectedBaseOrder.filter((id) => installedMap[id]),
         ...expectedBaseOrder.filter((id) => !installedMap[id]),
@@ -729,7 +749,7 @@ describe("SettingsPage", () => {
       const separator = within(nav).getByRole("separator");
       expect(separator).toBeInTheDocument();
 
-      // Installed apps (pi, codex) precede the separator; uninstalled apps follow it
+      // Installed apps (opencode, codex) precede the separator; uninstalled apps follow it
       const lastInstalledBtn = buttons[1];
       const firstUninstalledBtn = buttons[2];
       expect(
@@ -801,8 +821,9 @@ describe("SettingsPage", () => {
       const view = renderSettingsPage({ section: "appConfig" });
       const container =
         view.container.querySelector<HTMLDivElement>("#main-content")!;
-      const target =
-        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      const target = view.container.querySelector<HTMLElement>(
+        "#app-config-opencode",
+      )!;
       Object.defineProperties(container, {
         clientHeight: { value: 500 },
         scrollHeight: { value: 1500 },
@@ -819,10 +840,10 @@ describe("SettingsPage", () => {
       const nav = screen.getByRole("navigation", {
         name: "settings.appConfig.quickJump",
       });
-      const piBtn = nav.querySelector<HTMLButtonElement>(
-        'button[data-app-nav="pi"]',
+      const openCodeBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="opencode"]',
       )!;
-      fireEvent.click(piBtn);
+      fireEvent.click(openCodeBtn);
       advanceFrames(2);
       expect(container.scrollTop).toBeGreaterThan(0);
       const scrollTopAtUnmount = container.scrollTop;

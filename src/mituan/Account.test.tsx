@@ -119,7 +119,7 @@ it("keeps account on cleanup conflict", async () => {
 });
 
 import { managed, protectCard } from "./policy";
-it("protects managed cards and excludes both direct actions for Codex MiniMax", () => {
+it("protects managed card editing while retaining upstream mode actions", () => {
   const card = {
     chips: [],
     buttons: ["switch", "exitAndUse", "routeHere", "queueAdd"].map((key) => ({
@@ -130,10 +130,7 @@ it("protects managed cards and excludes both direct actions for Codex MiniMax", 
   };
   const id = "mituan-device-4-codex-claude-2";
   expect(managed(id)).toBe(true);
-  expect(protectCard(id, card).buttons.map((b) => b.key)).toEqual([
-    "routeHere",
-    "queueAdd",
-  ]);
+  expect(protectCard(id, card).buttons).toBe(card.buttons);
   expect(protectCard(id, card).editDisabledReason).toBeTruthy();
   expect(protectCard("mituan-device-4-claude-claude-2", card).buttons).toEqual(
     card.buttons,
@@ -219,5 +216,75 @@ it("does not start the upstream updater after mounting", async () => {
     expect(mock).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("brands all eight languages on load, including fallback resources", async () => {
+  const {
+    i18nReady,
+    ensureLocaleLoaded,
+    default: i18n,
+  } = await import("@/i18n");
+  const { LANGUAGES } = await import("@/i18n/languages");
+  await i18nReady;
+  for (const { id } of LANGUAGES) {
+    await ensureLocaleLoaded(id);
+    const loaded = i18n.getResourceBundle(id, "translation");
+    expect(loaded.app.title).toBe("Mituan Switch");
+    expect(JSON.stringify(loaded)).not.toContain("CC Switch");
+  }
+});
+
+it("sends Codex MiniMax to routing help and Claude GPT directly to switch", async () => {
+  const { buildSwitchSections } = await import(
+    "@/components/providers/presentation"
+  );
+  const { default: i18next } = await import("i18next");
+  for (const app of ["codex", "claude"] as const) {
+    const id =
+      app === "codex"
+        ? "mituan-device-4-codex-claude-2"
+        : "mituan-device-4-claude-gpt-1";
+    const provider = {
+      id,
+      name: id,
+      settingsConfig: {},
+      meta: { apiFormat: "anthropic" as const },
+    };
+    const switchDirect = vi.fn(),
+      needsRouteDialog = vi.fn();
+    const [section] = buildSwitchSections({
+      t: i18next.t,
+      app,
+      providers: [provider],
+      active: "direct",
+      view: "direct",
+      directId: null,
+      routeId: null,
+      failoverOn: false,
+      queue: [],
+      stackMembers: new Map(),
+      routingReason: () => "需要转换格式",
+      serviceRunning: false,
+      actions: {
+        switchDirect,
+        needsRouteDialog,
+        exitAndUse: vi.fn(),
+        routeTo: vi.fn(),
+        queueAdd: vi.fn(),
+        queueRemove: vi.fn(),
+        queueMove: vi.fn(),
+        stackAdd: vi.fn(),
+        stackRemove: vi.fn(),
+        stackSetDefault: vi.fn(),
+      },
+    });
+    const card = protectCard(id, section.items[0].presentation);
+    expect(card.chips.some((c) => c.key === "needsRoute")).toBe(
+      app === "codex",
+    );
+    card.buttons.find((b) => b.key === "switch")!.onClick();
+    expect(needsRouteDialog).toHaveBeenCalledTimes(app === "codex" ? 1 : 0);
+    expect(switchDirect).toHaveBeenCalledTimes(app === "codex" ? 0 : 1);
   }
 });

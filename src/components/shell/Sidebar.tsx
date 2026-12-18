@@ -154,7 +154,7 @@ function SidebarTopBar({
             className="pointer-events-none h-5 w-5 shrink-0"
           />
           <span className="pointer-events-none me-auto min-w-0 truncate text-strong font-semibold text-fg-1">
-            米团切换
+            Mituan Switch
           </span>
           {toggleButton}
         </div>
@@ -199,7 +199,7 @@ function SidebarTopBar({
             className="h-[22px] w-[22px] shrink-0"
           />
           <span className="truncate text-strong font-semibold text-fg-1">
-            米团切换
+            Mituan Switch
           </span>
         </span>
       )}
@@ -780,7 +780,7 @@ function SettingsDirectory({
       </div>
       {!collapsed && version && (
         <div className="shrink-0 px-4 pb-4 text-caption text-fg-3">
-          米团切换 v{version}
+          Mituan Switch v{version}
         </div>
       )}
     </>

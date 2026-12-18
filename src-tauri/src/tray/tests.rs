@@ -163,32 +163,9 @@ fn tray_id_is_unique_to_app() {
 #[test]
 fn tray_lists_every_app_in_sidebar_order() {
     let names: Vec<&str> = TRAY_APPS.iter().map(AppType::display_name).collect();
-    assert_eq!(
-        names,
-        [
-            "Claude Code",
-            "Claude Desktop",
-            "Codex",
-            "Gemini CLI",
-            "Grok Build",
-            "OpenCode",
-            "OpenClaw",
-            "Hermes",
-            "Pi",
-            "MiniMax Code",
-            "Kimi Code",
-            "DeepSeek Harness",
-            "Antigravity",
-            "Oh My Pi",
-            "Copilot CLI",
-            "WorkBuddy",
-            "CodeBuddy CLI",
-            "ZCode",
-            "Qoder CLI",
-        ]
-    );
-    // 新应用接进来时别再漏掉托盘。
-    assert!(AppType::all().all(|app| TRAY_APPS.contains(&app)));
+    // MITUAN: tray and sidebar share the same three tools.
+    assert_eq!(names, ["Claude Code", "Codex", "OpenCode"]);
+    assert_eq!(TRAY_APPS.to_vec(), crate::mituan::TOOLS.to_vec());
 }
 
 #[test]
@@ -1960,7 +1937,7 @@ fn downloaded_update_adds_install_item_right_below_open_main() {
     };
     let entries = build_menu_model(&zh(), &status, &[], false, now());
     let texts = texts_of(&entries);
-    assert_eq!(texts[0], "打开 CC Switch");
+    assert_eq!(texts[0], "打开 Mituan Switch");
     assert_eq!(texts[1], "重启并更新到 v4.1.0");
     assert!(matches!(
         &entries[1],
@@ -1987,7 +1964,7 @@ fn children_of(menu: &[TrayEntry], app: &AppType) -> Vec<TrayEntry> {
 }
 
 #[test]
-fn top_level_order_is_open_apps_lightweight_website_quit() {
+fn top_level_order_is_open_apps_lightweight_quit() {
     let apps = [
         snapshot(
             AppType::Claude,
@@ -2000,19 +1977,18 @@ fn top_level_order_is_open_apps_lightweight_website_quit() {
     assert_eq!(
         texts_of(&menu),
         [
-            "打开 CC Switch",
+            "打开 Mituan Switch",
             "---",
             "Claude Code · Kimi For Coding",
             "Grok Build · 添加供应商…",
             "---",
             "轻量模式",
             "---",
-            "打开官方网站",
-            "退出 CC Switch",
+            "退出 Mituan Switch", // MITUAN: no website entry
         ]
     );
     assert!(matches!(&menu[3], TrayEntry::Item { id, .. } if id == "nav:add:grokbuild"));
-    assert!(matches!(&menu[8], TrayEntry::Item { id, .. } if id == "quit"));
+    assert!(matches!(&menu[7], TrayEntry::Item { id, .. } if id == "quit"));
 }
 
 #[test]
@@ -2247,7 +2223,7 @@ fn service_down_shows_the_problem_row_and_needs_attention_instead_of_quota() {
         matches!(&menu[0], TrayEntry::Item { id, enabled: true, .. } if id == "nav:settings:routing")
     );
     assert_eq!(text_of(&menu[1]), "---");
-    assert_eq!(text_of(&menu[2]), "打开 CC Switch");
+    assert_eq!(text_of(&menu[2]), "打开 Mituan Switch");
     assert_eq!(
         text_of(&menu[4]),
         "Claude Desktop · 路由 · Kimi For Coding · 需要处理"
@@ -2276,7 +2252,7 @@ fn problem_area_keeps_two_rows_then_says_how_many_more() {
         [
             "路由服务没在运行（端口 15721）",
             "Claude Code：上次的路由没能接上，已回到直连",
-            "还有 1 个问题，打开 CC Switch 查看",
+            "还有 1 个问题，打开 Mituan Switch 查看",
             "---"
         ]
     );
@@ -2420,11 +2396,11 @@ fn quit_says_the_routing_service_stops_only_while_it_is_in_use() {
             other => panic!("last entry is not quit: {other:?}"),
         }
     };
-    assert_eq!(quit_text(&zh(), false), "退出 CC Switch");
-    assert_eq!(quit_text(&zh(), true), "退出 CC Switch（路由服务会停止）");
+    assert_eq!(quit_text(&zh(), false), "退出 Mituan Switch");
+    assert_eq!(quit_text(&zh(), true), "退出 Mituan Switch（路由服务会停止）");
     assert_eq!(
         quit_text(&en(), true),
-        "Quit CC Switch (stops the routing service)"
+        "Quit Mituan Switch (stops the routing service)"
     );
     for &language in crate::settings::LANGUAGES {
         let texts = TrayTexts::from_language(language);
@@ -2450,7 +2426,7 @@ fn quit_says_the_routing_service_stops_only_while_it_is_in_use() {
 
 #[test]
 fn tooltip_names_the_first_problem_and_is_plain_otherwise() {
-    assert_eq!(tray_tooltip(&zh(), &[]), "CC Switch");
+    assert_eq!(tray_tooltip(&zh(), &[]), "Mituan Switch");
     let problems = [
         TrayProblem::ServiceDown { port: 15721 },
         TrayProblem::SwitchFailed {
@@ -2460,7 +2436,7 @@ fn tooltip_names_the_first_problem_and_is_plain_otherwise() {
     ];
     assert_eq!(
         tray_tooltip(&zh(), &problems),
-        "CC Switch · 需要处理：路由服务没在运行（端口 15721）"
+        "Mituan Switch · 需要处理：路由服务没在运行（端口 15721）"
     );
     let long = [TrayProblem::SwitchFailed {
         app: AppType::Codex,
@@ -2553,7 +2529,7 @@ fn feedback_row_is_a_grey_line_after_the_problems() {
             "路由服务没在运行（端口 15721）",
             "Codex 已切换到 DeepSeek，重启 Codex 后生效",
             "---",
-            "打开 CC Switch",
+            "打开 Mituan Switch",
         ]
     );
     assert!(matches!(&menu[1], TrayEntry::Item { enabled: false, .. }));
@@ -2571,7 +2547,7 @@ fn feedback_row_is_a_grey_line_after_the_problems() {
         [
             "Codex 的默认供应商改为 Kimi For Coding，重启 Codex 后生效",
             "---",
-            "打开 CC Switch",
+            "打开 Mituan Switch",
         ]
     );
     assert_eq!(
@@ -2899,42 +2875,42 @@ impl Drop for AdditiveTrayFixture {
 
 #[test]
 #[serial_test::serial]
-fn all_apps_include_antigravity_once_with_its_selected_provider_card() {
+fn all_apps_include_claude_once_with_its_selected_provider_card() {
     let fixture = AdditiveTrayFixture::new();
     for id in ["other", "selected"] {
         let provider = Provider::with_id(
             id.into(),
             id.into(),
-            serde_json::json!({"env": {}, "config": {}}),
+            serde_json::json!({"env": {}}),
             None,
         );
         fixture
             .state
             .db
-            .save_provider(&AppType::Agy, &provider)
+            .save_provider(&AppType::Claude, &provider)
             .unwrap();
     }
-    crate::settings::set_current_provider(&AppType::Agy, Some("selected")).unwrap();
+    crate::settings::set_current_provider(&AppType::Claude, Some("selected")).unwrap();
 
     let model = collect_panel_model(&fixture.state).unwrap();
     let apps: Vec<&str> = model.apps.iter().map(|app| app.app.as_str()).collect();
     let expected: Vec<&str> = TRAY_APPS.iter().map(AppType::as_str).collect();
     assert_eq!(apps, expected);
-    let agy = model.apps.iter().find(|app| app.app == "agy").unwrap();
-    assert_eq!(agy.current.as_deref(), Some("selected"));
+    let claude = model.apps.iter().find(|app| app.app == "claude").unwrap();
+    assert_eq!(claude.current.as_deref(), Some("selected"));
     let texts = TrayTexts::current();
-    assert_eq!(agy.mode, texts.header_direct);
-    assert_eq!(agy.header.as_deref(), Some(texts.header_direct));
-    let selected = agy
+    assert_eq!(claude.mode, texts.header_direct);
+    assert_eq!(claude.header.as_deref(), Some(texts.header_direct));
+    let selected = claude
         .rows
         .iter()
-        .find(|row| row.id == "prov:agy:selected")
+        .find(|row| row.id == "prov:claude:selected")
         .unwrap();
     assert!(selected.enabled && selected.checked);
-    let other = agy
+    let other = claude
         .rows
         .iter()
-        .find(|row| row.id == "prov:agy:other")
+        .find(|row| row.id == "prov:claude:other")
         .unwrap();
     assert!(other.enabled && !other.checked);
 }
@@ -3312,36 +3288,13 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
                 .to_vec(),
         ),
         visible_apps: Some(crate::settings::VisibleApps {
-            claude_desktop: false,
+            codex: false,
             ..Default::default()
         }),
         ..Default::default()
     };
-    // 全部应用（含累加式）都按 appOrder 进托盘；Claude Desktop 被隐藏；没排过的应用
-    // 跟在默认顺序里它们前一个应用之后
-    assert_eq!(
-        shown_tray_apps(&settings),
-        vec![
-            AppType::OpenCode,
-            AppType::OpenClaw,
-            AppType::Hermes,
-            AppType::Pi,
-            AppType::Mcode,
-            AppType::Kimi,
-            AppType::Dsh,
-            AppType::Agy,
-            AppType::Omp,
-            AppType::Copilot,
-            AppType::WorkBuddy,
-            AppType::Codebuddy,
-            AppType::ZCode,
-            AppType::Qoder,
-            AppType::Codex,
-            AppType::Gemini,
-            AppType::GrokBuild,
-            AppType::Claude,
-        ]
-    );
+    // MITUAN: ignore saved unsupported tools and keep visibility + order.
+    assert_eq!(shown_tray_apps(&settings), vec![AppType::OpenCode, AppType::Claude]);
     assert_eq!(
         shown_tray_apps(&crate::settings::AppSettings::default()),
         TRAY_APPS.to_vec()
@@ -3366,7 +3319,7 @@ fn indicator_update_skips_initial_default_tooltip_and_tracks_problem_transitions
     );
 
     // 出现问题：图标和提示都需要更新
-    let problem_tip = "CC Switch · 需要处理：路由服务没在运行".to_string();
+    let problem_tip = "Mituan Switch · 需要处理：路由服务没在运行".to_string();
     assert_eq!(
         plan_indicator_update(&mut applied, true, problem_tip.clone(), true),
         (true, true)

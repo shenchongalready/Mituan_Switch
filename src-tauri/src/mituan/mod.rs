@@ -111,13 +111,30 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         .map(|m| json!({"model":m}))
         .collect::<Vec<_>>();
     let display = if g { "GPT" } else { "MiniMax" };
-    let name = format!("米团 · {display}");
+    let title = p.title.trim();
+    let name = format!("米团 · {display} · {title}");
+    let (format, modes) = match (app, g) {
+        (AppType::Claude, _) => ("anthropic", "直连、路由、聚合"),
+        (AppType::Codex, true) => ("openai_responses", "直连、路由、聚合"),
+        (AppType::Codex, false) => ("anthropic", "路由、聚合"),
+        (AppType::OpenCode, true) => ("openai_responses", "直连"),
+        (AppType::OpenCode, false) => ("anthropic", "直连"),
+        _ => return Err("暂不支持该工具".into()),
+    };
     let v = match app {
         AppType::Claude => {
-            json!({"env":{"ANTHROPIC_BASE_URL":API,"ANTHROPIC_AUTH_TOKEN":key,"ANTHROPIC_MODEL":m}})
+            json!({"env":{"ANTHROPIC_BASE_URL":API,"ANTHROPIC_AUTH_TOKEN":key,"ANTHROPIC_MODEL":m,
+                "ANTHROPIC_DEFAULT_SONNET_MODEL":m,"ANTHROPIC_DEFAULT_OPUS_MODEL":m,
+                "ANTHROPIC_DEFAULT_FABLE_MODEL":m,"ANTHROPIC_DEFAULT_HAIKU_MODEL":m,
+                "CLAUDE_CODE_SUBAGENT_MODEL":m}})
         }
         AppType::Codex => {
-            json!({"auth":{"OPENAI_API_KEY":key},"config":format!("model_provider = \"custom\"\nmodel = \"{m}\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"{API}/v1\"\nwire_api = \"responses\"\n"),"modelCatalog":{"models":models}})
+            let ws = if g {
+                "supports_websockets = true\n"
+            } else {
+                ""
+            };
+            json!({"auth":{"OPENAI_API_KEY":key},"config":format!("model_provider = \"custom\"\nmodel = \"{m}\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"{API}/v1\"\nwire_api = \"responses\"\n{ws}"),"modelCatalog":{"models":models}})
         }
         AppType::OpenCode => {
             json!({"npm":if g{"@ai-sdk/openai"}else{"@ai-sdk/anthropic"},"name":name,"options":{"baseURL":format!("{API}/v1"),"apiKey":key},"models":p.allowed_models.iter().map(|m|(m.clone(),json!({"name":m}))).collect::<serde_json::Map<_,_>>() })
@@ -125,14 +142,14 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         _ => return Err("暂不支持该工具".into()),
     };
     let mut row = Provider::with_id(id, name, v, None);
-    let mut meta = json!({"apiFormat":if g{"openai_responses"}else{"anthropic"}});
+    let mut meta = json!({"apiFormat": format});
     if app == &AppType::Claude {
         meta["stackModels"] = json!(models)
     }
     row.meta = Some(serde_json::from_value(meta).map_err(err)?);
-    if app == &AppType::Codex && !g {
-        row.notes = Some("仅路由或聚合可用".into())
-    }
+    row.notes = Some(format!(
+        "{display} 池 · {title}｜默认模型 {m}｜适用模式 {modes}"
+    ));
     Ok(row)
 }
 fn save(s: &AppState, a: AppType, p: Provider) -> Result<()> {

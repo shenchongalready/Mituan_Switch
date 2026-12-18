@@ -1,6 +1,17 @@
 // MITUAN: product entry points, kept separate from upstream capabilities.
 export const tools = ["claude", "codex", "opencode"] as const;
 export const upstreamExtras = false;
+
+// Apply to translated values only. Leave upstream's lazy imports, keys and files intact.
+export function brandLocale<T>(resource: T): T {
+  return JSON.parse(
+    JSON.stringify(resource, (_, value) =>
+      typeof value === "string"
+        ? value.replace(/CC Switch/g, "Mituan Switch")
+        : value,
+    ),
+  );
+}
 export function supported(id: string) {
   return tools.some((tool) => tool === id);
 }
@@ -29,10 +40,5 @@ export function protectCard(
   return {
     ...data,
     editDisabledReason: "请从米团账号刷新卡片",
-    buttons: routeOnly(id)
-      ? data.buttons.filter(
-          ({ key }) => key !== "switch" && key !== "exitAndUse",
-        )
-      : data.buttons,
   };
 }

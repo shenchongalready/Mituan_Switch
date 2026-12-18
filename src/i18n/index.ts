@@ -1,3 +1,4 @@
+import { brandLocale } from "@/mituan/policy"; // MITUAN
 import i18n, { type BackendModule, type ResourceKey } from "i18next";
 import { initReactI18next } from "react-i18next";
 import {
@@ -27,7 +28,7 @@ const loadLocaleResource = (language: Language): Promise<ResourceKey> => {
   const existing = inFlightLoads.get(language);
   if (existing) return existing;
   const promise = LOCALE_LOADERS[language]()
-    .then((module) => module.default)
+    .then((module) => brandLocale(module.default)) // MITUAN
     .finally(() => {
       inFlightLoads.delete(language);
     });

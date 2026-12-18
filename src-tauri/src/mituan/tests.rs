@@ -25,6 +25,24 @@ fn cards_have_expected_shape() {
             let p = make_card(&app, 7, &pool(g), &Secret::new("sk-only-a-test")).unwrap();
             assert_eq!(contains_key(&p.settings_config), Some("sk-only-a-test"));
             assert!(p.id.starts_with("mituan-device-7-"));
+            let mut other = pool(g);
+            other.title = "套餐二".into();
+            other.plan_id = Some("37".into());
+            let other = make_card(&app, 7, &other, &Secret::new("test")).unwrap();
+            assert!(other.name.contains("套餐二") && p.name.contains("pool"));
+            assert_ne!(other.name, p.name);
+            let fmt = if g && app != AppType::Claude {
+                "openai_responses"
+            } else {
+                "anthropic"
+            };
+            assert_eq!(p.meta.as_ref().unwrap().api_format.as_deref(), Some(fmt));
+            let notes = p.notes.as_deref().unwrap();
+            assert!(notes.contains(if g { "GPT 池" } else { "MiniMax 池" }));
+            assert!(notes.contains(&pool(g).allowed_models[0]));
+            assert_eq!(notes.contains("直连"), g || app != AppType::Codex);
+            assert_eq!(notes.contains("路由"), app != AppType::OpenCode);
+            assert_eq!(notes.contains("聚合"), app != AppType::OpenCode);
             assert_ne!(
                 p.id,
                 make_card(&app, 8, &pool(g), &Secret::new("test"))
@@ -33,6 +51,29 @@ fn cards_have_expected_shape() {
             );
             if app == AppType::Claude {
                 assert!(p.meta.unwrap().stack_models.is_some());
+                let env = &p.settings_config["env"];
+                for name in [
+                    "ANTHROPIC_MODEL",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                    "CLAUDE_CODE_SUBAGENT_MODEL",
+                ] {
+                    assert_eq!(env[name], pool(g).allowed_models[0], "{name}");
+                }
+            } else if app == AppType::Codex {
+                let doc: toml::Table = p.settings_config["config"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert_eq!(
+                    doc["model_providers"]["custom"]
+                        .get("supports_websockets")
+                        .and_then(|v| v.as_bool()),
+                    g.then_some(true)
+                );
             }
         }
     }
@@ -237,7 +278,10 @@ fn codex_file_login_roundtrip() {
             .unwrap_or_default()
             .contains("fixture-refresh");
         let key = doc.contains("sk-local-probe");
-        let requires = toml::from_str::<toml::Table>(&doc).unwrap()["model_providers"]["custom"]
+        let parsed = toml::from_str::<toml::Table>(&doc).unwrap();
+        let provider = &parsed["model_providers"]["custom"];
+        assert_eq!(provider["supports_websockets"].as_bool(), Some(true));
+        let requires = provider
             .get("requires_openai_auth")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);

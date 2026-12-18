@@ -40,7 +40,6 @@ import { AboutSection } from "@/components/settings/AboutSection";
 import { RoutingSection } from "@/components/settings/sections/RoutingSection";
 import { PrivacyFilterConfigPanel } from "@/components/settings/PrivacyFilterConfigPanel";
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
-import { IpDiagnostics } from "@/components/settings/IpDiagnostics";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
 import { GeneralSection } from "@/components/settings/sections/GeneralSection";
 import {
@@ -559,7 +558,7 @@ export function SettingsPage({
                 <GlobalProxySettings />
               </div>
             </SettingsBlock>
-            <IpDiagnostics />
+            {/* MITUAN: no external IP lookup. */}
           </>
         );
       case "data":
