@@ -57,11 +57,7 @@ pub fn parse_deeplink_url(url_str: &str) -> Result<DeepLinkImportRequest, AppErr
 
     // Dispatch to appropriate parser based on resource type
     // MITUAN: existing imports only, restricted to enabled clients.
-    if let Some(app) = params.get("app") {
-        if !matches!(app.as_str(), "opencode" | "claude" | "codex") {
-            return Err(AppError::InvalidInput("该工具未开放".into()));
-        }
-    }
+    crate::mituan::check_import_targets(params.get("app"), params.get("apps"))?;
     match resource.as_str() {
         "provider" => parse_provider_deeplink(&params, version, resource),
         "prompt" => parse_prompt_deeplink(&params, version, resource),
@@ -114,6 +110,7 @@ fn parse_provider_deeplink(
             | "omp"
             | "workbuddy"
             | "zcode"
+            | "qoder" // MITUAN: upstream already implements build_qoder_settings.
     ) {
         return Err(AppError::InvalidInput(format!(
             "Invalid provider app type: '{app}'"
@@ -152,7 +149,7 @@ fn parse_provider_deeplink(
     // WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落
     if matches!(
         app.as_str(),
-        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode"
+        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode" | "qoder" // MITUAN
     ) && model.as_deref().is_none_or(|model| model.trim().is_empty())
     {
         return Err(AppError::InvalidInput(format!(

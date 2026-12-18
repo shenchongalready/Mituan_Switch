@@ -17,7 +17,23 @@ use tauri::State;
 
 const API: &str = "https://api.ai6xer.cc";
 const PANEL: &str = "https://token.ai6xer.cc";
-pub const TOOLS: [AppType; 3] = [AppType::Claude, AppType::Codex, AppType::OpenCode];
+// Visible tools share upstream entry points, not Mituan credentials.
+pub const TOOLS: [AppType; 13] = [
+    AppType::Claude,
+    AppType::ClaudeDesktop,
+    AppType::Codex,
+    AppType::Gemini,
+    AppType::GrokBuild,
+    AppType::OpenCode,
+    AppType::Mcode,
+    AppType::Kimi,
+    AppType::Dsh,
+    AppType::Agy,
+    AppType::WorkBuddy,
+    AppType::ZCode,
+    AppType::Qoder,
+];
+const CARD_TOOLS: [AppType; 3] = [AppType::Claude, AppType::Codex, AppType::OpenCode];
 const PREFIX: &str = "mituan-device-";
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
@@ -25,6 +41,21 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 pub fn supported(a: &AppType) -> bool {
     TOOLS.contains(a)
+}
+pub fn check_import_targets(
+    app: Option<&String>,
+    apps: Option<&String>,
+) -> std::result::Result<(), AppError> {
+    let single = app.into_iter().map(String::as_str);
+    let multiple = apps.into_iter().flat_map(|s| s.split(','));
+    if single
+        .chain(multiple)
+        .all(|id| id.trim().parse::<AppType>().is_ok_and(|a| supported(&a)))
+    {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput("该工具未开放".into()))
+    }
 }
 pub fn reserved(id: &str) -> bool {
     id.starts_with(PREFIX)
@@ -64,7 +95,7 @@ pub fn secure(state: &AppState) -> Result<()> {
     Ok(())
 }
 pub fn before_switch(s: &AppState, app: &AppType, id: &str) -> std::result::Result<(), AppError> {
-    if !reserved(id) {
+    if !CARD_TOOLS.contains(app) || !reserved(id) {
         return Ok(());
     }
     if *CLOSING
@@ -103,7 +134,7 @@ fn original(s: &AppState, a: &AppType) -> Result<String> {
 fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Provider> {
     let m = p.allowed_models.first().ok_or("默认模型暂不可用")?;
     let plan = p.plan_id.as_ref().ok_or("缺少计划编号")?;
-    if !p.authorized || !supported(app) || !matches!(p.pool_type, "gpt" | "claude") {
+    if !p.authorized || !CARD_TOOLS.contains(app) || !matches!(p.pool_type, "gpt" | "claude") {
         return Err("该号池暂不支持桌面接入".into());
     }
     let g = p.pool_type == "gpt";
@@ -154,6 +185,7 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         _ => return Err("暂不支持该工具".into()),
     };
     let mut row = Provider::with_id(id, name, v, None);
+    row.icon = Some(if g { "openai" } else { "minimax" }.into());
     let mut meta = json!({"apiFormat": format});
     if app == &AppType::Claude {
         meta["stackModels"] = json!(models)
@@ -188,7 +220,7 @@ pub fn check_manual(s: &AppState, p: &Provider, old: Option<&str>) -> Result<()>
         return Err("米团卡片请在米团账号中管理".into());
     }
     if let Some(key) = contains_key(&p.settings_config).filter(|v| !v.is_empty()) {
-        for app in TOOLS {
+        for app in CARD_TOOLS {
             if s.db
                 .get_all_providers(&app)
                 .map_err(err)?
@@ -224,7 +256,7 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
     let prefix = tag(uid);
     let mut jobs = vec![];
     let mut keys = vec![];
-    for app in TOOLS {
+    for app in CARD_TOOLS {
         let rows =
             s.db.get_all_providers(&app)
                 .map_err(|_| AccountError::RestoreFailed)?;
@@ -464,7 +496,7 @@ async fn run_account(
         "pools" => Ok(json!(client.display_pools().await?)),
         "usage" => Ok(json!(client.display_usage(field("plan")?).await?)),
         "add" => {
-            let a = TOOLS
+            let a = CARD_TOOLS
                 .into_iter()
                 .find(|a| Some(a.as_str()) == args["app"].as_str())
                 .ok_or(AccountError::UnsupportedTool)?;

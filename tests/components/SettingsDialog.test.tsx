@@ -350,11 +350,11 @@ describe("SettingsPage", () => {
     fireEvent.click(
       screen.getAllByRole("button", { name: "settings.resetDefault" })[1],
     );
-    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("codex");
+    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("claude-desktop");
     fireEvent.click(
       screen.getAllByRole("button", { name: "settings.resetDefault" })[2],
     );
-    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("opencode");
+    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("codex");
 
     settingsMock = createSettingsMock({
       settings: { ...savedSettings, codexConfigDir: "/new/codex" },
@@ -663,8 +663,8 @@ describe("SettingsPage", () => {
         name: "settings.appConfig.quickJump",
       });
 
-      // Scroll to codex (idx = 1, offset = 120; at scrollTop = 80, top = 40 <= 64)
-      container.scrollTop = 80;
+      // Scroll to codex (idx = 2, offset = 240; at scrollTop = 200, top = 40 <= 64)
+      container.scrollTop = 200;
       fireEvent.scroll(container);
       act(() => {
         advanceFrames(1);

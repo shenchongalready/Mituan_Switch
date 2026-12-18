@@ -1051,7 +1051,16 @@ pub fn run() {
                 Ok(_) => log::debug!("○ No OpenCode provider changes from live config"),
                 Err(e) => log::warn!("✗ Failed to import OpenCode providers: {e}"),
             }
-            // MITUAN: omit upstream registration.
+            // MITUAN: keep the other additive imports excluded.
+            if mituan::supported(&AppType::ZCode) {
+                match crate::services::provider::import_zcode_providers_from_live(&app_state) {
+                    Ok(count) if count > 0 => {
+                        log::info!("✓ Synced {count} ZCode provider(s) from live config");
+                    }
+                    Ok(_) => log::debug!("○ No ZCode provider changes from live config"),
+                    Err(e) => log::warn!("✗ Failed to import ZCode providers: {e}"),
+                }
+            }
 
             // 2. OMO 配置导入（当数据库中无 OMO provider 时，从本地文件导入）
             {

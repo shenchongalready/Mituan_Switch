@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -166,6 +167,8 @@ export function ProviderPresetSelector({
   const step = usePresetStep();
   const registerSelector = step?.registerSelector;
   useEffect(() => registerSelector?.(), [registerSelector]);
+
+  if (!upstreamExtras) return null; // MITUAN: specialized forms also mount the preset bar.
 
   const pick = (id: string) => {
     const picked = presetEntries.find((item) => item.id === id);

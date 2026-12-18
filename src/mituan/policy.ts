@@ -1,4 +1,21 @@
 // MITUAN: product entry points, kept separate from upstream capabilities.
+export const displayTools = [
+  "claude",
+  "claude-desktop",
+  "codex",
+  "gemini",
+  "grokbuild",
+  "opencode",
+  "mcode",
+  "kimi",
+  "dsh",
+  "agy",
+  "workbuddy",
+  "zcode",
+  "qoder",
+] as const;
+
+// Account actions and card IDs use only this subset, even when more tools are installed.
 export const tools = ["claude", "codex", "opencode"] as const;
 export type MituanToolId = (typeof tools)[number];
 export const upstreamExtras = false;
@@ -14,10 +31,13 @@ export function brandLocale<T>(resource: T): T {
   );
 }
 export function supported(id: string) {
-  return tools.some((tool) => tool === id);
+  // The installer uses binary names for Grok Build and Qoder CN.
+  const app = id === "grok" ? "grokbuild" : id === "qodercn" ? "qoder" : id;
+  return displayTools.some((tool) => tool === app);
 }
 export function canConnect(app: string, kind: string, mode: string) {
-  if (!supported(app) || !["gpt", "claude"].includes(kind)) return false;
+  if (!tools.some((tool) => tool === app) || !["gpt", "claude"].includes(kind))
+    return false;
   if (mode === "direct") return app !== "codex" || kind === "gpt";
   return app !== "opencode" && ["route", "stack"].includes(mode);
 }

@@ -20,11 +20,15 @@ pub(super) fn pool(gpt: bool) -> PoolView {
 }
 #[test]
 fn cards_have_expected_shape() {
-    for app in TOOLS {
+    for app in CARD_TOOLS {
         for g in [false, true] {
             let p = make_card(&app, 7, &pool(g), &Secret::new("sk-only-a-test")).unwrap();
             assert_eq!(contains_key(&p.settings_config), Some("sk-only-a-test"));
             assert!(p.id.starts_with("mituan-device-7-"));
+            assert_eq!(
+                p.icon.as_deref(),
+                Some(if g { "openai" } else { "minimax" })
+            );
             let mut other = pool(g);
             let display = if g { "GPT" } else { "MiniMax" };
             other.title = format!(" {display} ");
@@ -143,7 +147,12 @@ fn isolated_logout() {
     .unwrap();
     let other_id = other.id.clone();
     save(&s, AppType::Claude, other).unwrap();
-    for app in TOOLS {
+    // Ordinary rows for newly visible tools stay outside account cleanup.
+    let unmanaged = Provider::with_id("local".into(), "Local".into(), json!({}), None);
+    for app in TOOLS.iter().filter(|app| !CARD_TOOLS.contains(app)) {
+        s.db.save_provider(app, &unmanaged).unwrap();
+    }
+    for app in CARD_TOOLS {
         if case != "fresh" && app != AppType::OpenCode {
             let orig = make_card(&app, 99, &pool(true), &Secret::new("sk-original")).unwrap();
             let mut orig = Provider::with_id(
@@ -162,6 +171,17 @@ fn isolated_logout() {
         let mid = second.id.clone();
         let mut copy = first.clone();
         copy.id = "ordinary".into();
+        if case == "fresh" {
+            // Simulate refreshing a pre-icon card without changing its id.
+            for card in [&first, &second] {
+                let mut old = card.clone();
+                old.icon = None;
+                save(&s, app.clone(), old).unwrap();
+                save(&s, app.clone(), card.clone()).unwrap();
+                let updated = s.db.get_provider_by_id(&card.id, &app).unwrap().unwrap();
+                assert_eq!(updated.icon, card.icon);
+            }
+        }
         save(&s, app.clone(), first).unwrap();
         assert!(check_manual(&s, &copy, None).is_err());
         save(&s, app.clone(), second).unwrap();
@@ -201,7 +221,7 @@ fn isolated_logout() {
     }
     rt.block_on(cleanup(&s, 4)).unwrap();
     rt.block_on(cleanup(&s, 4)).unwrap();
-    for a in TOOLS {
+    for a in CARD_TOOLS {
         assert!(!s
             .db
             .get_all_providers(&a)
@@ -218,6 +238,9 @@ fn isolated_logout() {
         }
     }
     assert!(s.db.provider_exists(&other_id, &AppType::Claude).unwrap());
+    for app in TOOLS.iter().filter(|app| !CARD_TOOLS.contains(app)) {
+        assert!(s.db.provider_exists(&unmanaged.id, app).unwrap());
+    }
     for path in paths().unwrap().into_iter().chain(
         ["cc-switch.db", "cc-switch.db-wal"]
             .map(|file| crate::config::get_app_config_dir().join(file)),
@@ -407,4 +430,65 @@ fn account_ipc_only_serializes_known_codes() {
         json!(AccountError::CardReadbackFailed),
         json!({"code":"CARD_READBACK_FAILED"})
     );
+}
+
+#[test]
+fn display_and_device_card_scopes() {
+    assert_eq!(
+        TOOLS.each_ref().map(AppType::as_str),
+        [
+            "claude",
+            "claude-desktop",
+            "codex",
+            "gemini",
+            "grokbuild",
+            "opencode",
+            "mcode",
+            "kimi",
+            "dsh",
+            "agy",
+            "workbuddy",
+            "zcode",
+            "qoder",
+        ]
+    );
+    assert_eq!(
+        CARD_TOOLS,
+        [AppType::Claude, AppType::Codex, AppType::OpenCode]
+    );
+    for app in AppType::all() {
+        let visible = !matches!(
+            app,
+            AppType::OpenClaw
+                | AppType::Hermes
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::Copilot
+                | AppType::Codebuddy
+        );
+        assert_eq!(supported(&app), visible);
+        for g in [true, false] {
+            let card = make_card(&app, 7, &pool(g), &Secret::new("fake-test"));
+            assert_eq!(card.is_ok(), CARD_TOOLS.contains(&app), "{app:?}");
+        }
+        let url = format!("mituanswitch://v1/import?resource=provider&app={}&name=test&endpoint=https%3A%2F%2Fexample.invalid&apiKey=dummy&model=example", app.as_str());
+        assert_eq!(
+            crate::deeplink::parse_deeplink_url(&url).is_ok(),
+            visible,
+            "{app:?}"
+        );
+    }
+    for (apps, accepted) in [
+        ("gemini,grok,work-buddy,qoder", true),
+        ("gemini,hermes", false),
+        ("copilot", false),
+    ] {
+        let link =
+            format!("mituanswitch://v1/import?resource=mcp&apps={apps}&name=test&config=e30");
+        assert_eq!(
+            crate::deeplink::parse_deeplink_url(&link).is_ok(),
+            accepted,
+            "{apps}"
+        );
+    }
 }

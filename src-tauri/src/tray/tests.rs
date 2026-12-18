@@ -163,8 +163,7 @@ fn tray_id_is_unique_to_app() {
 #[test]
 fn tray_lists_every_app_in_sidebar_order() {
     let names: Vec<&str> = TRAY_APPS.iter().map(AppType::display_name).collect();
-    // MITUAN: tray and sidebar share the same three tools.
-    assert_eq!(names, ["Claude Code", "Codex", "OpenCode"]);
+    assert_eq!(names.len(), 13); // MITUAN: display list, not the account subset.
     assert_eq!(TRAY_APPS.to_vec(), crate::mituan::TOOLS.to_vec());
 }
 
@@ -3283,7 +3282,7 @@ fn agy_quota_shows_every_window_including_the_weekly_limits() {
 fn shown_tray_apps_follow_app_page_order_and_visibility() {
     let settings = crate::settings::AppSettings {
         app_order: Some(
-            ["opencode", "agy", "codex", "claude"]
+            ["opencode", "pi", "agy", "codex", "claude"]
                 .map(String::from)
                 .to_vec(),
         ),
@@ -3294,7 +3293,13 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
         ..Default::default()
     };
     // MITUAN: ignore saved unsupported tools and keep visibility + order.
-    assert_eq!(shown_tray_apps(&settings), vec![AppType::OpenCode, AppType::Claude]);
+    let shown = shown_tray_apps(&settings);
+    assert_eq!(shown.len(), TRAY_APPS.len() - 1);
+    assert!(!shown.contains(&AppType::Codex));
+    assert!(!shown.contains(&AppType::Pi));
+    let saved = [AppType::OpenCode, AppType::Agy, AppType::Claude];
+    let retained: Vec<_> = shown.into_iter().filter(|app| saved.contains(app)).collect();
+    assert_eq!(retained, saved);
     assert_eq!(
         shown_tray_apps(&crate::settings::AppSettings::default()),
         TRAY_APPS.to_vec()

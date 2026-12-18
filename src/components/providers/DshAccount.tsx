@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,7 +77,7 @@ export function useDshAccountStatus(enabled = true) {
     // 余额仍靠下面把同一登录的上次 ↻ 结果补回去，不会被本机刷新冲掉。
     staleTime: manualOnly ? 0 : 60_000,
     refetchOnWindowFocus: true,
-    enabled: enabled && (autoAllowed || manualOnly),
+    enabled: upstreamExtras && enabled && (autoAllowed || manualOnly), // MITUAN: account IPC is removed.
   });
   // 开关重新打开后查询本来就是 enabled，60 秒内不会自动重查，行会一直停在「点刷新查询额度」。
   useEffect(() => {

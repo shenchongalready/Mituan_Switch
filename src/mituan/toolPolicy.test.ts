@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { APP_IDS, APP_IDS_WITH } from "@/config/appSpecs";
+import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { TOOL_APP_IDS, TOOL_NAMES } from "@/components/apps/useToolManagement";
+import { canConnect, displayTools, tools } from "./policy";
+
+describe("visible tools are independent of Mituan device cards", () => {
+  it("includes the 13 tools, supported usage filters and both Qoder installers", () => {
+    expect([...APP_IDS].sort()).toEqual([...displayTools].sort());
+    expect(Object.keys(DEFAULT_VISIBLE_APPS).sort()).toEqual(
+      [...displayTools].sort(),
+    );
+    expect(TOOL_NAMES).toEqual(
+      expect.arrayContaining(["grok", "qoder", "qodercn"]),
+    );
+    const installers = TOOL_NAMES.map((t) => TOOL_APP_IDS[t]);
+    expect(
+      new Set([...installers, "claude-desktop", "workbuddy", "zcode"]),
+    ).toEqual(new Set(displayTools));
+    expect(APP_IDS_WITH.localProxy).toEqual(
+      expect.arrayContaining(["gemini", "grokbuild", "agy"]),
+    );
+  });
+
+  it("never offers a managed connection for a display-only tool", () => {
+    expect(tools).toEqual(["claude", "codex", "opencode"]);
+    const excluded = [
+      "openclaw",
+      "hermes",
+      "pi",
+      "omp",
+      "copilot",
+      "codebuddy",
+    ];
+    expect(orderAppIds(excluded).sort()).toEqual([...displayTools].sort());
+    for (const app of [...displayTools, ...excluded]) {
+      if (tools.some((id) => id === app)) continue;
+      for (const kind of ["gpt", "claude"])
+        for (const mode of ["direct", "route", "stack"])
+          expect(canConnect(app, kind, mode)).toBe(false);
+    }
+  });
+});

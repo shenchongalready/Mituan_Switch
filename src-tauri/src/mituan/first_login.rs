@@ -226,7 +226,7 @@ impl Report {
     }
     pub(super) fn incomplete() -> Self {
         let mut report = Self::default();
-        for a in TOOLS {
+        for a in CARD_TOOLS {
             report.skip(&a, "自动加载中断，未能确认工具配置。");
         }
         report
@@ -320,7 +320,7 @@ impl Target {
 fn targets(s: &AppState) -> (Vec<Target>, Report) {
     let mut apps = vec![];
     let mut notes = Report::default();
-    for app in TOOLS {
+    for app in CARD_TOOLS {
         if crate::commands::tool_runs_in_wsl(app.as_str())
             || crate::commands::locate_detected_tool(app.as_str(), Duration::from_secs(3)).is_err()
         {

@@ -49,7 +49,13 @@ describe("parseTrayNavigation", () => {
     expect(parseTrayNavigation(null)).toBeNull();
     expect(parseTrayNavigation({ app: "nope" })).toBeNull();
     // MITUAN: a valid upstream target can still be outside our tool list.
-    expect(parseTrayNavigation({ app: "grokbuild", intent: "add" })).toBeNull();
+    expect(parseTrayNavigation({ app: "copilot", intent: "add" })).toBeNull();
+    expect(
+      parseTrayNavigation({ app: "grokbuild", intent: "add" }),
+    ).toMatchObject({
+      app: "grokbuild",
+      intent: "add",
+    });
     expect(parseTrayNavigation({ section: "nope" })).toBeNull();
     expect(parseTrayNavigation({ app: "codex", intent: "needsRoute" })).toEqual(
       { app: "codex" },

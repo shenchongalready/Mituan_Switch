@@ -109,8 +109,10 @@ afterEach(() => {
 });
 
 it("limits navigation and installation to approved tools even with saved order", () => {
-  expect([...APP_IDS].sort()).toEqual(["claude", "codex", "opencode"]);
-  expect(orderAppIds(["gemini", "codex"])).not.toContain("gemini");
+  expect(APP_IDS).toHaveLength(13);
+  const ordered = orderAppIds(["gemini", "openclaw", "codex"]);
+  expect(ordered).toContain("gemini");
+  expect(ordered).not.toContain("openclaw");
   expect(resolveRequestLogColumns({ cost: true })).not.toContain("cost");
 });
 
@@ -368,7 +370,9 @@ it("protects managed card editing while retaining upstream mode actions", () => 
 
 it("keeps local sessions scoped to supported tools and names the local estimate", () => {
   expect(parseView("sessions")).toBe("sessions");
-  expect([...SESSION_APP_IDS].sort()).toEqual(["claude", "codex", "opencode"]);
+  expect([...SESSION_APP_IDS].sort()).toEqual(
+    APP_IDS.filter((id) => id !== "claude-desktop").sort(),
+  );
   expect(zh.usage.totalCost).toBe("按官方标价估算");
   expect(zh.usage.costLabel).toBe("按官方标价估算");
 });
