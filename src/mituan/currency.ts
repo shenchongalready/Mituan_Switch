@@ -2,14 +2,15 @@ import type { QuotaDisplay } from "./types";
 
 export type CurrencyDisplayType = "USD" | "CNY" | "TOKENS" | "CUSTOM";
 
-export interface CurrencyConfig {
-  displayInCurrency: boolean;
-  quotaDisplayType: CurrencyDisplayType;
-  quotaPerUnit: number;
-  usdExchangeRate: number;
-  customCurrencySymbol: string;
-  customCurrencyExchangeRate: number;
-}
+export type CurrencyConfig = { quotaPerUnit: number } & (
+  | { quotaDisplayType: "USD" | "TOKENS" }
+  | { quotaDisplayType: "CNY"; usdExchangeRate: number }
+  | {
+      quotaDisplayType: "CUSTOM";
+      customCurrencySymbol: string;
+      customCurrencyExchangeRate: number;
+    }
+);
 
 export interface CurrencyFormatOptions {
   /** Fraction digits to use when |value| >= 1 */
@@ -52,15 +53,6 @@ type DisplayMeta =
       quotaPerUnit: number;
     };
 
-export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
-  displayInCurrency: true,
-  quotaDisplayType: "USD",
-  quotaPerUnit: 500000,
-  usdExchangeRate: 1,
-  customCurrencySymbol: "¤",
-  customCurrencyExchangeRate: 1,
-};
-
 const DEFAULT_FORMAT_OPTIONS: ResolvedCurrencyFormatOptions = {
   digitsLarge: 2,
   digitsSmall: 4,
@@ -84,65 +76,38 @@ export function isCurrencyDisplayType(
   );
 }
 
-export function parseCurrencyDisplayType(
-  value: unknown,
-  fallback: CurrencyDisplayType = "USD",
-): CurrencyDisplayType {
-  return isCurrencyDisplayType(value) ? value : fallback;
+function positive(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-function toFinitePositive(value: unknown, fallback: number): number {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return value;
-  }
-  return fallback;
-}
-
-/**
- * Resolve backend `/api/status` display fields into a panel-compatible CurrencyConfig.
- * Returns `null` when the backend has no display config available (offline / older host).
- */
+// Never infer missing units, currencies or rates. Unknown conversion means raw quota.
 export function resolveCurrencyConfig(
   display?: QuotaDisplay | null,
 ): CurrencyConfig | null {
-  if (!display || typeof display !== "object") return null;
-
-  const hasValidPerUnit =
-    typeof display.quota_per_unit === "number" &&
-    Number.isFinite(display.quota_per_unit) &&
-    display.quota_per_unit > 0;
-  const hasValidType = isCurrencyDisplayType(display.quota_display_type);
-
-  if (!hasValidPerUnit && !hasValidType) {
+  if (!display) return null;
+  const quotaPerUnit = display.quota_per_unit;
+  const quotaDisplayType = display.quota_display_type;
+  if (!positive(quotaPerUnit) || !isCurrencyDisplayType(quotaDisplayType))
     return null;
+  if (quotaDisplayType === "CNY") {
+    const usdExchangeRate = display.usd_exchange_rate;
+    return positive(usdExchangeRate)
+      ? { quotaPerUnit, quotaDisplayType, usdExchangeRate }
+      : null;
   }
-
-  const quotaDisplayType = parseCurrencyDisplayType(
-    display.quota_display_type,
-    DEFAULT_CURRENCY_CONFIG.quotaDisplayType,
-  );
-
-  return {
-    displayInCurrency: quotaDisplayType !== "TOKENS",
-    quotaDisplayType,
-    quotaPerUnit: toFinitePositive(
-      display.quota_per_unit,
-      DEFAULT_CURRENCY_CONFIG.quotaPerUnit,
-    ),
-    usdExchangeRate: toFinitePositive(
-      display.usd_exchange_rate,
-      DEFAULT_CURRENCY_CONFIG.usdExchangeRate,
-    ),
-    customCurrencySymbol:
-      typeof display.custom_currency_symbol === "string" &&
-      display.custom_currency_symbol.trim()
-        ? display.custom_currency_symbol.trim()
-        : DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
-    customCurrencyExchangeRate: toFinitePositive(
-      display.custom_currency_exchange_rate,
-      DEFAULT_CURRENCY_CONFIG.customCurrencyExchangeRate,
-    ),
-  };
+  if (quotaDisplayType === "CUSTOM") {
+    const customCurrencyExchangeRate = display.custom_currency_exchange_rate;
+    const customCurrencySymbol = display.custom_currency_symbol?.trim();
+    return customCurrencySymbol && positive(customCurrencyExchangeRate)
+      ? {
+          quotaPerUnit,
+          quotaDisplayType,
+          customCurrencySymbol,
+          customCurrencyExchangeRate,
+        }
+      : null;
+  }
+  return { quotaPerUnit, quotaDisplayType };
 }
 
 function getDisplayMeta(config: CurrencyConfig): DisplayMeta {

@@ -727,3 +727,30 @@ it("matches panel currency conversion across USD, CNY, TOKENS, CUSTOM and empty 
   expect(screen.getByText("$64.1000")).toBeTruthy();
   expect(screen.getByText("$256.9000")).toBeTruthy();
 });
+
+it("keeps raw quota when a field required for conversion is missing", () => {
+  for (const display of [
+    { quota_display_type: "USD" },
+    { quota_per_unit: 600000 },
+    { quota_per_unit: 600000, quota_display_type: "unknown" },
+    {
+      quota_per_unit: 600000,
+      quota_display_type: "CNY",
+      usd_exchange_rate: null,
+    },
+    {
+      quota_per_unit: 600000,
+      quota_display_type: "CUSTOM",
+      custom_currency_symbol: "点",
+    },
+    {
+      quota_per_unit: 600000,
+      quota_display_type: "CUSTOM",
+      custom_currency_exchange_rate: 2,
+    },
+  ]) {
+    const config = resolveCurrencyConfig(display);
+    expect(config).toBeNull();
+    expect(formatSummaryQuotaWithUnit(120000, config)).toBe("120,000 额度单位");
+  }
+});
