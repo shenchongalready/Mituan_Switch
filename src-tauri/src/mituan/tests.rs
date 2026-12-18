@@ -26,6 +26,14 @@ fn cards_have_expected_shape() {
             assert_eq!(contains_key(&p.settings_config), Some("sk-only-a-test"));
             assert!(p.id.starts_with("mituan-device-7-"));
             let mut other = pool(g);
+            let display = if g { "GPT" } else { "MiniMax" };
+            other.title = format!(" {display} ");
+            let same = make_card(&app, 7, &other, &Secret::new("test")).unwrap();
+            assert_eq!(same.name, format!("米团 · {display}"));
+            assert!(same
+                .notes
+                .unwrap()
+                .starts_with(&format!("{display} 池｜默认模型")));
             other.title = "套餐二".into();
             other.plan_id = Some("37".into());
             let other = make_card(&app, 7, &other, &Secret::new("test")).unwrap();

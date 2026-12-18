@@ -112,7 +112,12 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         .collect::<Vec<_>>();
     let display = if g { "GPT" } else { "MiniMax" };
     let title = p.title.trim();
-    let name = format!("米团 · {display} · {title}");
+    let suffix = if title.is_empty() || title.eq_ignore_ascii_case(display) {
+        String::new()
+    } else {
+        format!(" · {title}")
+    };
+    let name = format!("米团 · {display}{suffix}");
     let (format, modes) = match (app, g) {
         (AppType::Claude, _) => ("anthropic", "直连、路由、聚合"),
         (AppType::Codex, true) => ("openai_responses", "直连、路由、聚合"),
@@ -148,7 +153,7 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
     }
     row.meta = Some(serde_json::from_value(meta).map_err(err)?);
     row.notes = Some(format!(
-        "{display} 池 · {title}｜默认模型 {m}｜适用模式 {modes}"
+        "{display} 池{suffix}｜默认模型 {m}｜适用模式 {modes}"
     ));
     Ok(row)
 }
