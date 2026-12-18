@@ -517,3 +517,14 @@ fn usage_scans_only_the_twelve_visible_sources() {
         ]
     );
 }
+
+#[test]
+fn qoder_import_uses_shared_inline_config_and_checks_the_final_target() {
+    let url = "mituanswitch://v1/import?resource=provider&app=qoder&name=example&model=demo&config=eyJiYXNlVXJsIjoiaHR0cHM6Ly9leGFtcGxlLmludmFsaWQiLCJhcGlLZXkiOiJkdW1teSJ9";
+    let request = crate::deeplink::parse_deeplink_url(url).unwrap();
+    let mut merged = crate::commands::merge_deeplink_config(request).unwrap();
+    assert_eq!(merged.endpoint.as_deref(), Some("https://example.invalid"));
+    assert_eq!(merged.api_key.as_deref(), Some("dummy"));
+    merged.app = Some("pi".into());
+    assert!(crate::commands::merge_deeplink_config(merged).is_err());
+}

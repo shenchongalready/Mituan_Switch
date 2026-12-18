@@ -24,7 +24,8 @@ export interface DeepLinkImportRequest {
     | "dsh"
     | "omp"
     | "workbuddy"
-    | "zcode";
+    | "zcode"
+    | "qoder"; // MITUAN: registered provider target
   name?: string;
   enabled?: boolean;
 

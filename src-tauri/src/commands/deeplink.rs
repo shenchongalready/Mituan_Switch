@@ -24,6 +24,7 @@ pub fn ack_pending_deeplink(id: u64) {
 pub fn merge_deeplink_config(
     request: DeepLinkImportRequest,
 ) -> Result<DeepLinkImportRequest, AppError> {
+    crate::mituan::check_import_targets(request.app.as_ref(), request.apps.as_ref())?; // MITUAN
     log::info!("Merging config for deep link request: {:?}", request.name);
     crate::deeplink::parse_and_merge_config(&request)
 }
@@ -41,6 +42,8 @@ pub async fn import_from_deeplink_unified(
     state: State<'_, AppState>,
     request: DeepLinkImportRequest,
 ) -> Result<serde_json::Value, String> {
+    crate::mituan::check_import_targets(request.app.as_ref(), request.apps.as_ref()) // MITUAN
+        .map_err(|e| e.to_string())?;
     log::info!("Importing {} resource from deep link", request.resource);
 
     match request.resource.as_str() {
