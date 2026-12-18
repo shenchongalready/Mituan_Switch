@@ -54,7 +54,11 @@ fn kimi_model(gpt: bool, provider: &str, model: &str) -> Value {
     let mut row = CATALOG
         .get(format!("{protocol}/{model}"))
         .cloned()
-        .unwrap_or_else(|| json!({"max_context_size":131072,"capabilities":["tool_use"]}));
+        .unwrap_or_else(|| {
+            // Unknown does not mean "disable thinking". Do not infer forced thinking or images.
+            log::warn!("[MITUAN] Kimi capability fallback protocol={protocol} model={model:?}");
+            json!({"max_context_size":131072,"capabilities":["tool_use","thinking"]})
+        });
     row["provider"] = json!(provider);
     row["model"] = json!(model);
     row

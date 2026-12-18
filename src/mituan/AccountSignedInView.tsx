@@ -149,7 +149,7 @@ export function AccountSignedInView({
           />
           <SettingsRow
             label="工具默认配置"
-            description="Codex 直连 GPT。Claude Code 优先直连 MiniMax，无权限时用 GPT。Claude Desktop、Gemini、Antigravity 和 Grok Build 只生成卡片。其余工具追加可用模型，请在工具内选择。路由和聚合需手动开启。"
+            description="Codex 和 Grok Build 优先直连 GPT。Grok Build 没有 GPT 权限时只生成 MiniMax 卡片。Claude Code 优先直连 MiniMax，无权限时用 GPT。Claude Desktop、Gemini 和 Antigravity 只生成卡片。其余工具保留原有默认模型，请在工具内选用。路由和聚合需手动开启。"
             control={
               <Button
                 type="button"

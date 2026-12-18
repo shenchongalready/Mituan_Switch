@@ -30,6 +30,7 @@ import {
   resolveCurrencyConfig,
 } from "./currency";
 import { formatMituanError } from "./errors";
+import { AutoSetupResultView } from "./AutoSetupResultView";
 import { Account, AuthGate, OfflineBanner, Usage } from "./Account";
 import { resetGateReadyForTest } from "./AuthGate";
 import { canConnect, managed, matchesPoolCardId, protectCard } from "./policy";
@@ -1449,6 +1450,44 @@ it("explains provider conflicts without suggesting an immediate retry", async ()
   expect(screen.queryByText(/重试/)).toBeNull();
 });
 
+it("separates Grok GPT direct activation from its route-only MiniMax card", () => {
+  mount(
+    <AutoSetupResultView
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [
+          {
+            app: "grokbuild",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            original_card_name: "我的模型",
+            mode: "direct",
+            restart_required: true,
+          },
+        ],
+        prepared: [
+          {
+            app: "grokbuild",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            restart_required: false,
+          },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("已直连 GPT，重开 Grok Build 后生效。")).toBeTruthy();
+  expect(screen.getByText(/保存在「我的模型」卡片/)).toBeTruthy();
+  expect(screen.getByText("MiniMax · 仅路由")).toBeTruthy();
+  expect(screen.getByText(/MiniMax 不会自动启用/)).toBeTruthy();
+  expect(
+    screen.getByText("请完全退出并重启 Grok Build 后再开始使用"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/在工具页切到 GPT/)).toBeNull();
+});
+
 it("keeps prepared-only cards out of active and restart summaries", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_out" })
@@ -1481,6 +1520,8 @@ it("keeps prepared-only cards out of active and restart summaries", async () => 
   expect(screen.getByText("MiniMax · 仅路由")).toBeTruthy();
   expect(screen.queryByText("已自动启用的工具")).toBeNull();
   expect(screen.queryByText(/请完全退出并重启/)).toBeNull();
+  expect(screen.getByText(/MiniMax 不会自动启用/)).toBeTruthy();
+  expect(screen.queryByText(/已直连 GPT/)).toBeNull();
 });
 it("names WorkBuddy conflicts using only an index in the displayed allowlist", async () => {
   mock

@@ -65,7 +65,7 @@ function formatOriginalCardSummary(group: GroupedToolItems): string {
   if (needsModelChoice(group.app)) {
     const first = group.items[0];
     if (["dsh", "kimi", "workbuddy"].includes(group.app))
-      return `${nextStep(group.app, first.pool_type ?? "")}${first.model ? "推荐 " + first.model + "。" : ""}`;
+      return `保留原有默认模型。${nextStep(group.app, first.pool_type ?? "")}${first.model ? "推荐 " + first.model + "。" : ""}`;
     return `原有默认选择不变。请在工具内选择 ${first.pool_type === "gpt" ? "GPT" : "MiniMax"} 池的 ${first.model}。`;
   }
   if (group.app === "opencode") {
@@ -268,6 +268,12 @@ export function AutoSetupResultView({
                           </div>
                           <div className="break-words font-medium text-fg-1">
                             {formatOriginalCardSummary(group)}
+                            {group.app === "grokbuild" &&
+                              group.items[0].pool_type === "gpt" && (
+                                <div className="mt-1 font-normal text-fg-2">
+                                  已直连 GPT，重开 Grok Build 后生效。
+                                </div>
+                              )}
                           </div>
                         </div>
                       </div>
@@ -300,7 +306,10 @@ export function AutoSetupResultView({
                             {connectionLabel(group.app, item.pool_type ?? "")}
                           </span>
                           <span className="text-fg-2">
-                            {nextStep(group.app, item.pool_type ?? "")}
+                            {group.app === "grokbuild" &&
+                            item.pool_type === "claude"
+                              ? "MiniMax 不会自动启用。如需使用，请手动开启路由、选择 MiniMax 卡片并重开 Grok Build。"
+                              : nextStep(group.app, item.pool_type ?? "")}
                           </span>
                         </div>
                       ))}

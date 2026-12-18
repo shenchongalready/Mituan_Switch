@@ -382,8 +382,39 @@ fn seven_tools_in_private_home() {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        let log = String::from_utf8_lossy(&result.stderr);
+        assert!(log.contains(
+            r#"[MITUAN] Kimi capability fallback protocol=openai-responses model="unknown-gpt""#
+        ));
+        assert!(log.contains(r#"[MITUAN] Kimi capability fallback protocol=anthropic-messages model="unknown-messages""#));
+        assert!(!log.contains("do-not-log"));
         return;
     }
+    // Only this test's child process installs a logger.
+    struct FallbackLog;
+    impl log::Log for FallbackLog {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            let message = record.args().to_string();
+            if message.starts_with("[MITUAN] Kimi capability fallback") {
+                eprintln!("{message}");
+            }
+        }
+        fn flush(&self) {}
+    }
+    log::set_logger(&FallbackLog).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    let _ = config(
+        &AppType::Kimi,
+        true,
+        "test",
+        "do-not-log",
+        &["unknown-gpt".into()],
+        "card",
+    );
+    let _ = kimi_model(false, "card", "unknown-messages");
     use crate::{dsh_config as dsh, kimi_config as kimi, workbuddy_config as wb};
     use AppType::*;
     let home = crate::config::get_home_dir();
@@ -691,9 +722,28 @@ fn kimi_cards_use_protocol_scoped_capabilities() {
         assert!(older.get("adaptive_thinking").is_none());
         assert!(older.get("off_effort").is_none());
     }
-    for name in ["MiniMax-M4", "gpt-6.3-astra-unknown"] {
-        let unknown = model(true, name);
-        assert_eq!(unknown["capabilities"], json!(["tool_use"]));
+    // A known entry without reasoning stays authoritative. Cross-protocol ids are misses.
+    assert_eq!(
+        model(true, "gpt-4.1")["capabilities"],
+        json!(["tool_use", "image_in"])
+    );
+    for (gpt, name) in [
+        (true, "MiniMax-M4"),
+        (false, "gpt-6.3-astra"),
+        (true, "new-gpt"),
+        (false, "new-messages"),
+    ] {
+        let unknown = model(gpt, name);
+        assert_eq!(unknown["capabilities"], json!(["tool_use", "thinking"]));
+        assert_eq!(unknown["max_context_size"], 131072);
+        for field in [
+            "adaptive_thinking",
+            "off_effort",
+            "default_effort",
+            "max_output_size",
+        ] {
+            assert!(unknown.get(field).is_none());
+        }
         assert_eq!(unknown["provider"], "card");
         assert_eq!(unknown["model"], name);
     }

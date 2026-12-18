@@ -1,4 +1,4 @@
-//! MITUAN: card policy for tools which require an explicit switch from the member.
+//! MITUAN: saving a card here never switches it. First login may separately activate Grok GPT.
 use super::*;
 pub(super) const PASSIVE: [AppType; 4] = [
     AppType::ClaudeDesktop,
