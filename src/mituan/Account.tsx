@@ -1,16 +1,19 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Loader2, RefreshCw } from "lucide-react";
+import { KeyRound, Loader2, RefreshCw, WifiOff } from "lucide-react";
+import { SettingsBody } from "@/components/settings/SettingsLayout";
 import {
   AppPageHeader,
   WindowControlsContext,
 } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
+import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE } from "@/lib/platform";
 import { AccountSignedInView } from "./AccountSignedInView";
+import { AuthGate, OfflineBanner, useMituanAuth } from "./AuthGate";
 import { AutoSetupResultView } from "./AutoSetupResultView";
 import {
   formatMituanError,
@@ -29,6 +32,8 @@ import type {
   Session,
 } from "./types";
 import { useDeviceToolConnections } from "./useDeviceToolConnections";
+
+export { AuthGate, OfflineBanner };
 
 function call<T>(action: string, args: Record<string, unknown> = {}) {
   return invoke<T>("mituan_account", { action, args });
@@ -52,13 +57,25 @@ export function Account({
   onOpenTool,
 }: AccountProps) {
   const cache = useQueryClient();
-  const [session, setSession] = useState<Session>();
+  const auth = useMituanAuth();
+  const [localSession, setLocalSession] = useState<Session | undefined>(
+    auth?.session,
+  );
+  const session = auth ? auth.session : localSession;
+
+  const updateSession = (next: Session) => {
+    setLocalSession(next);
+    auth?.setSession(next);
+  };
+
   const [pools, setPools] = useState<Pool[]>([]);
   const [bills, setBills] = useState<Record<string, Bill>>({});
   const [billErrors, setBillErrors] = useState<Record<string, FriendlyError>>(
     {},
   );
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(() =>
+    auth ? auth.session?.state === "signed_in" : true,
+  );
   const [busyToolKey, setBusyToolKey] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState<FriendlyError | null>(null);
@@ -71,10 +88,21 @@ export function Account({
   );
 
   const signed = session?.state === "signed_in";
+  const isOffline = session?.state === "offline";
   const resolveConnection = useDeviceToolConnections(
     signed && !billing,
     sessionProvisioned,
   );
+
+  const syncTerminalAuthError = (err: unknown) => {
+    if (!auth || !err || typeof err !== "object" || !("code" in err)) return;
+    const code = (err as { code?: unknown }).code;
+    if (code === "ACCOUNT_DISABLED") {
+      auth.setSession({ state: "account_disabled" });
+    } else if (code === "UNAUTHORIZED") {
+      auth.setSession({ state: "expired" });
+    }
+  };
 
   const refreshCards = async () => {
     await Promise.all([
@@ -98,6 +126,7 @@ export function Account({
             const bill = await call<Bill>("usage", { plan });
             setBills((prev) => ({ ...prev, [plan]: bill }));
           } catch (err) {
+            syncTerminalAuthError(err);
             setBillErrors((prev) => ({
               ...prev,
               [plan]: formatMituanError(err, "usage"),
@@ -118,6 +147,7 @@ export function Account({
     try {
       await fn();
     } catch (err) {
+      syncTerminalAuthError(err);
       setError(formatMituanError(err, context));
     } finally {
       setBusy(false);
@@ -129,7 +159,7 @@ export function Account({
     args?: Record<string, unknown>,
   ) => {
     const next = await call<Session>(action, args);
-    setSession(next);
+    updateSession(next);
     if (next.state === "signed_in") {
       const hasFirstLoginPayload =
         (action === "login" || action === "verify") &&
@@ -148,10 +178,31 @@ export function Account({
   const reload = () =>
     runTask(billing ? "usage" : "restore", () => applySessionAction("restore"));
 
+  const prevAuthStateRef = useRef(auth?.session?.state);
+
   useEffect(() => {
-    void reload();
+    if (!auth) {
+      void reload();
+      return;
+    }
+    if (auth.session?.state === "signed_in") {
+      void runTask(billing ? "usage" : "pools", () => refresh());
+    } else {
+      setBusy(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!auth) return;
+    const prev = prevAuthStateRef.current;
+    const curr = auth.session?.state;
+    prevAuthStateRef.current = curr;
+    if (prev !== "signed_in" && curr === "signed_in") {
+      void runTask(billing ? "usage" : "pools", () => refresh());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth?.session?.state]);
 
   const handleLogin = (username: string, password: string) => {
     void runTask("login", () =>
@@ -270,27 +321,43 @@ export function Account({
     setConfirmOpen(false);
   };
 
+  const finishSignOut = (nextNotice: string) => {
+    setPools([]);
+    setBills({});
+    setBillErrors({});
+    setAutoSetupState(null);
+    setSessionProvisioned(new Set());
+    setLocalSession({ state: "signed_out" });
+    setConfirmOpen(false);
+    setDisableTokens(true);
+    cache.clear();
+    if (auth) {
+      auth.notifySignedOut(nextNotice);
+    } else {
+      setNotice(nextNotice);
+    }
+  };
+
   const handleLogout = () =>
     runTask("logout", async () => {
       const receipt = await call<LogoutResult>("logout", {
         disableTokens,
       }).finally(refreshCards);
-      setPools([]);
-      setBills({});
-      setBillErrors({});
-      setAutoSetupState(null);
-      setSessionProvisioned(new Set());
-      setSession({ state: "signed_out" });
-      setConfirmOpen(false);
-      setDisableTokens(true);
-      cache.clear();
-      setNotice(
+      const nextNotice =
         receipt.remote === "unconfirmed"
           ? "本机已退出并恢复原配置。服务器尚未确认会话注销，请到网页登录设备里核对会话。"
           : disableTokens
             ? "已退出米团账号，本机绑定的设备令牌均已停用。"
-            : "已退出米团账号，未要求停用设备令牌。请妥善保管旧备份。",
-      );
+            : "已退出米团账号，未要求停用设备令牌。请妥善保管旧备份。";
+      finishSignOut(nextNotice);
+    });
+
+  const handleLocalRestoreLogout = () =>
+    runTask("logout", async () => {
+      await call<LogoutResult>("logout", {
+        disableTokens: false,
+      }).finally(refreshCards);
+      finishSignOut("已退出当前账号，并在本机切回原有工具配置。");
     });
 
   if (billing) {
@@ -319,7 +386,7 @@ export function Account({
           </HelpTip>
         }
         actions={
-          (signed && !autoSetupState) || error ? (
+          (signed && !autoSetupState) || isOffline || error ? (
             <Button
               type="button"
               variant="neutral"
@@ -375,6 +442,59 @@ export function Account({
               onOpenLogout={openLogoutDialog}
             />
           )
+        ) : isOffline ? (
+          <SettingsBody>
+            {error && (
+              <div role="alert">
+                <Notice tone="danger" title={error.title}>
+                  {error.detail}
+                </Notice>
+              </div>
+            )}
+            <div className="flex flex-col items-center justify-center rounded-panel border border-border bg-surface px-6 py-14 text-center">
+              <span
+                aria-hidden="true"
+                className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-warning-soft text-warning-text"
+              >
+                <WifiOff className="h-5 w-5" strokeWidth={1.5} />
+              </span>
+              <h2 className="m-0 text-section text-fg-1">暂时无法连接米团</h2>
+              <p className="mt-1.5 max-w-md text-body text-fg-2">
+                当前网络无法连接米团面板读取号池与额度；本机已接入的 AI
+                工具配置仍可照常使用。如需停用米团，也可直接在本地切回原有配置。
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <Button
+                  type="button"
+                  variant="solid"
+                  size="compact"
+                  disabled={busy}
+                  onClick={() => void reload()}
+                >
+                  {busy ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      正在重连…
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      重新连接
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="neutral"
+                  size="compact"
+                  disabled={busy}
+                  onClick={() => void handleLocalRestoreLogout()}
+                >
+                  退出并恢复原配置
+                </Button>
+              </div>
+            </div>
+          </SettingsBody>
         ) : (
           <LoginCard
             session={session}
@@ -385,7 +505,7 @@ export function Account({
             onVerify={handleVerify}
             onCancelVerify={handleCancelVerify}
             onReload={() => void reload()}
-            onOpenLogout={openLogoutDialog}
+            onLocalRestoreLogout={() => void handleLocalRestoreLogout()}
           />
         )}
       </div>

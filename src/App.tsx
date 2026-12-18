@@ -1,5 +1,5 @@
 import { upstreamExtras } from "@/mituan/policy"; // MITUAN
-import { Account, Usage } from "@/mituan/Account"; // MITUAN
+import { Account, AuthGate, OfflineBanner, Usage } from "@/mituan/Account"; // MITUAN
 import {
   lazy,
   Suspense,
@@ -1996,6 +1996,7 @@ function App() {
           id="content-area"
           className="relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-app"
         >
+          <OfflineBanner /> {/* MITUAN */}
           {showEnvBanner && envConflicts.length > 0 && (
             <EnvWarningBanner
               conflicts={envConflicts}
@@ -2153,4 +2154,6 @@ function App() {
   );
 }
 
-export default App;
+export default function MituanApp() { // MITUAN
+  return <AuthGate><App /></AuthGate>; // MITUAN
+} // MITUAN

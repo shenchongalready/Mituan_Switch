@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import mituanLogo from "@/assets/icons/logo.svg";
-import { CardChipBadge } from "@/components/providers/ProviderCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,7 +17,7 @@ interface LoginCardProps {
   onVerify: (code: string) => void;
   onCancelVerify: () => void;
   onReload: () => void;
-  onOpenLogout: () => void;
+  onLocalRestoreLogout: () => void;
 }
 
 export function LoginCard({
@@ -30,7 +29,7 @@ export function LoginCard({
   onVerify,
   onCancelVerify,
   onReload,
-  onOpenLogout,
+  onLocalRestoreLogout,
 }: LoginCardProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -39,7 +38,6 @@ export function LoginCard({
   const state = session?.state;
   const initialLoading = !session && busy;
   const isVerify = state === "verification_required";
-  const isOffline = state === "offline";
   const isDisabled = state === "account_disabled";
   const isExpired = state === "expired";
 
@@ -58,61 +56,41 @@ export function LoginCard({
     onVerify(trimmedCode);
   };
 
-  const headerChip = isVerify
-    ? { key: "step2", label: "第 2 / 2 步", tone: "direct" as const }
-    : isExpired
-      ? { key: "expired", label: "登录已过期", tone: "warning" as const }
-      : isOffline
-        ? { key: "offline", label: "网络离线", tone: "warning" as const }
-        : isDisabled
-          ? { key: "disabled", label: "账号已停用", tone: "danger" as const }
-          : null;
-
   const title = initialLoading
-    ? "正在读取米团账号"
+    ? "正在恢复米团会话"
     : isVerify
       ? "两步验证"
-      : isOffline
-        ? "暂时无法连接米团"
-        : isDisabled
-          ? "当前账号已停用"
-          : isExpired
-            ? "重新登录米团账号"
-            : "登录米团账号";
+      : isDisabled
+        ? "当前账号已停用"
+        : isExpired
+          ? "登录会话已过期"
+          : "登录米团账号";
 
   const subtitle = initialLoading
-    ? "正在检查本机已保存的登录状态与网络连接，请稍候。"
+    ? "正在检查本机保存的登录状态，请稍候。"
     : isVerify
-      ? "请输入验证器应用显示的 6 位动态验证码，完成身份核验。"
-      : isOffline
-        ? "无法连接米团服务刷新账号状态；这台电脑上已配置好的工具仍可照常使用。"
-        : isDisabled
-          ? "该米团账号已被管理员停用，无法继续同步额度或签发设备令牌。"
-          : "使用米团成员账号登录，一键为本机 AI 编程工具接入共享号池。";
+      ? "请输入验证器应用显示的 6 位动态验证码。"
+      : isDisabled
+        ? "该米团账号当前已被管理员停用，无法继续使用本软件。"
+        : isExpired
+          ? "本机保存的登录状态已失效，请重新登录以继续使用。"
+          : "使用米团成员账号登录，一键为本机 AI 工具接入共享号池。";
 
   return (
-    <div className="flex min-h-full flex-col px-6 py-8">
-      <section
-        aria-label={title}
-        className="m-auto w-full max-w-[400px] rounded-panel border border-border bg-surface p-6 shadow-v7-sm"
-      >
-        <div className="flex items-start gap-3.5">
+    <div className="flex flex-1 flex-col px-6 pb-14 pt-4">
+      <section aria-label={title} className="m-auto w-full max-w-[360px]">
+        <div className="flex flex-col items-center text-center">
           <img
             src={mituanLogo}
             alt=""
             draggable={false}
-            className="h-10 w-10 shrink-0 rounded-panel border border-border bg-subtle p-1"
+            className="mb-4 h-14 w-14 shrink-0 select-none"
           />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="m-0 text-title text-fg-1">{title}</h2>
-              {headerChip && <CardChipBadge chip={headerChip} />}
-            </div>
-            <p className="mt-1 text-caption text-fg-2">{subtitle}</p>
-          </div>
+          <h1 className="m-0 text-page font-semibold text-fg-1">{title}</h1>
+          <p className="mt-1.5 text-body text-fg-2">{subtitle}</p>
         </div>
 
-        <div className="mt-5 space-y-4">
+        <div className="mt-6 space-y-4">
           {notice && (
             <NoticeSlot>
               <Notice tone="neutral" title={notice} />
@@ -130,56 +108,18 @@ export function LoginCard({
           {initialLoading ? (
             <div
               role="status"
-              className="flex items-center justify-center gap-2.5 rounded-panel bg-subtle px-4 py-6 text-body text-fg-2"
+              className="flex items-center justify-center gap-2 py-4 text-body text-fg-2"
             >
               <Loader2
                 aria-hidden="true"
                 className="h-4 w-4 animate-spin text-fg-2"
               />
-              <span>正在连接米团服务…</span>
-            </div>
-          ) : isOffline ? (
-            <div className="space-y-3">
-              <Notice tone="warning" title="网络连接未就绪">
-                请检查网络连接或系统代理设置后重试。如需清理这台电脑上的米团卡片，也可直接退出本机账号。
-              </Notice>
-              <div className="flex flex-col gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="solid"
-                  size="regular"
-                  className="w-full"
-                  disabled={busy}
-                  onClick={onReload}
-                >
-                  {busy ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      正在重连…
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw className="h-4 w-4" />
-                      重新连接
-                    </>
-                  )}
-                </Button>
-                <Button
-                  type="button"
-                  variant="neutral"
-                  size="regular"
-                  className="w-full"
-                  disabled={busy}
-                  onClick={onOpenLogout}
-                >
-                  退出米团账号
-                </Button>
-              </div>
+              <span>正在读取登录状态…</span>
             </div>
           ) : isDisabled ? (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <Notice tone="danger" title="账号无法继续使用">
-                请联系管理员核实账号状态；你也可以先退出当前账号，自动恢复本机原有的工具配置。
+                请联系管理员核实账号状态；你可先在本地退出并切回原有工具配置，无需等待面板在线。
               </Notice>
               <div className="flex flex-col gap-2 pt-1">
                 <Button
@@ -188,9 +128,16 @@ export function LoginCard({
                   size="regular"
                   className="w-full"
                   disabled={busy}
-                  onClick={onOpenLogout}
+                  onClick={onLocalRestoreLogout}
                 >
-                  退出米团账号
+                  {busy ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      正在恢复原配置…
+                    </>
+                  ) : (
+                    "退出并恢复原配置"
+                  )}
                 </Button>
                 <Button
                   type="button"
@@ -200,26 +147,20 @@ export function LoginCard({
                   disabled={busy}
                   onClick={onReload}
                 >
-                  {busy ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      检查中…
-                    </>
-                  ) : (
-                    "重新检查状态"
-                  )}
+                  <RefreshCw className="h-4 w-4" />
+                  重新检查状态
                 </Button>
               </div>
             </div>
           ) : isVerify ? (
             <form className="space-y-4" onSubmit={handleVerifySubmit}>
               {username.trim() && (
-                <div className="flex items-center justify-between rounded-control bg-subtle px-3 py-2 text-caption text-fg-2">
-                  <span>正在验证账号</span>
+                <p className="m-0 text-center text-body text-fg-2">
+                  正在验证账号{" "}
                   <span className="font-medium text-fg-1">
                     {username.trim()}
                   </span>
-                </div>
+                </p>
               )}
               <div className="space-y-1.5">
                 <Label
@@ -235,7 +176,7 @@ export function LoginCard({
                   inputMode="numeric"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
-                  placeholder="两步验证码"
+                  placeholder="6 位动态验证码"
                   autoComplete="one-time-code"
                   required
                   disabled={busy}
@@ -278,8 +219,8 @@ export function LoginCard({
           ) : (
             <form className="space-y-4" onSubmit={handleCredentialsSubmit}>
               {isExpired && (
-                <Notice tone="warning" title="登录会话已过期">
-                  请使用原账号重新登录以刷新额度；如需切换其他米团账号，请先退出当前账号。
+                <Notice tone="warning" title="请重新验证登录身份">
+                  使用原米团账号登录后即可继续使用；如需切换其他账号或停用米团，请先退出并恢复本机原有配置。
                 </Notice>
               )}
               <div className="space-y-1.5">
@@ -343,9 +284,9 @@ export function LoginCard({
                     size="regular"
                     className="w-full"
                     disabled={busy}
-                    onClick={onOpenLogout}
+                    onClick={onLocalRestoreLogout}
                   >
-                    退出米团账号
+                    退出并恢复原配置
                   </Button>
                 )}
               </div>

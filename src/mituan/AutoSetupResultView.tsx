@@ -15,6 +15,8 @@ import type { AutoSetupReport, AutoSetupToolItem } from "./types";
 
 interface AutoSetupResultViewProps {
   manual?: boolean;
+  fullWindow?: boolean;
+  finishLabel?: string;
   username?: string;
   report?: AutoSetupReport | null;
   fallbackLines?: string[];
@@ -78,6 +80,8 @@ function groupEnabledByTool(items: AutoSetupToolItem[]): GroupedToolItems[] {
 
 export function AutoSetupResultView({
   manual = false,
+  fullWindow = false,
+  finishLabel,
   username,
   report,
   fallbackLines,
@@ -101,7 +105,7 @@ export function AutoSetupResultView({
     .join("、");
 
   return (
-    <SettingsBody>
+    <SettingsBody className={fullWindow ? "my-auto" : undefined}>
       {error && (
         <div role="alert">
           <Notice tone="danger" title={error.title}>
@@ -293,7 +297,7 @@ export function AutoSetupResultView({
           disabled={busy}
           onClick={onContinue}
         >
-          完成，进入米团账号
+          {finishLabel ?? (fullWindow ? "完成" : "完成，进入米团账号")}
         </Button>
       </div>
     </SettingsBody>

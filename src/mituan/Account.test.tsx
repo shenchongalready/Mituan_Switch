@@ -23,7 +23,7 @@ import {
   resolveCurrencyConfig,
 } from "./currency";
 import { formatMituanError } from "./errors";
-import { Account, Usage } from "./Account";
+import { Account, AuthGate, OfflineBanner, Usage } from "./Account";
 import { canConnect, managed, matchesPoolCardId, protectCard } from "./policy";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -211,7 +211,7 @@ it("shows explicit offline, account-disabled and empty-pools states", async () =
   mock.mockResolvedValueOnce({ state: "account_disabled" });
   const view2 = mount();
   expect(await screen.findByText("当前账号已停用")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "退出米团账号" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "退出并恢复原配置" })).toBeTruthy();
   view2.unmount();
 
   mock
@@ -825,4 +825,158 @@ it("shows a notice when no tool was activated and retries only via protected def
   );
   expect(screen.queryByText("MiniMax 设备令牌申请失败。")).toBeNull();
   expect(screen.queryByRole("button", { name: "重试启用默认配置" })).toBeNull();
+});
+
+it("gates the entire window during restore, login, 2FA and full-window auto-setup without flashing main UI", async () => {
+  let resolveRestore!: (value: unknown) => void;
+  mock
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRestore = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      state: "verification_required",
+      expires_at: 2000000000,
+    })
+    .mockResolvedValueOnce({
+      state: "signed_in",
+      username: "shen",
+      auto_setup: {
+        enabled: [
+          {
+            app: "codex",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-5.4",
+            mode: "direct",
+            mituan_card_name: "米团 · GPT",
+            original_card_name: "default",
+            original_card_id: "default",
+            restart_required: true,
+          },
+        ],
+        skipped: [],
+        restart_tools: ["codex"],
+      },
+    })
+    .mockResolvedValueOnce(true);
+
+  mount(
+    <AuthGate>
+      <div data-testid="main-shell">主界面侧栏</div>
+    </AuthGate>,
+  );
+
+  // 恢复期间只显示加载态，不闪主界面
+  expect(screen.queryByTestId("main-shell")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取登录状态");
+
+  await act(async () => {
+    resolveRestore({ state: "signed_out" });
+  });
+
+  // 未登录整窗显示极简登录页，无外层边框卡片，无「暂不登录」入口
+  expect(screen.queryByTestId("main-shell")).toBeNull();
+  expect(screen.queryByText(/暂不登录|跳过|稍后/)).toBeNull();
+  const loginSection = screen.getByRole("region", { name: "登录米团账号" });
+  expect(loginSection.className).not.toContain("border");
+  expect(loginSection.className).not.toContain("shadow");
+
+  fireEvent.change(screen.getByLabelText("账号"), {
+    target: { value: "shen" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "secret" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+  // 两步验证「正在验证账号」为普通文字行，不套灰底框
+  expect(await screen.findByLabelText("两步验证码")).toBeTruthy();
+  const verifyingLine = screen.getByText(/正在验证账号/);
+  expect(verifyingLine.tagName).toBe("P");
+  expect(verifyingLine.className).not.toContain("bg-subtle");
+
+  fireEvent.change(screen.getByLabelText("两步验证码"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "验证" }));
+
+  // 登录成功后整窗展示自动加载结果页，主界面仍未挂载
+  expect(await screen.findByText("登录成功，已完成首次自动加载")).toBeTruthy();
+  expect(screen.queryByTestId("main-shell")).toBeNull();
+
+  // 点击「完成」后进入带侧栏的主界面
+  fireEvent.click(screen.getByRole("button", { name: "完成" }));
+  expect(screen.getByTestId("main-shell")).toBeTruthy();
+});
+
+it("keeps expired and disabled accounts on full-window gate with local-only restore logout", async () => {
+  for (const state of ["expired", "account_disabled"] as const) {
+    mock
+      .mockResolvedValueOnce({ state })
+      .mockResolvedValueOnce({ remote: "no_session" })
+      .mockResolvedValueOnce(true);
+
+    const view = mount(
+      <AuthGate>
+        <div data-testid="main-shell">主界面</div>
+      </AuthGate>,
+    );
+
+    expect(
+      await screen.findByText(
+        state === "expired" ? "登录会话已过期" : "当前账号已停用",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("main-shell")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "退出并恢复原配置" }));
+    await waitFor(() =>
+      expect(mock).toHaveBeenCalledWith("mituan_account", {
+        action: "logout",
+        args: { disableTokens: false },
+      }),
+    );
+    expect(await screen.findByText("登录米团账号")).toBeTruthy();
+    expect(screen.queryByTestId("main-shell")).toBeNull();
+
+    view.unmount();
+    mock.mockReset();
+  }
+});
+
+it("lets existing offline sessions into main UI with top offline banner and returns to login gate on sign-out", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "offline" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([sample])
+    .mockResolvedValueOnce({ remote: "confirmed" })
+    .mockResolvedValueOnce(true);
+
+  mount(
+    <AuthGate>
+      <div data-testid="main-shell">
+        <OfflineBanner />
+        <Account />
+      </div>
+    </AuthGate>,
+  );
+
+  // 离线放行进入主界面，顶部显示离线提示条
+  expect(await screen.findByTestId("main-shell")).toBeTruthy();
+  expect(screen.getByText("当前处于离线状态，无法连接米团面板")).toBeTruthy();
+
+  // 点击顶部提示条的「重新连接」恢复在线状态，离线条消失
+  fireEvent.click(screen.getAllByRole("button", { name: /重新连接/ })[0]);
+  expect(await screen.findByText("MiniMax")).toBeTruthy();
+  expect(screen.queryByText("当前处于离线状态，无法连接米团面板")).toBeNull();
+
+  // 在主界面退出账号后立即回到整窗登录页
+  fireEvent.click(screen.getByRole("button", { name: "退出米团账号" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认退出" }));
+  expect(await screen.findByText("登录米团账号")).toBeTruthy();
+  expect(screen.queryByTestId("main-shell")).toBeNull();
 });
