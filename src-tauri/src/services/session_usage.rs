@@ -144,8 +144,15 @@ type SyncStep = (
 /// 调用方必须持有 [`session_sync_mutex`]。此函数是同步内核，供后台任务、
 /// 手动同步和 Codex 重建共享，避免 tokio Mutex 重入。
 pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
-    let result = run_sync_steps(
-        db,
+    let result = run_sync_steps(db, &enabled_usage_steps()); // MITUAN
+    notify_sync_result(&result);
+    record_sync_completed(chrono::Utc::now().timestamp_millis());
+    result
+}
+
+// MITUAN: filter before workers are created, including manual sync and rebuild.
+pub(crate) fn enabled_usage_steps() -> Vec<SyncStep> {
+    let steps: &[SyncStep] =
         &[
             ("Claude", sync_claude_session_logs),
             (
@@ -211,11 +218,12 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 "DeepSeek Harness",
                 crate::services::session_usage_dsh::sync_dsh_usage,
             ),
-        ],
-    );
-    notify_sync_result(&result);
-    record_sync_completed(chrono::Utc::now().timestamp_millis());
-    result
+        ];
+    steps
+        .iter()
+        .copied()
+        .filter(|(name, _)| crate::mituan::usage_enabled(name))
+        .collect()
 }
 
 fn run_sync_steps(db: &Database, steps: &[SyncStep]) -> SessionSyncResult {

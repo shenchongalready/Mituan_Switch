@@ -1,3 +1,4 @@
+import { USAGE_CHOICE_KEYS } from "@/components/usage/rememberedChoice";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -190,6 +191,7 @@ const syncButton = () =>
 
 describe("UsageDashboard", () => {
   beforeEach(() => {
+    localStorage.removeItem(USAGE_CHOICE_KEYS.tab); // MITUAN: isolate the remembered tab.
     resetUsageSyncClockForTests();
     useProviderStatsMock.mockReset();
     useModelStatsMock.mockReset();
@@ -318,54 +320,57 @@ describe("UsageDashboard", () => {
     );
   });
 
+  // MITUAN: use two independently selectable, visible tools.
   it("filters usage queries to an app from its icon chip", async () => {
     const user = userEvent.setup();
     renderDashboard();
 
-    await user.click(screen.getByRole("button", { name: "Pi" }));
+    await user.click(screen.getByRole("button", { name: "Kimi Code" }));
 
     await waitFor(() =>
       expect(useProviderStatsMock).toHaveBeenLastCalledWith(
         expect.anything(),
-        { appType: "pi" },
+        { appType: "kimi" },
         expect.anything(),
       ),
     );
     expect(useModelStatsMock).toHaveBeenLastCalledWith(
       expect.anything(),
-      { appType: "pi", providerName: undefined },
+      { appType: "kimi", providerName: undefined },
       expect.anything(),
     );
     expect(usageHeroMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ appType: "pi" }),
+      expect.objectContaining({ appType: "kimi" }),
     );
     // 芯片只有图标，名字由 aria-label 提供
     expect(
-      screen.getByRole("button", { name: "Pi", pressed: true }),
+      screen.getByRole("button", { name: "Kimi Code", pressed: true }),
     ).toBeInTheDocument();
   });
 
-  it("filters to Oh My Pi separately from Pi", async () => {
+  it("filters to MiniMax Code separately from Kimi Code", async () => {
     const user = userEvent.setup();
     renderDashboard();
 
-    // Two products, two filters: the chip must query appType "omp" and must
-    // not be confused with Pi's.
-    await user.click(screen.getByRole("button", { name: "Oh My Pi" }));
+    // Two products, two filters: the chip must query appType "mcode" and must
+    // not be confused with Kimi Code's.
+    await user.click(screen.getByRole("button", { name: "MiniMax Code" }));
 
     await waitFor(() =>
       expect(useProviderStatsMock).toHaveBeenLastCalledWith(
         expect.anything(),
-        { appType: "omp" },
+        { appType: "mcode" },
         expect.anything(),
       ),
     );
     expect(usageHeroMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ appType: "omp" }),
+      expect.objectContaining({ appType: "mcode" }),
     );
-    expect(screen.getByRole("button", { name: "Pi" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Oh My Pi", pressed: true }),
+      screen.getByRole("button", { name: "Kimi Code" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "MiniMax Code", pressed: true }),
     ).toBeInTheDocument();
   });
 
@@ -397,9 +402,9 @@ describe("UsageDashboard", () => {
         dsh: false,
         agy: false,
         omp: false,
-        copilot: false,
+        copilot: true,
         workbuddy: false,
-        codebuddy: false,
+        codebuddy: true,
         zcode: false,
         qoder: false,
       },
@@ -408,9 +413,11 @@ describe("UsageDashboard", () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole("button", { name: "Pi" }),
+        screen.queryByRole("button", { name: "Kimi Code" }),
       ).not.toBeInTheDocument(),
     );
+    expect(appFilterNames()).not.toContain("CodeBuddy CLI");
+    expect(appFilterNames()).not.toContain("Copilot CLI");
     // Claude Desktop 显示时 Claude Code 的用量也列；选中的 Gemini 虽被隐藏也留着
     expect(
       screen.getByRole("button", { name: "Claude Code" }),
@@ -464,9 +471,7 @@ describe("UsageDashboard", () => {
         "Grok Build",
         "OpenCode",
         "Antigravity",
-        "Oh My Pi",
         "WorkBuddy",
-        "CodeBuddy CLI",
       ]),
     );
   });
@@ -500,11 +505,9 @@ describe("UsageDashboard", () => {
       expect(appFilterNames()).toEqual([
         "Antigravity",
         "WorkBuddy",
-        "CodeBuddy CLI",
         "Codex",
         "Grok Build",
         "OpenCode",
-        "Oh My Pi",
         "Claude Code",
       ]),
     );
@@ -644,16 +647,16 @@ describe("UsageDashboard", () => {
     ) as Record<AppId, boolean>;
 
   it("orders installed visible apps before uninstalled ones, preserving appOrder within each group", async () => {
-    writeInstalledAppsCache(installedAppsMap("pi", "codex"));
+    writeInstalledAppsCache(installedAppsMap("kimi", "codex"));
     setSettings({
-      visibleApps: onlyVisibleApps("claude", "codex", "agy", "pi"),
+      visibleApps: onlyVisibleApps("claude", "codex", "agy", "kimi"),
       appOrder: [
         "agy",
-        "pi",
+        "kimi",
         "claude",
         "codex",
         ...APP_IDS.filter(
-          (app) => !["agy", "pi", "claude", "codex"].includes(app),
+          (app) => !["agy", "kimi", "claude", "codex"].includes(app),
         ),
       ],
     });
@@ -661,7 +664,7 @@ describe("UsageDashboard", () => {
 
     await waitFor(() =>
       expect(appFilterNames()).toEqual([
-        "Pi",
+        "Kimi Code",
         "Codex",
         "Antigravity",
         "Claude Code",
@@ -751,31 +754,33 @@ describe("UsageDashboard", () => {
       });
     try {
       setSettings({
-        visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+        visibleApps: onlyVisibleApps("claude", "codex", "kimi"),
         appOrder: [
           "claude",
           "codex",
-          "pi",
-          ...APP_IDS.filter((app) => !["claude", "codex", "pi"].includes(app)),
+          "kimi",
+          ...APP_IDS.filter(
+            (app) => !["claude", "codex", "kimi"].includes(app),
+          ),
         ],
       });
-      renderDashboard({ initialAppType: "pi" });
+      renderDashboard({ initialAppType: "kimi" });
 
       const group = screen.getByRole("group", {
         name: "usage.appFilter.label",
       });
       const thumb = () => group.querySelector("span[aria-hidden='true']");
       await waitFor(() => {
-        expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Pi"]);
+        expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Kimi Code"]);
         expect(thumb()).toHaveStyle({ left: "96px" });
       });
 
       act(() => {
-        writeInstalledAppsCache(installedAppsMap("pi"));
+        writeInstalledAppsCache(installedAppsMap("kimi"));
       });
 
       await waitFor(() => {
-        expect(appFilterNames()).toEqual(["Pi", "Claude Code", "Codex"]);
+        expect(appFilterNames()).toEqual(["Kimi Code", "Claude Code", "Codex"]);
         expect(thumb()).toHaveStyle({ left: "32px" });
       });
     } finally {
@@ -784,34 +789,34 @@ describe("UsageDashboard", () => {
   });
 
   it("applies the cached installed-first order before settings finish loading, then refines with appOrder", async () => {
-    writeInstalledAppsCache(installedAppsMap("pi", "codex"));
+    writeInstalledAppsCache(installedAppsMap("kimi", "codex"));
     setSettings({
-      visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+      visibleApps: onlyVisibleApps("claude", "codex", "kimi"),
       appOrder: [
-        "pi",
+        "kimi",
         "codex",
         "claude",
-        ...APP_IDS.filter((app) => !["pi", "codex", "claude"].includes(app)),
+        ...APP_IDS.filter((app) => !["kimi", "codex", "claude"].includes(app)),
       ],
     });
     renderDashboard();
 
-    // settings 还没回来时，已先按缓存把已安装应用（Codex、Pi）排在默认顺序最前面
+    // settings 还没回来时，已先按缓存把已安装应用（Codex、Kimi Code）排在默认顺序最前面
     const expectedCachedBeforeSettings = [
       "Codex",
-      "Pi",
+      "Kimi Code",
       ...APP_IDS.filter(
         (id) =>
           (KNOWN_APP_TYPES as readonly string[]).includes(id) &&
           id !== "codex" &&
-          id !== "pi",
+          id !== "kimi",
       ).map((id) => APP_DISPLAY_NAME[id]),
     ];
     expect(appFilterNames()).toEqual(expectedCachedBeforeSettings);
 
-    // settings 回来后，在已安装组内切到自定义 appOrder（Pi 在 Codex 前）并过滤隐藏项
+    // settings 回来后，在已安装组内切到自定义 appOrder（Kimi Code 在 Codex 前）并过滤隐藏项
     await waitFor(() =>
-      expect(appFilterNames()).toEqual(["Pi", "Codex", "Claude Code"]),
+      expect(appFilterNames()).toEqual(["Kimi Code", "Codex", "Claude Code"]),
     );
   });
 

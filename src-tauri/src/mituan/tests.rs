@@ -492,3 +492,28 @@ fn display_and_device_card_scopes() {
         );
     }
 }
+
+#[test]
+fn usage_scans_only_the_twelve_visible_sources() {
+    let names = crate::services::session_usage::enabled_usage_steps()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "Claude",
+            "Codex",
+            "Gemini",
+            "OpenCode",
+            "Grok Build",
+            "MCode",
+            "Antigravity",
+            "Kimi Code",
+            "ZCode",
+            "Qoder CLI",
+            "WorkBuddy",
+            "DeepSeek Harness",
+        ]
+    );
+}

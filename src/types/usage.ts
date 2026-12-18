@@ -1,3 +1,5 @@
+import { supported } from "@/mituan/policy"; // MITUAN
+
 // 使用统计相关类型定义
 
 export interface RequestLog {
@@ -243,7 +245,7 @@ export type AppType =
 
 export type AppTypeFilter = "all" | AppType;
 
-export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
+const UPSTREAM_APP_TYPES: ReadonlyArray<AppType> = [
   "claude",
   "codex",
   "gemini",
@@ -261,6 +263,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "zcode",
   "qoder",
 ];
+export const KNOWN_APP_TYPES = UPSTREAM_APP_TYPES.filter(supported); // MITUAN
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "gemini",

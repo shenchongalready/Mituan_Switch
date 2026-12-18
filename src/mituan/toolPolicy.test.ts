@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { KNOWN_APP_TYPES } from "@/types/usage";
 import { APP_IDS, APP_IDS_WITH } from "@/config/appSpecs";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { TOOL_APP_IDS, TOOL_NAMES } from "@/components/apps/useToolManagement";
@@ -9,6 +10,9 @@ describe("visible tools are independent of Mituan device cards", () => {
     expect([...APP_IDS].sort()).toEqual([...displayTools].sort());
     expect(Object.keys(DEFAULT_VISIBLE_APPS).sort()).toEqual(
       [...displayTools].sort(),
+    );
+    expect(KNOWN_APP_TYPES).toEqual(
+      APP_IDS.filter((id) => id !== "claude-desktop"),
     );
     expect(TOOL_NAMES).toEqual(
       expect.arrayContaining(["grok", "qoder", "qodercn"]),

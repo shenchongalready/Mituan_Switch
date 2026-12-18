@@ -42,6 +42,15 @@ fn err(e: impl std::fmt::Display) -> String {
 pub fn supported(a: &AppType) -> bool {
     TOOLS.contains(a)
 }
+// The upstream usage registry names its scanners, not the individual session clients.
+pub(crate) fn usage_enabled(source: &str) -> bool {
+    TOOLS.iter().any(|app| match app {
+        AppType::Claude | AppType::ClaudeDesktop => source == "Claude",
+        AppType::Gemini => source == "Gemini",
+        AppType::Mcode => source == "MCode",
+        _ => source == app.display_name(),
+    })
+}
 pub fn check_import_targets(
     app: Option<&String>,
     apps: Option<&String>,
