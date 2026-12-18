@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -94,6 +95,7 @@ function FullWindowShell({
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-app text-fg-1 selection:bg-action/25">
+      <style>{`[data-sonner-toaster] { display: none !important; }`}</style>
       <div
         {...dragRegionAttr}
         style={DRAG_REGION_STYLE as React.CSSProperties}
@@ -140,6 +142,31 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (canEnterMain) {
       markGateReady();
     }
+  }, [canEnterMain]);
+
+  // 整窗登录页与门禁展示期间不弹出后台任务提示，回到门禁时立即清除已弹出的通知
+  useLayoutEffect(() => {
+    if (canEnterMain) return;
+    toast.dismiss();
+    if (
+      typeof document === "undefined" ||
+      typeof MutationObserver === "undefined"
+    ) {
+      return;
+    }
+    const observer = new MutationObserver((mutations) => {
+      if (
+        mutations.some((m) => m.addedNodes.length > 0) &&
+        document.querySelector('[data-sonner-toast]:not([data-removed="true"])')
+      ) {
+        toast.dismiss();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      toast.dismiss();
+    };
   }, [canEnterMain]);
 
   useEffect(() => {

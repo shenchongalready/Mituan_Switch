@@ -1,4 +1,5 @@
 import { upstreamExtras } from "@/mituan/policy"; // MITUAN
+import { SidebarAppGroups } from "@/mituan/SidebarAppGroups"; // MITUAN
 import { useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -313,16 +314,11 @@ function MainDirectory({
           data-tour="apps"
           className="flex shrink-0 flex-col"
         >
-          {apps.map((app) => (
-            <AppNavItem
-              key={app}
-              app={app}
-              collapsed={collapsed}
-              selected={onAppPage && activeApp === app}
-              status={appStatus(app)}
-              onSelect={() => onSelectApp(app)}
-            />
-          ))}
+          <SidebarAppGroups // MITUAN
+            {...{ apps, collapsed, activeApp, onAppPage }} // MITUAN
+            {...{ visibleApps, appStatus, onSelectApp }} // MITUAN
+            Item={AppNavItem} // MITUAN
+          />
         </div>
       </div>
 

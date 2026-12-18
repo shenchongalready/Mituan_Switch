@@ -20,6 +20,7 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
+import { PoolGlyph } from "./appGroups";
 import {
   formatDetailQuota,
   formatDetailQuotaWithUnit,
@@ -294,11 +295,17 @@ export function LedgerView({
               onValueChange={setSelectedKey}
               items={pools.map((pool, idx) => ({
                 value: poolKeys[idx],
-                label: pool.title,
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <PoolGlyph poolType={pool.pool_type} size={14} />
+                    <span>{pool.title}</span>
+                  </span>
+                ),
               }))}
             />
           ) : (
             <div className="flex min-w-0 max-w-full items-center gap-1.5">
+              <PoolGlyph poolType={activePool.pool_type} size={16} />
               <span
                 className="max-w-full truncate text-caption font-medium text-fg-1 sm:max-w-[420px]"
                 title={activePool.title}
