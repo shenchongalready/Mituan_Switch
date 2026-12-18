@@ -40,6 +40,26 @@ pub(super) fn installed(app: &AppType) -> bool {
         && crate::commands::locate_detected_tool(cmd, Duration::from_secs(3)).is_ok()
 }
 
+// MITUAN: offline projection of vendor capabilities, never of keys or endpoints.
+// A model name alone cannot identify its protocol or supported thinking modes.
+fn kimi_model(gpt: bool, provider: &str, model: &str) -> Value {
+    static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("kimi_catalog.json")).expect("validated Kimi catalog")
+    });
+    let protocol = if gpt {
+        "openai-responses"
+    } else {
+        "anthropic-messages"
+    };
+    let mut row = CATALOG
+        .get(format!("{protocol}/{model}"))
+        .cloned()
+        .unwrap_or_else(|| json!({"max_context_size":131072,"capabilities":["tool_use"]}));
+    row["provider"] = json!(provider);
+    row["model"] = json!(model);
+    row
+}
+
 pub(super) fn config(
     app: &AppType,
     gpt: bool,
@@ -55,7 +75,7 @@ pub(super) fn config(
     }
     if *app == AppType::Kimi {
         return json!({"provider":{"type":if gpt{"openai_responses"}else{"anthropic"},"base_url":base,"api_key":key},
-            "models":ids.iter().map(|m|(format!("{id}/{m}"),json!({"model":m,"provider":id,"max_context_size":131072,"capabilities":["tool_use"]}))).collect::<serde_json::Map<_,_>>()});
+            "models":ids.iter().map(|m|(format!("{id}/{m}"),kimi_model(gpt, id, m))).collect::<serde_json::Map<_,_>>()});
     }
     if *app == AppType::Qoder {
         return json!({"displayName":name,"type":"openai-compatible",

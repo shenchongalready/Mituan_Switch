@@ -446,6 +446,12 @@ fn seven_tools_in_private_home() {
         .unwrap();
     commit(&s, batch(), false).unwrap();
     let k = kimi::read(&path(&Kimi)).unwrap();
+    let mapped = &k["models"][format!("{}/MiniMax-M4", cards(&Kimi)[1].id)];
+    assert_eq!(mapped["adaptive_thinking"], true);
+    assert!(mapped["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("always_thinking")));
     assert_eq!(k["default_model"], "daily");
     for a in [Dsh, WorkBuddy, Kimi] {
         let rows = cards(&a);
@@ -645,5 +651,50 @@ fn seven_tools_in_private_home() {
             .unwrap()
             .keys()
             .any(|id| reserved(id)));
+    }
+}
+
+#[test]
+fn kimi_cards_use_protocol_scoped_capabilities() {
+    let model = |gpt, name: &str| {
+        let c = config(
+            &AppType::Kimi,
+            gpt,
+            "test",
+            "fixture",
+            &[name.into()],
+            "card",
+        );
+        c["models"][format!("card/{name}")].clone()
+    };
+    let m = model(false, "MiniMax-M4");
+    let always = json!(["tool_use", "image_in", "thinking", "always_thinking"]);
+    assert_eq!(m["capabilities"], always);
+    assert_eq!(m["adaptive_thinking"], true);
+    assert_eq!(m["default_effort"], "medium");
+    assert_eq!(m["max_context_size"], 1_000_000);
+    assert!(m.get("off_effort").is_none());
+    let g = model(true, "gpt-6.3-astra");
+    assert_eq!(g["capabilities"], always);
+    assert!(g.get("adaptive_thinking").is_none());
+    assert!(g.get("max_output_size").is_none());
+    assert_eq!(g["max_context_size"], 272_000);
+    let optional = model(true, "gpt-6-sol");
+    assert_eq!(
+        optional["capabilities"],
+        json!(["tool_use", "image_in", "thinking"])
+    );
+    assert_eq!(optional["off_effort"], "none");
+    for id in ["MiniMax-M2.7", "MiniMax-M2.5-highspeed"] {
+        let older = model(false, id);
+        assert_eq!(older["capabilities"], json!(["tool_use", "thinking"]));
+        assert!(older.get("adaptive_thinking").is_none());
+        assert!(older.get("off_effort").is_none());
+    }
+    for name in ["MiniMax-M4", "gpt-6.3-astra-unknown"] {
+        let unknown = model(true, name);
+        assert_eq!(unknown["capabilities"], json!(["tool_use"]));
+        assert_eq!(unknown["provider"], "card");
+        assert_eq!(unknown["model"], name);
     }
 }
