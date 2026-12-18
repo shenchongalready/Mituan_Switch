@@ -1,4 +1,5 @@
 import { supported } from "@/mituan/policy"; // MITUAN
+import { buildMituanAppSections, GroupHeaderIcon } from "@/mituan/appGroups"; // MITUAN
 import {
   createContext,
   useContext,
@@ -379,37 +380,25 @@ export function AppsPage() {
   });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
-  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
+  const { installedApps, hasInstalledGrouping } = // MITUAN
     useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
     app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app];
-  const sections: RowSection[] = !hasInstalledGrouping
-    ? [
-        {
-          key: "all",
-          title: t("appsPage.columnApp"),
-          rows: orderedApps.map(toRow),
-        },
-      ]
-    : (
-        [
-          { key: "installed", apps: installedApps },
-          { key: "notInstalled", apps: notInstalledApps },
-        ] as const
-      )
-        .map(({ key, apps }) => ({
-          key,
-          title: t(
-            key === "installed"
-              ? "appsPage.sectionInstalled"
-              : "appsPage.sectionNotInstalled",
-            { count: apps.length },
-          ),
-          rows: apps.map(toRow),
-        }))
-        .filter((section) => section.rows.length > 0);
+  const installedSet = new Set(installedApps); // MITUAN
+  const rowSection = (row: Row): RowSection["key"] => // MITUAN
+    !hasInstalledGrouping // MITUAN
+      ? "all" // MITUAN
+      : installedSet.has(rowKey(row)) // MITUAN
+        ? "installed" // MITUAN
+        : "notInstalled"; // MITUAN
+  const sections = buildMituanAppSections({ // MITUAN
+    appOrder: settings?.appOrder, // MITUAN
+    installedApps, // MITUAN
+    hasInstalledGrouping, // MITUAN
+    toRow, // MITUAN
+  }); // MITUAN
   // 行换组会重新挂载，操作列的量宽要跟着重新观察新节点
   const sectionLayoutKey = sections
     .map((section) => `${section.key}:${section.rows.map(rowKey).join(",")}`)
@@ -906,7 +895,7 @@ export function AppsPage() {
               "mx-px h-8 px-4 text-caption font-medium text-fg-2",
             )}
           >
-            <SectionTitle title={sections[0]?.title} />
+            <SectionTitle title={t("appsPage.columnApp")} /> {/* MITUAN */}
             <span className="text-end">{t("appsPage.columnVersion")}</span>
             {/* 看不见的「安装 / 升级」按钮只用来量宽：操作列始终留出按钮的位置，
                 版本号加载完或检查到新版本、按钮冒出来时，版本列不会被推开。 */}
@@ -942,12 +931,20 @@ export function AppsPage() {
 
           {sections.map((section, index) => (
             <section key={section.key} aria-label={section.title}>
-              {index > 0 && (
-                <div className="mx-px mt-4 flex h-8 items-center px-4">
-                  <SectionTitle title={section.title} />
-                </div>
-              )}
-              {section.key === "installed" ? (
+              <div // MITUAN
+                className={cn( // MITUAN
+                  "mx-px mb-1.5 flex h-8 items-center gap-2 px-4 [--group-cutout-bg:var(--bg-app)]", // MITUAN
+                  index === 0 ? "mt-1" : "mt-4", // MITUAN
+                )} // MITUAN
+              >
+                <GroupHeaderIcon // MITUAN
+                  groupId={section.key} // MITUAN
+                  installedApps={installedApps} // MITUAN
+                  hasInstalledGrouping={hasInstalledGrouping} // MITUAN
+                />
+                <SectionTitle title={section.title} />
+              </div>
+              {section.installedIds.length > 0 ? ( // MITUAN
                 // 只有已安装的能拖：未安装的排在哪无所谓；首次探测时还不知道装没装，也先不给拖
                 <DndContext
                   sensors={dragSensors}
@@ -956,21 +953,25 @@ export function AppsPage() {
                   onDragEnd={handleDragEnd}
                 >
                   <SortableContext
-                    items={section.rows.map(rowKey)}
+                    items={section.installedIds} // MITUAN
                     strategy={verticalListSortingStrategy}
                   >
                     <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
-                      {section.rows.map((row) => (
-                        <SortableAppRow key={rowKey(row)} id={rowKey(row)}>
-                          {renderRow(row, section.key)}
-                        </SortableAppRow>
-                      ))}
+                      {section.rows.map((row) =>
+                        rowSection(row) === "installed" ? ( // MITUAN
+                          <SortableAppRow key={rowKey(row)} id={rowKey(row)}>
+                            {renderRow(row, "installed")} {/* MITUAN */}
+                          </SortableAppRow>
+                        ) : (
+                          renderRow(row, rowSection(row)) // MITUAN
+                        ),
+                      )}
                     </div>
                   </SortableContext>
                 </DndContext>
               ) : (
                 <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
-                  {section.rows.map((row) => renderRow(row, section.key))}
+                  {section.rows.map((row) => renderRow(row, rowSection(row)))} {/* MITUAN */}
                 </div>
               )}
             </section>

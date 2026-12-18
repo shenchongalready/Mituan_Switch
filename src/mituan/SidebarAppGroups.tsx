@@ -20,8 +20,6 @@ import {
   groupOfApp,
   MITUAN_APP_GROUPS,
   orderGroupApps,
-  readCnGroupIconVariant,
-  type CnGroupIconVariant,
   type MituanAppGroupId,
 } from "./appGroups";
 
@@ -82,7 +80,6 @@ export interface SidebarAppGroupsProps {
   onSelectApp?: (app: AppId) => void;
   Item?: ComponentType<SidebarAppItemProps>;
   renderItem?: (app: AppId) => ReactNode;
-  cnIconVariant?: CnGroupIconVariant;
 }
 
 export function SidebarAppGroups({
@@ -97,7 +94,6 @@ export function SidebarAppGroups({
   onSelectApp,
   Item,
   renderItem,
-  cnIconVariant,
 }: SidebarAppGroupsProps) {
   const renderApp = (app: AppId): ReactNode => {
     if (renderItem) return renderItem(app);
@@ -125,7 +121,6 @@ export function SidebarAppGroups({
   const idPrefix = useId();
   const [manualOpen, setManualOpen] =
     useState<ManualGroupState>(readManualGroupState);
-  const resolvedCnVariant = cnIconVariant ?? readCnGroupIconVariant();
   const installedSet = new Set<AppId>(
     hasInstalledGrouping ? installedApps : [],
   );
@@ -202,15 +197,9 @@ export function SidebarAppGroups({
                   >
                     <GroupHeaderIcon
                       groupId={group.id}
-                      cnVariant={resolvedCnVariant}
                       installedApps={installedApps}
                       hasInstalledGrouping={hasInstalledGrouping}
                       railMode
-                      cutoutBgClass={
-                        hasActive
-                          ? "border-selected bg-selected"
-                          : "border-sidebar bg-sidebar group-hover/rail:border-subtle group-hover/rail:bg-subtle"
-                      }
                     />
                     {hasAlert && (
                       <span
@@ -267,22 +256,16 @@ export function SidebarAppGroups({
               aria-controls={panelId}
               onClick={() => setGroupOpen(group.id, !isOpen)}
               className={cn(
-                "group/hdr mx-2 flex h-7 w-[184px] shrink-0 items-center gap-2 rounded-control px-2 text-start text-caption font-medium transition-colors hover:bg-subtle",
+                "mx-2 flex h-nav-row w-[184px] shrink-0 items-center gap-2 rounded-control px-2 text-start text-caption font-medium transition-colors hover:bg-subtle",
                 highlightCollapsedHeader
-                  ? "bg-selected font-semibold text-fg-1 hover:bg-selected"
-                  : "text-fg-2 hover:text-fg-1",
+                  ? "bg-selected font-semibold text-fg-1 [--group-cutout-bg:var(--bg-selected)] hover:bg-selected hover:[--group-cutout-bg:var(--bg-selected)]"
+                  : "text-fg-2 [--group-cutout-bg:var(--bg-sidebar)] hover:text-fg-1 hover:[--group-cutout-bg:var(--bg-subtle)]",
               )}
             >
               <GroupHeaderIcon
                 groupId={group.id}
-                cnVariant={resolvedCnVariant}
                 installedApps={installedApps}
                 hasInstalledGrouping={hasInstalledGrouping}
-                cutoutBgClass={
-                  highlightCollapsedHeader
-                    ? "border-selected bg-selected"
-                    : "border-sidebar bg-sidebar group-hover/hdr:border-subtle group-hover/hdr:bg-subtle"
-                }
               />
               <span className="min-w-0 flex-1 truncate">{group.label}</span>
               {!isOpen && hasAlert && (

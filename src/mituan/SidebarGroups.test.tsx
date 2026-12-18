@@ -19,6 +19,7 @@ import { notifyBackgroundTaskFailed } from "@/lib/backgroundTaskNotice";
 import { AccountSignedInView } from "./AccountSignedInView";
 import { AuthGate, resetGateReadyForTest } from "./AuthGate";
 import {
+  buildMituanAppSections,
   GroupHeaderIcon,
   MITUAN_APP_GROUPS,
   orderGroupApps,
@@ -246,44 +247,88 @@ describe("Mituan six-group sidebar navigation", () => {
     expect(screen.getByRole("group", { name: "Google" })).toBeTruthy();
   });
 
-  it("prioritizes installed CN tools for 4-icon ring and fills remaining in DeepSeek, Kimi, MiniMax, ZCode order", () => {
-    expect(selectCnRepresentativeApps(4, [], true)).toEqual([
+  it("renders three overlapping rounded-tile CN icons (installed-first, filled by DeepSeek/Kimi/MiniMax), keeps other groups unshifted, and renders a single CN icon in narrow rail", () => {
+    expect(selectCnRepresentativeApps(3, [], true)).toEqual([
       "dsh",
       "kimi",
       "mcode",
-      "zcode",
     ]);
-    expect(selectCnRepresentativeApps(4, ["workbuddy", "qoder"], true)).toEqual(
-      ["qoder", "workbuddy", "dsh", "kimi"],
-    );
+    expect(selectCnRepresentativeApps(3, ["workbuddy"], true)).toEqual([
+      "workbuddy",
+      "dsh",
+      "kimi",
+    ]);
+    expect(selectCnRepresentativeApps(1, ["kimi"], true)).toEqual(["kimi"]);
 
     const { container, rerender } = render(
-      <GroupHeaderIcon
-        groupId="cn"
-        cnVariant="stack"
-        installedApps={[]}
-        hasInstalledGrouping
-      />,
+      <div>
+        <GroupHeaderIcon
+          groupId="anthropic"
+          installedApps={[]}
+          hasInstalledGrouping
+        />
+        <GroupHeaderIcon groupId="cn" installedApps={[]} hasInstalledGrouping />
+      </div>,
     );
-    expect(
-      container.querySelector(
-        '[data-group-icon="cn"][data-cn-variant="stack"]',
-      ),
-    ).toBeTruthy();
 
+    // 其他组保持固定 18px 槽位，不因国模加宽而右移
+    const anthropicSlot = container.querySelector(
+      '[data-group-icon="anthropic"]',
+    );
+    expect(anthropicSlot?.className).toContain("w-[18px]");
+
+    // 国模展开态渲染 3 个横向叠放圆角底块图标（后一个负边距压住前一个约四成）
+    const cnStack = container.querySelector(
+      '[data-group-icon="cn"][data-cn-stack-count="3"]',
+    );
+    expect(cnStack).toBeTruthy();
+    const tiles = Array.from(
+      cnStack?.querySelectorAll<HTMLElement>("[data-cn-stack-app]") ?? [],
+    );
+    expect(tiles.map((el) => el.dataset.cnStackApp)).toEqual([
+      "dsh",
+      "kimi",
+      "mcode",
+    ]);
+    expect(tiles[0].style.marginInlineStart).toBe("0px");
+    expect(tiles[1].style.marginInlineStart).toBe("-8px");
+    expect(tiles[2].style.marginInlineStart).toBe("-8px");
+
+    // 窄条状态下国模只显示 1 个图标
     rerender(
       <GroupHeaderIcon
         groupId="cn"
-        cnVariant="ring6"
-        installedApps={[]}
+        installedApps={["kimi"]}
         hasInstalledGrouping
+        railMode
       />,
     );
-    const ring6 = container.querySelector(
-      '[data-group-icon="cn"][data-cn-variant="ring6"]',
+    const railIcon = container.querySelector(
+      '[data-group-icon="cn"][data-cn-stack-count="1"]',
     );
-    expect(ring6).toBeTruthy();
-    expect(ring6?.querySelectorAll(".absolute").length).toBe(6);
+    expect(railIcon).toBeTruthy();
+    expect(railIcon?.querySelectorAll("[data-cn-stack-app]").length).toBe(0);
+  });
+
+  it("builds six grouped sections for AppsPage with installed-first ordering inside each group", () => {
+    const sections = buildMituanAppSections({
+      appOrder: ["kimi", "claude-desktop", "claude", "codex"],
+      installedApps: ["claude", "kimi"],
+      hasInstalledGrouping: true,
+      toRow: (id) => id,
+    });
+    expect(sections.map((s) => [s.title, s.rows, s.installedIds])).toEqual([
+      ["Anthropic", ["claude", "claude-desktop"], ["claude"]],
+      ["OpenAI", ["codex"], []],
+      ["Google", ["gemini", "agy"], []],
+      ["xAI", ["grokbuild"], []],
+      [
+        "国模",
+        ["kimi", "zcode", "qoder", "dsh", "mcode", "workbuddy"],
+        ["kimi"],
+      ],
+      ["其他", ["opencode"], []],
+    ]);
   });
 });
 

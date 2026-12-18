@@ -4,6 +4,7 @@ import { ProviderIcon } from "@/components/ProviderIcon";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { cn } from "@/lib/utils";
+import { supported } from "./policy";
 
 export type MituanAppGroupId =
   | "anthropic"
@@ -12,13 +13,6 @@ export type MituanAppGroupId =
   | "xai"
   | "cn"
   | "other";
-
-export type CnGroupIconVariant =
-  | "stack"
-  | "ring4"
-  | "ring6"
-  | "ring4-lg"
-  | "ring6-lg";
 
 export interface MituanAppGroupSpec {
   id: MituanAppGroupId;
@@ -67,13 +61,10 @@ export const MITUAN_APP_GROUPS: readonly MituanAppGroupSpec[] = [
   },
 ] as const;
 
-export const CN_RING_FILL_ORDER: readonly AppId[] = [
+export const CN_STACK_FALLBACK_ORDER: readonly AppId[] = [
   "dsh",
   "kimi",
   "mcode",
-  "zcode",
-  "qoder",
-  "workbuddy",
 ];
 
 const CN_TOOL_ICON_NAME: Record<string, string> = {
@@ -85,26 +76,11 @@ const CN_TOOL_ICON_NAME: Record<string, string> = {
   workbuddy: "workbuddy",
 };
 
-export const CN_ICON_VARIANT_STORAGE_KEY = "mituan-cn-group-icon-variant";
+/** 自带完整圆角方块底色的国模图标，无需再叠一层卡片浅底 */
+const CN_NATIVE_TILE_APPS = new Set<AppId>(["zcode", "workbuddy"]);
 
-export function readCnGroupIconVariant(): CnGroupIconVariant {
-  if (typeof window === "undefined") return "stack";
-  try {
-    const raw = window.localStorage.getItem(CN_ICON_VARIANT_STORAGE_KEY);
-    if (
-      raw === "stack" ||
-      raw === "ring4" ||
-      raw === "ring6" ||
-      raw === "ring4-lg" ||
-      raw === "ring6-lg"
-    ) {
-      return raw;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return "stack";
-}
+const ALL_SUPPORTED_VISIBLE: Partial<Record<AppId, boolean>> =
+  Object.fromEntries(APP_IDS.map((id) => [id, supported(id)]));
 
 /**
  * 组内排序：
@@ -144,9 +120,50 @@ export function orderGroupApps(
   return [...installed, ...notInstalled];
 }
 
+export interface MituanAppPageSection<TRow> {
+  key: MituanAppGroupId;
+  title: string;
+  apps: AppId[];
+  installedIds: AppId[];
+  rows: TRow[];
+}
+
+/**
+ * 「应用」页按六组构建分区（不受侧栏隐藏开关影响，保证被隐藏的应用仍可在「应用」页重新打开开关）。
+ */
+export function buildMituanAppSections<TRow>(options: {
+  appOrder?: readonly string[];
+  installedApps?: readonly AppId[];
+  hasInstalledGrouping?: boolean;
+  toRow: (app: AppId) => TRow;
+}): MituanAppPageSection<TRow>[] {
+  const installedSet = new Set<AppId>(
+    options.hasInstalledGrouping && options.installedApps
+      ? options.installedApps
+      : [],
+  );
+  return MITUAN_APP_GROUPS.map((group) => {
+    const apps = orderGroupApps(group.apps, {
+      visibleApps: ALL_SUPPORTED_VISIBLE,
+      savedAppOrder: options.appOrder,
+      installedApps: options.installedApps,
+      hasInstalledGrouping: options.hasInstalledGrouping,
+    });
+    return {
+      key: group.id,
+      title: group.label,
+      apps,
+      installedIds: options.hasInstalledGrouping
+        ? apps.filter((id) => installedSet.has(id))
+        : [],
+      rows: apps.map(options.toRow),
+    };
+  }).filter((section) => section.rows.length > 0);
+}
+
 /**
  * 国模组代表工具选取：
- * 优先取本机已安装的国模工具，不足时按 DeepSeek、Kimi、MiniMax、ZCode（及后续国模）顺序补齐。
+ * 优先取本机已安装的国模工具，不足时按 DeepSeek、Kimi、MiniMax 顺序补齐。
  */
 export function selectCnRepresentativeApps(
   count: number,
@@ -159,7 +176,6 @@ export function selectCnRepresentativeApps(
 
   if (hasInstalledGrouping && installedApps) {
     const installedSet = new Set<AppId>(installedApps);
-    // 已安装工具优先（按补齐优先级或组顺序去重）
     for (const app of cnGroup.apps) {
       if (picked.length >= count) break;
       if (installedSet.has(app) && !picked.includes(app)) {
@@ -168,7 +184,7 @@ export function selectCnRepresentativeApps(
     }
   }
 
-  for (const app of CN_RING_FILL_ORDER) {
+  for (const app of CN_STACK_FALLBACK_ORDER) {
     if (picked.length >= count) break;
     if (cnSet.has(app) && !picked.includes(app)) {
       picked.push(app);
@@ -222,47 +238,41 @@ export function PoolGlyph({
 }
 
 /**
- * 侧栏分组图标：
- * - Anthropic / OpenAI / Google / xAI：上游已有公司图标
- * - 其他：通用组合图标（Boxes）
- * - 国模：支持 A（横向叠放四成，带侧栏底色描边）与 B（4 图标 / 6 图标环形，含默认尺寸与放大一档）
+ * 侧栏与应用页分组图标：
+ * - Anthropic / OpenAI / Google / xAI：上游已有公司图标，固定 18px 槽位
+ * - 其他：通用组合图标（Boxes），固定 18px 槽位
+ * - 国模：
+ *   - 展开态：三个与侧栏工具同尺寸（16px 级）的圆角底块图标横向叠放，后一个压住前一个 40%（8/20），
+ *     带与所在行底色一致的描边；仅国模这一行图标区自然加宽，其他五组位置不变。
+ *   - 窄条态（railMode）：只显示 1 个代表工具图标。
  */
 export function GroupHeaderIcon({
   groupId,
-  cnVariant,
   installedApps,
   hasInstalledGrouping,
-  cutoutBgClass = "border-sidebar bg-sidebar",
   railMode = false,
 }: {
   groupId: MituanAppGroupId;
-  cnVariant: CnGroupIconVariant;
   installedApps?: readonly AppId[];
   hasInstalledGrouping?: boolean;
-  /** 横向叠放描边与遮罩底色，跟随所在行底色（侧栏底色 / 悬停底色 / 选中底色） */
-  cutoutBgClass?: string;
   railMode?: boolean;
 }) {
   const group = MITUAN_APP_GROUPS.find((g) => g.id === groupId)!;
-  const isStackLayout = !railMode && cnVariant === "stack";
-  const isLargeRing =
-    !railMode && (cnVariant === "ring4-lg" || cnVariant === "ring6-lg");
-
-  const slotClass = railMode
+  const standardSlotClass = railMode
     ? "flex h-6 w-6 shrink-0 items-center justify-center"
-    : isStackLayout
-      ? "flex h-[18px] w-[33px] shrink-0 items-center justify-start"
-      : isLargeRing
-        ? "flex h-6 w-6 shrink-0 items-center justify-center"
-        : "flex h-[18px] w-[18px] shrink-0 items-center justify-center";
+    : "flex h-[18px] w-[18px] shrink-0 items-center justify-center";
 
   if (group.companyIcon) {
     return (
-      <span aria-hidden="true" data-group-icon={group.id} className={slotClass}>
+      <span
+        aria-hidden="true"
+        data-group-icon={group.id}
+        className={standardSlotClass}
+      >
         <ProviderIcon
           icon={group.companyIcon}
           name=""
-          size={railMode ? 17 : 15}
+          size={railMode ? 17 : 16}
           showFallback={false}
         />
       </span>
@@ -274,125 +284,83 @@ export function GroupHeaderIcon({
       <span
         aria-hidden="true"
         data-group-icon="other"
-        className={cn(slotClass, "text-fg-2")}
+        className={cn(standardSlotClass, "text-fg-2")}
       >
         <Boxes
-          className={railMode ? "h-[17px] w-[17px]" : "h-[15px] w-[15px]"}
+          className={railMode ? "h-[17px] w-[17px]" : "h-4 w-4"}
           strokeWidth={1.65}
         />
       </span>
     );
   }
 
-  // 国模组图标：方案 A（横向叠放）
-  if (cnVariant === "stack") {
-    const stackApps = selectCnRepresentativeApps(
-      3,
+  if (railMode) {
+    const [singleApp] = selectCnRepresentativeApps(
+      1,
       installedApps,
       hasInstalledGrouping,
     );
-    const discSize = railMode ? 13 : 15;
-    const iconSize = railMode ? 8.5 : 9.5;
-    const overlapPx = railMode ? 5.2 : 6; // 精确 40% 叠压（6 / 15 = 0.4）
-
     return (
       <span
         aria-hidden="true"
         data-group-icon="cn"
-        data-cn-variant="stack"
-        className={cn(slotClass, railMode && "w-[27px] justify-center")}
+        data-cn-stack-count="1"
+        className={standardSlotClass}
       >
-        <span className="inline-flex items-center">
-          {stackApps.map((app, index) => (
-            <span
-              key={app}
-              style={{
-                width: `${discSize}px`,
-                height: `${discSize}px`,
-                marginInlineStart: index === 0 ? "0px" : `-${overlapPx}px`,
-                zIndex: index + 1,
-              }}
-              className={cn(
-                "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border-[1.5px] transition-colors",
-                cutoutBgClass,
-              )}
-            >
-              <ProviderIcon
-                icon={CN_TOOL_ICON_NAME[app]}
-                name=""
-                size={iconSize}
-                showFallback={false}
-              />
-            </span>
-          ))}
-        </span>
+        <ProviderIcon
+          icon={CN_TOOL_ICON_NAME[singleApp]}
+          name=""
+          size={17}
+          showFallback={false}
+        />
       </span>
     );
   }
 
-  // 国模组图标：方案 B（环形，沿圆周等距排成一圈，中间留空）
-  const isSix = cnVariant === "ring6" || cnVariant === "ring6-lg";
-  const ringApps = isSix
-    ? (["zcode", "qoder", "dsh", "mcode", "kimi", "workbuddy"] as const)
-    : selectCnRepresentativeApps(4, installedApps, hasInstalledGrouping);
-
-  const boxSize = railMode
-    ? 22
-    : cnVariant === "ring6-lg"
-      ? 24
-      : cnVariant === "ring4-lg"
-        ? 22
-        : 18;
-  const itemSize = isSix
-    ? boxSize >= 24
-      ? 7.4
-      : boxSize >= 22
-        ? 6.6
-        : 5.3
-    : boxSize >= 22
-      ? 8.2
-      : 6.6;
-  // 沿圆周从 12 点钟方向（-90°）等距排列，中心留出清晰空洞
-  const radius = (boxSize - itemSize) / 2;
-  const startAngleDeg = -90;
+  const stackApps = selectCnRepresentativeApps(
+    3,
+    installedApps,
+    hasInstalledGrouping,
+  );
+  const tileSize = 20;
+  const overlapPx = 8; // 8 / 20 = 40% 横向叠压
 
   return (
     <span
       aria-hidden="true"
       data-group-icon="cn"
-      data-cn-variant={cnVariant}
-      className={slotClass}
+      data-cn-stack-count={stackApps.length}
+      className="inline-flex h-5 shrink-0 items-center"
     >
-      <span
-        className="relative inline-block shrink-0"
-        style={{ width: `${boxSize}px`, height: `${boxSize}px` }}
-      >
-        {ringApps.map((app, index) => {
-          const angleRad =
-            ((startAngleDeg + (360 / ringApps.length) * index) * Math.PI) / 180;
-          const cx = boxSize / 2 + radius * Math.cos(angleRad);
-          const cy = boxSize / 2 + radius * Math.sin(angleRad);
-          return (
-            <span
-              key={app}
-              className="absolute inline-flex items-center justify-center"
-              style={{
-                width: `${itemSize}px`,
-                height: `${itemSize}px`,
-                left: `${cx - itemSize / 2}px`,
-                top: `${cy - itemSize / 2}px`,
-              }}
-            >
-              <ProviderIcon
-                icon={CN_TOOL_ICON_NAME[app]}
-                name=""
-                size={itemSize}
-                showFallback={false}
-              />
-            </span>
-          );
-        })}
-      </span>
+      {stackApps.map((app, index) => {
+        const isNativeTile = CN_NATIVE_TILE_APPS.has(app);
+        return (
+          <span
+            key={app}
+            data-cn-stack-app={app}
+            style={{
+              width: `${tileSize}px`,
+              height: `${tileSize}px`,
+              marginInlineStart: index === 0 ? "0px" : `-${overlapPx}px`,
+              zIndex: index + 1,
+              boxShadow: isNativeTile
+                ? "0 0 0 1.75px var(--group-cutout-bg, var(--bg-sidebar))"
+                : "inset 0 0 0 1px hsl(var(--border)), 0 0 0 1.75px var(--group-cutout-bg, var(--bg-sidebar))",
+            }}
+            className={cn(
+              "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[5px]",
+              !isNativeTile && "bg-surface",
+            )}
+          >
+            <ProviderIcon
+              icon={CN_TOOL_ICON_NAME[app]}
+              name=""
+              size={isNativeTile ? tileSize : 15}
+              showFallback={false}
+            />
+          </span>
+        );
+      })}
     </span>
   );
 }
