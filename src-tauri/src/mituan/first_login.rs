@@ -3,7 +3,6 @@ use super::*;
 use crate::{live::engine::DeviceStore, mode::state};
 use std::{path::Path, time::Duration};
 
-const MANUAL: &str = "请到工具页核对后手动选择。";
 const UNKNOWN: &str = "无法确认原配置，未自动切换";
 const ROUTED: &str = "正在路由或聚合，已保留当前模式";
 type Check<T> = std::result::Result<T, &'static str>;
@@ -219,19 +218,16 @@ impl Report {
         }));
     }
     fn skip(&mut self, a: &AppType, why: &str) {
-        self.lines.push(format!("{}：{why}", tool(a)));
-        self.skipped
-            .entry(a.as_str().into())
-            .or_default()
-            .push_str(why);
+        // The first specific failure wins over the later generic activation result.
+        self.skipped.entry(a.as_str().into()).or_insert_with(|| {
+            self.lines.push(format!("{}：{why}", tool(a)));
+            why.to_owned()
+        });
     }
     pub(super) fn incomplete() -> Self {
         let mut report = Self::default();
         for a in TOOLS {
-            report.skip(
-                &a,
-                "自动加载未完成，请刷新号池并使用「添加或刷新」检查卡片。",
-            );
+            report.skip(&a, "自动加载中断，未能确认工具配置。");
         }
         report
     }
@@ -257,6 +253,13 @@ struct Target {
 }
 
 impl Target {
+    // A different pool's card cannot explain why this tool's default was skipped.
+    fn skip_default(&self, report: &mut Report, pool: &PoolView, has_minimax: bool, why: &str) {
+        if self.prior.is_ok() && eligible(&self.app, pool.pool_type, has_minimax) {
+            report.skip(&self.app, &format!("{} {why}", pool.title));
+        }
+    }
+
     fn activate(&self, s: &AppState, report: &mut Report) -> Check<String> {
         let a = &self.app;
         let prior = self.prior.as_ref().map_err(|e| *e)?;
@@ -321,7 +324,13 @@ fn targets(s: &AppState) -> (Vec<Target>, Report) {
         if crate::commands::tool_runs_in_wsl(app.as_str())
             || crate::commands::locate_detected_tool(app.as_str(), Duration::from_secs(3)).is_err()
         {
-            notes.skip(&app, "未检测到可用的本机命令，安装后可手动添加。");
+            notes.skip(
+                &app,
+                &format!(
+                    "未检测到本机命令，安装后可在账号页点「添加 {}」。",
+                    tool(&app)
+                ),
+            );
             continue;
         }
         apps.push(Target {
@@ -352,7 +361,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                 return false;
             }
             if let Err(reason) = &target.prior {
-                notes.skip(&target.app, &format!("{reason}。{MANUAL}"));
+                notes.skip(&target.app, &format!("{reason}。"));
                 return false;
             }
             true
@@ -388,10 +397,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                     category(&e)
                 );
                 for target in &apps {
-                    notes.skip(
-                        &target.app,
-                        &format!("{} 未取得设备令牌，请用「添加或刷新」重试。", p.title),
-                    );
+                    target.skip_default(&mut notes, p, has_minimax, "设备令牌申请失败。");
                 }
                 continue;
             }
@@ -418,9 +424,11 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                 .await
                 .is_err()
             {
-                notes.skip(
-                    app,
-                    &format!("{} 卡片未确认写入，请用「添加或刷新」检查。", pool.title),
+                target.skip_default(
+                    &mut notes,
+                    &pool,
+                    has_minimax,
+                    "卡片写入未确认，请在账号页核对后点「更新卡片」。",
                 );
             } else if eligible(app, pool.pool_type, has_minimax) {
                 target.defaults.push(candidate);
@@ -440,7 +448,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                 Ok(summary) => notes
                     .lines
                     .push(format!("{}：{summary}", tool(&target.app))),
-                Err(why) => notes.skip(&target.app, &format!("{why}。{MANUAL}")),
+                Err(why) => notes.skip(&target.app, &format!("{why}。")),
             }
         }
         record_success(&state, &notes)?;
@@ -512,11 +520,53 @@ mod tests {
         assert!(out.get("auto_setup").is_none());
         let mut r = Report::default();
         r.skip(&AppType::Claude, ROUTED);
-        r.skip(&AppType::Claude, MANUAL);
+        r.skip(&AppType::Claude, "默认号池未就绪");
         r.attach(&mut out);
         assert_eq!(out["auto_setup"]["skipped"].as_array().unwrap().len(), 1);
         assert_eq!(out["auto_setup"]["skipped"][0]["app"], "claude");
+        assert_eq!(out["auto_setup"]["skipped"][0]["reason"], ROUTED);
+        assert_eq!(out["setup"].as_array().unwrap().len(), 1);
         assert_eq!(out["auto_setup"]["restart_tools"], json!([]));
+    }
+
+    #[test]
+    fn dual_pool_outage_reports_only_the_relevant_failure_per_tool() {
+        let mut r = Report::default();
+        for (app, expected) in [
+            (AppType::Claude, "MiniMax"),
+            (AppType::Codex, "GPT"),
+            (AppType::OpenCode, "GPT"),
+        ] {
+            let t = Target {
+                app,
+                prior: Ok(("orig".into(), json!({}))),
+                defaults: vec![],
+            };
+            for gpt in [true, false] {
+                let mut pool = super::super::tests::pool(gpt);
+                pool.title = if gpt { "GPT" } else { "MiniMax" }.into();
+                t.skip_default(&mut r, &pool, true, "设备令牌申请失败。");
+            }
+            r.skip(&t.app, "默认号池未就绪，未自动切换。");
+            assert_eq!(
+                r.skipped[t.app.as_str()],
+                format!("{expected} 设备令牌申请失败。")
+            );
+        }
+        assert_eq!(r.lines.len(), 3);
+        let guarded = Target {
+            app: AppType::Codex,
+            prior: Err(ROUTED),
+            defaults: vec![],
+        };
+        let mut blocked = Report::default();
+        guarded.skip_default(
+            &mut blocked,
+            &super::super::tests::pool(true),
+            true,
+            "设备令牌申请失败。",
+        );
+        assert!(blocked.skipped.is_empty());
     }
 
     #[test]

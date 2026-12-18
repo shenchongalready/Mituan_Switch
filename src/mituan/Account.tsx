@@ -354,6 +354,8 @@ export function Account({
               manual={autoSetupState.manual}
               report={autoSetupState.report}
               fallbackLines={autoSetupState.fallbackLines}
+              busy={busy}
+              onRetry={() => void applyDefaults()}
               error={confirmOpen ? null : error}
               onContinue={() => setAutoSetupState(null)}
             />

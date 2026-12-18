@@ -754,3 +754,75 @@ it("keeps raw quota when a field required for conversion is missing", () => {
     expect(formatSummaryQuotaWithUnit(120000, config)).toBe("120,000 额度单位");
   }
 });
+
+it("shows a notice when no tool was activated and retries only via protected defaults", async () => {
+  let finish!: (value: unknown) => void;
+  const retry = new Promise((resolve) => {
+    finish = resolve;
+  });
+  mock
+    .mockResolvedValueOnce({ state: "signed_out" })
+    .mockResolvedValueOnce({
+      state: "signed_in",
+      username: "test",
+      auto_setup: {
+        enabled: [],
+        skipped: [{ app: "claude", reason: "MiniMax 设备令牌申请失败。" }],
+      },
+    })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce([sample])
+    .mockImplementationOnce(() => retry)
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce([sample]);
+  mount();
+  fireEvent.change(await screen.findByLabelText("账号"), {
+    target: { value: "test" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "fixture" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+  const heading = await screen.findByRole("heading", {
+    name: "已登录，工具还没有接入",
+  });
+  expect(
+    heading.closest("section")?.querySelector(".text-warning-text"),
+  ).toBeTruthy();
+  expect(
+    heading.closest("section")?.querySelector(".text-success-text"),
+  ).toBeNull();
+  expect(screen.getAllByText("MiniMax 设备令牌申请失败。")).toHaveLength(1);
+  const button = screen.getByRole("button", { name: "重试启用默认配置" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(mock.mock.calls).toHaveLength(5);
+  expect(mock.mock.calls[4]).toEqual([
+    "mituan_account",
+    { action: "apply_defaults", args: {} },
+  ]);
+  await act(async () => {
+    finish({
+      auto_setup: {
+        enabled: [
+          {
+            app: "claude",
+            pool_title: "MiniMax",
+            model: "MiniMax-M4",
+            plan_id: "27",
+            restart_required: true,
+          },
+        ],
+        skipped: [],
+      },
+    });
+  });
+  expect(await screen.findByText("默认配置结果")).toBeTruthy();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "请完全退出并重启 Claude Code",
+  );
+  expect(screen.queryByText("MiniMax 设备令牌申请失败。")).toBeNull();
+  expect(screen.queryByRole("button", { name: "重试启用默认配置" })).toBeNull();
+});

@@ -1,4 +1,4 @@
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Info, Loader2 } from "lucide-react";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
 import {
   SettingsBlock,
@@ -19,6 +19,8 @@ interface AutoSetupResultViewProps {
   report?: AutoSetupReport | null;
   fallbackLines?: string[];
   error?: FriendlyError | null;
+  busy: boolean;
+  onRetry: () => void;
   onContinue: () => void;
 }
 
@@ -80,9 +82,14 @@ export function AutoSetupResultView({
   report,
   fallbackLines,
   error,
+  busy,
+  onRetry,
   onContinue,
 }: AutoSetupResultViewProps) {
   const groupedEnabled = report ? groupEnabledByTool(report.enabled) : [];
+  const noneEnabled = !!report && groupedEnabled.length === 0;
+  const canRetry = noneEnabled || !!report?.skipped?.length;
+  const StatusIcon = noneEnabled ? Info : CheckCircle2;
   const derivedRestartTools: MituanToolId[] = report
     ? report.restart_tools
       ? Array.from(new Set(report.restart_tools))
@@ -108,25 +115,50 @@ export function AutoSetupResultView({
           <div className="flex items-start gap-3.5">
             <span
               aria-hidden="true"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-panel bg-success-soft text-success-text"
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-panel ${
+                noneEnabled
+                  ? "bg-warning-soft text-warning-text"
+                  : "bg-success-soft text-success-text"
+              }`}
             >
-              <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} />
+              <StatusIcon className="h-5 w-5" strokeWidth={1.75} />
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="m-0 text-title text-fg-1">
                 {manual
                   ? "默认配置结果"
-                  : report && groupedEnabled.length === 0
-                    ? "登录成功，未自动切换工具"
+                  : noneEnabled
+                    ? "已登录，工具还没有接入"
                     : "登录成功，已完成首次自动加载"}
               </h2>
               <p className="mt-1 text-body text-fg-2">
-                {username ? `账号 ${username} 已登录。` : "账号已登录。"}
-                {report && !groupedEnabled.length
-                  ? "请查看下方原因，处理后可在账号页点击「启用默认配置」。"
-                  : "下方列出已启用的号池、原配置和重启说明。"}
+                {noneEnabled ? (
+                  "请先查看下方原因，处理后可以直接重试。"
+                ) : (
+                  <>
+                    {username ? `账号 ${username} 已登录。` : "账号已登录。"}
+                    下方列出已启用的号池、原配置和重启说明。
+                  </>
+                )}
               </p>
             </div>
+            {canRetry && (
+              <Button
+                type="button"
+                variant={noneEnabled ? "solid" : "neutral"}
+                size="regular"
+                disabled={busy}
+                onClick={onRetry}
+              >
+                {busy && (
+                  <Loader2
+                    aria-hidden="true"
+                    className="h-4 w-4 animate-spin"
+                  />
+                )}
+                重试启用默认配置
+              </Button>
+            )}
           </div>
         </section>
 
@@ -256,8 +288,9 @@ export function AutoSetupResultView({
       <div className="flex justify-end">
         <Button
           type="button"
-          variant="solid"
+          variant={noneEnabled ? "neutral" : "solid"}
           size="regular"
+          disabled={busy}
           onClick={onContinue}
         >
           完成，进入米团账号
