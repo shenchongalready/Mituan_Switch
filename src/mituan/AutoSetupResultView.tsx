@@ -10,7 +10,13 @@ import { AppGlyph } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { FriendlyError } from "./errors";
-import { needsModelChoice, toolNames, type MituanToolId } from "./policy";
+import {
+  nextStep,
+  connectionLabel,
+  needsModelChoice,
+  toolNames,
+  type MituanToolId,
+} from "./policy";
 import type { AutoSetupReport, AutoSetupToolItem } from "./types";
 
 interface AutoSetupResultViewProps {
@@ -58,6 +64,8 @@ function formatOriginalCardSummary(group: GroupedToolItems): string {
   }
   if (needsModelChoice(group.app)) {
     const first = group.items[0];
+    if (["dsh", "kimi", "workbuddy"].includes(group.app))
+      return `${nextStep(group.app, first.pool_type ?? "")}${first.model ? "推荐 " + first.model + "。" : ""}`;
     return `原有默认选择不变。请在工具内选择 ${first.pool_type === "gpt" ? "GPT" : "MiniMax"} 池的 ${first.model}。`;
   }
   if (group.app === "opencode") {
@@ -98,6 +106,7 @@ export function AutoSetupResultView({
   onContinue,
 }: AutoSetupResultViewProps) {
   const groupedEnabled = report ? groupEnabledByTool(report.enabled) : [];
+  const prepared = groupEnabledByTool(report?.prepared ?? []);
   const noneEnabled = !!report && groupedEnabled.length === 0;
   const canRetry = report?.skipped?.some((item) => item.retryable !== false);
   const StatusIcon = noneEnabled ? Info : CheckCircle2;
@@ -139,7 +148,9 @@ export function AutoSetupResultView({
                 {manual
                   ? "默认配置结果"
                   : noneEnabled
-                    ? "已登录，工具还没有接入"
+                    ? prepared.length
+                      ? "已登录，卡片已准备好"
+                      : "已登录，工具还没有接入"
                     : "登录成功，已完成首次自动加载"}
               </h2>
               <p className="mt-1 text-body text-fg-2">
@@ -212,7 +223,11 @@ export function AutoSetupResultView({
 
                       <div className="grid gap-2 rounded-control bg-subtle px-3 py-2.5 text-caption sm:grid-cols-2">
                         <div className="min-w-0 space-y-1">
-                          <div className="text-fg-3">启用的号池与默认模型</div>
+                          <div className="text-fg-3">
+                            {needsModelChoice(group.app)
+                              ? "可选号池与推荐模型"
+                              : "启用的号池与默认模型"}
+                          </div>
                           <div className="space-y-1 font-medium text-fg-1">
                             {group.items.map((item, idx) => {
                               const poolLabel =
@@ -262,6 +277,38 @@ export function AutoSetupResultView({
               </SettingsBlock>
             )}
 
+            {prepared.length > 0 && (
+              <SettingsBlock title="已生成卡片，尚未切换">
+                <SettingsCard>
+                  {prepared.map((group) => (
+                    <div key={group.app} className="space-y-2 px-4 py-3">
+                      <div className="flex items-center gap-2 text-body font-medium text-fg-1">
+                        <AppGlyph
+                          app={group.app}
+                          size={18}
+                          badgeClassName="bg-surface"
+                        />
+                        {toolNames[group.app]}
+                      </div>
+                      {group.items.map((item, i) => (
+                        <div
+                          className="ml-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption"
+                          key={item.plan_id ?? i}
+                        >
+                          <span className="font-medium text-fg-1">
+                            {item.pool_title} ·{" "}
+                            {connectionLabel(group.app, item.pool_type ?? "")}
+                          </span>
+                          <span className="text-fg-2">
+                            {nextStep(group.app, item.pool_type ?? "")}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </SettingsCard>
+              </SettingsBlock>
+            )}
             {report.skipped && report.skipped.length > 0 && (
               <SettingsBlock title="未自动切换的工具">
                 <SettingsCard>

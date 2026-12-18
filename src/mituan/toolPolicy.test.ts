@@ -26,16 +26,31 @@ describe("visible tools are independent of Mituan device cards", () => {
     );
   });
 
-  it("never offers a managed connection for a display-only tool", () => {
-    expect(tools).toEqual([
-      "claude",
-      "codex",
-      "opencode",
+  it("restricts each tool to its supported transports", () => {
+    expect(tools).toEqual(displayTools);
+    for (const kind of ["claude", "gpt"]) {
+      expect(canConnect("claude-desktop", kind, "direct")).toBe(false);
+      expect(canConnect("grokbuild", kind, "stack")).toBe(false);
+      expect(canConnect("grokbuild", kind, "route")).toBe(kind === "claude");
+      expect(canConnect("grokbuild", kind, "direct")).toBe(kind === "gpt");
+      for (const mode of ["direct", "route", "stack"]) {
+        expect(canConnect("claude-desktop", kind, mode)).toBe(
+          mode !== "direct",
+        );
+        expect(canConnect("gemini", kind, mode)).toBe(
+          kind === "gpt" && mode === "direct",
+        );
+      }
+    }
+    for (const app of [
       "qoder",
       "mcode",
       "zcode",
-    ]);
-    for (const app of ["qoder", "mcode", "zcode"])
+      "dsh",
+      "kimi",
+      "workbuddy",
+      "agy",
+    ])
       for (const kind of ["gpt", "claude"]) {
         expect(canConnect(app, kind, "direct")).toBe(true);
         for (const mode of ["route", "stack"])

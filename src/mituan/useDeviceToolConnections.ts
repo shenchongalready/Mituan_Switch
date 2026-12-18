@@ -4,7 +4,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
 import { providersQueryOptions } from "@/lib/query/queries";
-import type { AppModeView, ProxyStack } from "@/types/proxy";
+
 import {
   tools,
   canConnect,
@@ -13,6 +13,14 @@ import {
 } from "./policy";
 import type { Pool, ToolConnectionInfo } from "./types";
 
+const modeTools = [
+  "claude",
+  "codex",
+  "claude-desktop",
+  "gemini",
+  "agy",
+  "grokbuild",
+] as const;
 function hasTauriRuntime(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -38,7 +46,7 @@ export function useDeviceToolConnections(
   });
 
   const modeQueries = useQueries({
-    queries: (["claude", "codex"] as const).map((app) => ({
+    queries: modeTools.map((app) => ({
       queryKey: ["providers", app, "mode"] as const,
       queryFn: () => proxyApi.getAppMode(app),
       staleTime: 30_000,
@@ -46,22 +54,17 @@ export function useDeviceToolConnections(
     })),
   });
 
-  const claudeMode = modeQueries[0]?.data;
-  const codexMode = modeQueries[1]?.data;
-
   const stackQueries = useQueries({
-    queries: [
-      {
-        queryKey: ["providers", "claude", "stack"] as const,
-        queryFn: () => proxyApi.getProxyStack("claude"),
-        enabled: fetchEnabled && claudeMode?.mode === "stack",
-      },
-      {
-        queryKey: ["providers", "codex", "stack"] as const,
-        queryFn: () => proxyApi.getProxyStack("codex"),
-        enabled: fetchEnabled && codexMode?.mode === "stack",
-      },
-    ],
+    queries: modeTools.map((app, i) => ({
+      queryKey: ["providers", app, "stack"] as const,
+      queryFn: () => proxyApi.getProxyStack(app),
+      enabled: fetchEnabled && modeQueries[i]?.data?.mode === "stack",
+    })),
+  });
+  const { data: workModels } = useQuery({
+    queryKey: ["providers", "workbuddy", "owners"] as const,
+    queryFn: () => providersApi.getWorkBuddyModelOwners(),
+    enabled: fetchEnabled,
   });
 
   const { data: opencodeLiveIds } = useQuery({
@@ -71,9 +74,6 @@ export function useDeviceToolConnections(
   });
 
   const { data: zcodeLiveIds } = useZcodeLiveProviderIds(fetchEnabled);
-  const claudeStack = stackQueries[0]?.data;
-  const codexStack = stackQueries[1]?.data;
-
   return useCallback(
     (pool: Pool, app: MituanToolId): ToolConnectionInfo => {
       const directSupported = canConnect(app, pool.pool_type, "direct");
@@ -89,13 +89,18 @@ export function useDeviceToolConnections(
       );
       const provisionedKey = `${planId}:${app}`;
 
-      if (app !== "claude" && app !== "codex") {
-        const ids = app === "opencode" ? opencodeLiveIds : zcodeLiveIds;
+      const modeIndex = modeTools.findIndex((id) => id === app);
+      if (modeIndex === -1) {
         const active =
           matchingId &&
-          (app === "mcode" || app === "qoder"
-            ? providersRecord[matchingId]?.meta?.liveConfigManaged === true
-            : Array.isArray(ids) && ids.includes(matchingId));
+          (app === "opencode"
+            ? opencodeLiveIds?.includes(matchingId)
+            : app === "zcode"
+              ? zcodeLiveIds?.includes(matchingId)
+              : app === "workbuddy"
+                ? workModels?.some((model) => model.owner === matchingId)
+                : providersRecord[matchingId]?.meta?.liveConfigManaged ===
+                  true);
         if (active) {
           return {
             kind: "active_additive",
@@ -113,16 +118,7 @@ export function useDeviceToolConnections(
         return { kind: "not_added", directSupported };
       }
 
-      const modeMap: Record<"claude" | "codex", AppModeView | undefined> = {
-        claude: claudeMode,
-        codex: codexMode,
-      };
-      const stackMap: Record<"claude" | "codex", ProxyStack | undefined> = {
-        claude: claudeStack,
-        codex: codexStack,
-      };
-
-      const modeView = modeMap[app];
+      const modeView = modeQueries[modeIndex]?.data;
       const currentId = data?.currentProviderId ?? "";
 
       if (matchingId) {
@@ -130,7 +126,7 @@ export function useDeviceToolConnections(
           const inStack =
             modeView.routeProviderId === matchingId ||
             Boolean(
-              stackMap[app]?.members?.some(
+              stackQueries[modeIndex]?.data?.members?.some(
                 (member) => member.providerId === matchingId,
               ),
             );
@@ -151,7 +147,7 @@ export function useDeviceToolConnections(
           }
         } else {
           const activeDirectId = modeView?.directProviderId ?? currentId;
-          if (activeDirectId === matchingId) {
+          if (directSupported && activeDirectId === matchingId) {
             return {
               kind: "active_direct",
               cardId: matchingId,
@@ -174,14 +170,12 @@ export function useDeviceToolConnections(
       return { kind: "not_added", directSupported };
     },
     [
-      claudeMode,
+      modeQueries,
+      stackQueries,
       providerQueries,
-      claudeStack,
-      codexMode,
+      workModels,
       zcodeLiveIds,
-      codexStack,
       opencodeLiveIds,
-
       sessionProvisioned,
     ],
   );

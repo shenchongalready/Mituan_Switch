@@ -116,7 +116,7 @@ it("limits navigation and installation to approved tools even with saved order",
   expect(resolveRequestLogColumns({ cost: true })).not.toContain("cost");
 });
 
-it("allows five direct combinations and restricts proxy modes to two tools", () => {
+it("preserves the original three policies and adds Gemini GPT", () => {
   for (const kind of ["gpt", "claude"])
     for (const app of ["codex", "claude", "opencode"]) {
       expect(canConnect(app, kind, "direct")).toBe(
@@ -125,7 +125,7 @@ it("allows five direct combinations and restricts proxy modes to two tools", () 
       for (const mode of ["route", "stack"])
         expect(canConnect(app, kind, mode)).toBe(app !== "opencode");
     }
-  expect(canConnect("gemini", "gpt", "direct")).toBe(false);
+  expect(canConnect("gemini", "gpt", "direct")).toBe(true);
   expect(
     matchesPoolCardId("mituan-device-4-codex-gpt-17", "codex", "gpt", "17"),
   ).toBe(true);
@@ -1447,4 +1447,56 @@ it("explains provider conflicts without suggesting an immediate retry", async ()
   fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
   expect(await screen.findByText(reason)).toBeTruthy();
   expect(screen.queryByText(/重试/)).toBeNull();
+});
+
+it("keeps prepared-only cards out of active and restart summaries", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_out" })
+    .mockResolvedValueOnce({
+      state: "signed_in",
+      username: "test",
+      auto_setup: {
+        enabled: [],
+        prepared: [
+          {
+            app: "grokbuild",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            restart_required: false,
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce([sample]);
+  mount();
+  fireEvent.change(await screen.findByLabelText("账号"), {
+    target: { value: "test" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "fixture" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+  expect(await screen.findByText("已生成卡片，尚未切换")).toBeTruthy();
+  expect(screen.getByText("MiniMax · 仅路由")).toBeTruthy();
+  expect(screen.queryByText("已自动启用的工具")).toBeNull();
+  expect(screen.queryByText(/请完全退出并重启/)).toBeNull();
+});
+it("names WorkBuddy conflicts using only an index in the displayed allowlist", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "test" })
+    .mockResolvedValueOnce([sample])
+    .mockRejectedValueOnce({
+      code: "WORK_BUDDY_MODEL_CONFLICT",
+      index: 0,
+      message: "untrusted",
+    });
+  mount();
+  fireEvent.click(
+    await screen.findByRole("button", { name: /添加 WorkBuddy/ }),
+  );
+  expect(
+    await screen.findByText("WorkBuddy 已有同名模型「MiniMax-M4」"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/untrusted/)).toBeNull();
 });

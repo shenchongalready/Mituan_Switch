@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
-import { PoolGlyph } from "./appGroups";
+import { PoolGlyph, MITUAN_APP_GROUPS } from "./appGroups";
 import {
   formatSummaryQuota,
   formatSummaryQuotaWithUnit,
@@ -29,7 +29,13 @@ import {
   resolvePoolUnavailableHint,
   type FriendlyError,
 } from "./errors";
-import { toolNames, tools, type MituanToolId } from "./policy";
+import {
+  toolNames,
+  tools,
+  connectionLabel,
+  nextStep,
+  type MituanToolId,
+} from "./policy";
 import type { Pool, ToolConnectionInfo } from "./types";
 
 interface AccountSignedInViewProps {
@@ -128,7 +134,7 @@ export function AccountSignedInView({
                 )}
               </span>
             }
-            description="本机设备令牌由客户端统一管理；退出账号时会自动切回你原有的配置卡片。"
+            description="退出账号时会移除米团卡片并恢复原配置，默认停用本机设备令牌。"
             control={
               <Button
                 type="button"
@@ -143,7 +149,7 @@ export function AccountSignedInView({
           />
           <SettingsRow
             label="工具默认配置"
-            description="Codex 直连 GPT，Claude Code 优先直连 MiniMax，没有该池时使用 GPT。OpenCode 追加可用卡片。Qoder CLI、MiniMax Code 和 ZCode 追加两池中可用的卡片，请在工具内选模型。保留路由、聚合和无法确认的配置。"
+            description="Codex 直连 GPT。Claude Code 优先直连 MiniMax，无权限时用 GPT。Claude Desktop、Gemini、Antigravity 和 Grok Build 只生成卡片。其余工具追加可用模型，请在工具内选择。路由和聚合需手动开启。"
             control={
               <Button
                 type="button"
@@ -305,125 +311,167 @@ export function AccountSignedInView({
                         <span className="font-medium">
                           这台电脑上的工具接入
                         </span>
-                        <span className="text-fg-3">
-                          生成卡片后可在对应工具页选择连接模式
-                        </span>
+                        <span className="text-fg-3">路由和聚合需手动开启</span>
                       </div>
-                      {tools.map((app) => {
-                        const conn = resolveConnection(pool, app);
-                        const chip = connectionChip(conn);
-                        const rowKey = `${pool.plan_id}:${app}`;
-                        const isRowBusy = busyToolKey === rowKey;
-                        const isConnected = conn.kind !== "not_added";
-                        const isActiveNow = conn.kind.startsWith("active_");
-
-                        return (
-                          <div
-                            key={app}
-                            className="flex min-h-[44px] flex-wrap items-center justify-between gap-3 px-4 py-2.5"
-                          >
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                              <AppGlyph
-                                app={app}
-                                size={16}
-                                badgeClassName="bg-surface"
-                              />
-                              <span className="text-body font-medium text-fg-1">
-                                {toolNames[app]}
-                              </span>
-                              {chip ? (
-                                <CardChipBadge chip={chip} />
-                              ) : (
-                                <span className="text-caption text-fg-3">
-                                  未接入
-                                </span>
-                              )}
-                              {!conn.directSupported && (
-                                <CardChipBadge
-                                  chip={{
-                                    key: "route-only",
-                                    label: "仅路由或聚合",
-                                    tone: "route",
-                                  }}
-                                />
-                              )}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-2">
-                              {isConnected ? (
-                                <>
-                                  {!isActiveNow && (
-                                    <Button
-                                      type="button"
-                                      variant="neutral"
-                                      size="compact"
-                                      disabled={busy}
-                                      onClick={() => onOpenTool(app)}
+                      {MITUAN_APP_GROUPS.map((group) => (
+                        <section key={group.id} aria-label={group.label}>
+                          <h4 className="bg-subtle/50 px-4 py-1.5 text-caption font-semibold text-fg-2">
+                            {group.label}
+                          </h4>
+                          <div className="divide-y divide-border">
+                            {group.apps
+                              .filter((app): app is MituanToolId =>
+                                tools.some((id) => id === app),
+                              )
+                              .map((app) => {
+                                const label = connectionLabel(
+                                  app,
+                                  pool.pool_type,
+                                );
+                                if (!label)
+                                  return (
+                                    <div
+                                      key={app}
+                                      className="flex items-center gap-2 px-4 py-3 text-body text-fg-2"
                                     >
-                                      <span>
-                                        前往工具页启用
-                                        <span className="sr-only">
-                                          {" "}
-                                          {toolNames[app]}
-                                        </span>
-                                      </span>
-                                      <ArrowUpRight className="h-3.5 w-3.5" />
-                                    </Button>
-                                  )}
-                                  <HoverTip
-                                    content={`重新同步 ${toolNames[app]} 的米团卡片与模型列表`}
-                                  >
-                                    <Button
-                                      type="button"
-                                      variant="quiet"
-                                      size="compact"
-                                      className="px-2 text-caption text-fg-2"
-                                      disabled={busy}
-                                      onClick={() => onProvision(pool, app)}
-                                    >
-                                      <RefreshCw
-                                        className={cn(
-                                          "h-3.5 w-3.5",
-                                          isRowBusy && "animate-spin",
-                                        )}
+                                      <AppGlyph
+                                        app={app}
+                                        size={16}
+                                        badgeClassName="bg-surface"
                                       />
-                                      <span>
-                                        更新卡片
-                                        <span className="sr-only">
-                                          {" "}
+                                      {toolNames[app]}
+                                      <span className="text-caption text-fg-3">
+                                        网关暂不支持
+                                      </span>
+                                    </div>
+                                  );
+
+                                const conn = resolveConnection(pool, app);
+                                const chip = connectionChip(conn);
+                                const rowKey = `${pool.plan_id}:${app}`;
+                                const isRowBusy = busyToolKey === rowKey;
+                                const isConnected = conn.kind !== "not_added";
+                                const isActiveNow =
+                                  conn.kind.startsWith("active_");
+
+                                return (
+                                  <div
+                                    key={app}
+                                    className="flex min-h-[44px] flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <AppGlyph
+                                          app={app}
+                                          size={16}
+                                          badgeClassName="bg-surface"
+                                        />
+                                        <span className="text-body font-medium text-fg-1">
                                           {toolNames[app]}
                                         </span>
-                                      </span>
-                                    </Button>
-                                  </HoverTip>
-                                </>
-                              ) : (
-                                <Button
-                                  type="button"
-                                  variant="neutral"
-                                  size="compact"
-                                  disabled={busy}
-                                  onClick={() => onProvision(pool, app)}
-                                >
-                                  {isRowBusy ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                  ) : (
-                                    <Plus className="h-3.5 w-3.5" />
-                                  )}
-                                  <span>
-                                    添加 {toolNames[app]}
-                                    {!conn.directSupported && (
-                                      <span className="sr-only">
-                                        （仅路由或聚合）
-                                      </span>
-                                    )}
-                                  </span>
-                                </Button>
-                              )}
-                            </div>
+                                        {chip ? (
+                                          <CardChipBadge chip={chip} />
+                                        ) : (
+                                          <span className="text-caption text-fg-3">
+                                            未接入
+                                          </span>
+                                        )}
+                                        <span
+                                          className={cn(
+                                            "text-caption",
+                                            conn.directSupported
+                                              ? "text-fg-3"
+                                              : "font-medium text-fg-2",
+                                          )}
+                                        >
+                                          {label}
+                                        </span>
+                                      </div>
+                                      <p className="ml-6 mt-1 text-caption text-fg-2">
+                                        {nextStep(app, pool.pool_type)}
+                                      </p>
+                                    </div>
+
+                                    <div className="flex shrink-0 items-center gap-2">
+                                      {isConnected ? (
+                                        <>
+                                          {!isActiveNow && (
+                                            <Button
+                                              type="button"
+                                              variant="neutral"
+                                              size="compact"
+                                              disabled={busy}
+                                              onClick={() => onOpenTool(app)}
+                                            >
+                                              <span>
+                                                前往工具页启用
+                                                <span className="sr-only">
+                                                  {" "}
+                                                  {toolNames[app]}
+                                                </span>
+                                              </span>
+                                              <ArrowUpRight className="h-3.5 w-3.5" />
+                                            </Button>
+                                          )}
+                                          <HoverTip
+                                            content={`重新同步 ${toolNames[app]} 的米团卡片与模型列表`}
+                                          >
+                                            <Button
+                                              type="button"
+                                              variant="quiet"
+                                              size="compact"
+                                              className="px-2 text-caption text-fg-2"
+                                              disabled={busy}
+                                              onClick={() =>
+                                                onProvision(pool, app)
+                                              }
+                                            >
+                                              <RefreshCw
+                                                className={cn(
+                                                  "h-3.5 w-3.5",
+                                                  isRowBusy && "animate-spin",
+                                                )}
+                                              />
+                                              <span>
+                                                更新卡片
+                                                <span className="sr-only">
+                                                  {" "}
+                                                  {toolNames[app]}
+                                                </span>
+                                              </span>
+                                            </Button>
+                                          </HoverTip>
+                                        </>
+                                      ) : (
+                                        <Button
+                                          type="button"
+                                          variant="neutral"
+                                          size="compact"
+                                          disabled={busy}
+                                          onClick={() => onProvision(pool, app)}
+                                        >
+                                          {isRowBusy ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                          ) : (
+                                            <Plus className="h-3.5 w-3.5" />
+                                          )}
+                                          <span>
+                                            添加 {toolNames[app]}
+                                            {!conn.directSupported && (
+                                              <span className="sr-only">
+                                                （{label}）
+                                              </span>
+                                            )}
+                                          </span>
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
                           </div>
-                        );
-                      })}
+                        </section>
+                      ))}
                     </div>
                   ) : (
                     <div className="bg-subtle px-4 py-2.5 text-caption text-fg-2">

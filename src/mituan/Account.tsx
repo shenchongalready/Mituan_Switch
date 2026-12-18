@@ -228,11 +228,32 @@ export function Account({
     const rowKey = `${planId}:${app}`;
     setBusyToolKey(rowKey);
     void runTask("add", async () => {
-      await call("add", {
-        plan: planId,
-        app,
-        models: pool.allowed_models,
-      });
+      try {
+        await call("add", {
+          plan: planId,
+          app,
+          models: pool.allowed_models,
+        });
+      } catch (error) {
+        if (
+          app === "workbuddy" &&
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "WORK_BUDDY_MODEL_CONFLICT" &&
+          "index" in error &&
+          typeof error.index === "number" &&
+          Number.isInteger(error.index) &&
+          pool.allowed_models[error.index]
+        ) {
+          setError({
+            title: `WorkBuddy 已有同名模型「${pool.allowed_models[error.index]}」`,
+            detail: "请先在工具内核对同名模型。原配置已保留。",
+          });
+          return;
+        }
+        throw error;
+      }
       setSessionProvisioned((prev) => {
         const next = new Set(prev);
         next.add(rowKey);

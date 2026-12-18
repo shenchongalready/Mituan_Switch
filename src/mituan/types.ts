@@ -82,6 +82,7 @@ export interface AutoSetupSkippedItem {
 export interface AutoSetupReport {
   /** 本次登录后已自动启用号池的工具明细 */
   enabled: AutoSetupToolItem[];
+  prepared?: AutoSetupToolItem[];
   /** 未自动启用的工具及原因（可选，如未安装或仅支持路由模式） */
   skipped?: AutoSetupSkippedItem[];
   /** 需要重启才能生效的工具 ID 列表（可选；省略时由 enabled[].restart_required 推导） */

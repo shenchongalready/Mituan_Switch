@@ -338,7 +338,7 @@ describe("Mituan six-group sidebar navigation", () => {
   });
 });
 
-describe("Pool icons, 6-tool card provisioning rows, and login-gate background toast suppression", () => {
+describe("Pool icons, 13-tool card provisioning rows, and login-gate background toast suppression", () => {
   const samplePools = [
     {
       plan_id: "17",
@@ -362,7 +362,7 @@ describe("Pool icons, 6-tool card provisioning rows, and login-gate background t
     },
   ];
 
-  it("shows OpenAI icon for GPT pools, MiniMax icon for MiniMax pools, and lists only the 6 card-capable tools on Account page", () => {
+  it("shows OpenAI icon for GPT pools, MiniMax icon for MiniMax pools, and groups all supported tools on Account page", () => {
     expect(poolIconName("gpt")).toBe("openai");
     expect(poolIconName("claude")).toBe("minimax");
 
@@ -391,7 +391,7 @@ describe("Pool icons, 6-tool card provisioning rows, and login-gate background t
     expect(container.querySelector('[data-pool-icon="openai"]')).toBeTruthy();
     expect(container.querySelector('[data-pool-icon="minimax"]')).toBeTruthy();
 
-    // 两池各列出六个发卡工具，其余七款不显示添加按钮
+    // 两池均按侧栏分组，Gemini 只在 GPT 池有按钮
     expect(
       screen.getAllByRole("button", { name: /添加 Claude Code/ }),
     ).toHaveLength(2);
@@ -406,21 +406,23 @@ describe("Pool icons, 6-tool card provisioning rows, and login-gate background t
         screen.getAllByRole("button", { name: new RegExp("添加 " + name) }),
       ).toHaveLength(2);
     }
-    for (const nonCardName of [
+    for (const name of [
       "Claude Desktop",
-      "Gemini",
       "Antigravity",
       "Grok Build",
-      "DeepSeek",
-      "Kimi",
+      "DeepSeek Harness",
+      "Kimi Code",
       "WorkBuddy",
     ]) {
       expect(
-        screen.queryByRole("button", {
-          name: new RegExp(`添加.*${nonCardName}`),
-        }),
-      ).toBeNull();
+        screen.getAllByRole("button", { name: new RegExp("添加 " + name) }),
+      ).toHaveLength(2);
     }
+    expect(screen.getAllByRole("button", { name: /添加 Gemini/ })).toHaveLength(
+      1,
+    );
+    expect(screen.getByText("网关暂不支持")).toBeTruthy();
+    expect(screen.getAllByRole("region", { name: "国模" })).toHaveLength(2);
     unmount();
 
     const ledgerRender = render(

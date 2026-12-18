@@ -15,17 +15,10 @@ export const displayTools = [
   "qoder",
 ] as const;
 
-// Account actions and card IDs use only this subset, even when more tools are installed.
-export const tools = [
-  "claude",
-  "codex",
-  "opencode",
-  "qoder",
-  "mcode",
-  "zcode",
-] as const;
+// Visibility and device policy are independent, even while their sets coincide.
+export const tools = [...displayTools] as const;
 export const needsModelChoice = (app: MituanToolId) =>
-  app === "qoder" || app === "mcode" || app === "zcode";
+  ["qoder", "mcode", "zcode", "kimi", "workbuddy", "dsh"].includes(app);
 export type MituanToolId = (typeof tools)[number];
 export const upstreamExtras = false;
 
@@ -47,13 +40,55 @@ export function supported(id: string) {
 export function canConnect(app: string, kind: string, mode: string) {
   if (!tools.some((tool) => tool === app) || !["gpt", "claude"].includes(kind))
     return false;
+  if (app === "claude-desktop") return mode === "route" || mode === "stack";
+  if (app === "grokbuild")
+    return mode === (kind === "gpt" ? "direct" : "route");
+  if (app === "gemini") return mode === "direct" && kind === "gpt";
   if (mode === "direct") return app !== "codex" || kind === "gpt";
   return (
     (app === "claude" || app === "codex") && ["route", "stack"].includes(mode)
   );
 }
+export function connectionLabel(app: MituanToolId, kind: string) {
+  if (canConnect(app, kind, "direct"))
+    return canConnect(app, kind, "route") ? "直连 / 路由 / 聚合" : "直连";
+  if (canConnect(app, kind, "route"))
+    return canConnect(app, kind, "stack") ? "仅路由或聚合" : "仅路由";
+  return null;
+}
+export function nextStep(app: MituanToolId, kind: string) {
+  switch (app) {
+    case "claude-desktop":
+      return "在工具页手动开启路由或聚合，重开后选择模型别名。";
+    case "gemini":
+      return "在工具页切到 GPT 卡片，再重开 Gemini。";
+    case "agy":
+      return "先在工具页切换卡片，再重开并选择网关模型。";
+    case "grokbuild":
+      return kind === "gpt"
+        ? "在工具页切到 GPT 卡片，再重开 Grok Build。"
+        : "在工具页手动开启路由并选择 MiniMax，再重开工具。";
+    case "dsh":
+      return "在工具内选择米团供应商和对应模型。";
+    case "kimi":
+      return "在工具内选择米团模型，无需更改默认模型。";
+    case "workbuddy":
+      return "在模型列表中按名称选择米团模型。";
+    default:
+      return needsModelChoice(app) || app === "opencode"
+        ? "在工具内选择米团模型。"
+        : "切换卡片后重开工具。";
+  }
+}
 export const toolNames = {
   claude: "Claude Code",
+  "claude-desktop": "Claude Desktop",
+  gemini: "Gemini",
+  agy: "Antigravity",
+  grokbuild: "Grok Build",
+  dsh: "DeepSeek Harness",
+  kimi: "Kimi Code",
+  workbuddy: "WorkBuddy",
   codex: "Codex",
   opencode: "OpenCode",
   qoder: "Qoder CLI",
@@ -65,7 +100,10 @@ import type { CardPresentation } from "@/components/providers/presentation";
 
 export const managed = (id: string) => id.startsWith("mituan-device-");
 export const routeOnly = (id: string) =>
-  managed(id) && id.includes("-codex-claude-");
+  managed(id) &&
+  ["-codex-claude-", "-claude-desktop-", "-grokbuild-claude-"].some((key) =>
+    id.includes(key),
+  );
 
 export function matchesPoolCardId(
   providerId: string,
