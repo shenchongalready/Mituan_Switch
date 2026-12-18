@@ -47,6 +47,7 @@ mod macos_tray_window;
 mod mcode_config;
 mod mcp;
 pub mod mode;
+mod mituan; // MITUAN: isolated desktop integration
 mod model_capabilities;
 mod omp_config;
 mod openclaw_config;
@@ -324,7 +325,7 @@ fn handle_deeplink_url(
     focus_main_window: bool,
     source: &str,
 ) -> bool {
-    if !url_str.starts_with("ccswitch://") {
+    if !url_str.starts_with("mituanswitch://") { // MITUAN
         return false;
     }
 
@@ -662,17 +663,7 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             set_windows_app_user_model_id(app.handle());
 
-            // 注册 Updater 插件（桌面端）；放在 logger 之后，确保失败可诊断。
-            #[cfg(desktop)]
-            {
-                if let Err(e) = app
-                    .handle()
-                    .plugin(tauri_plugin_updater::Builder::new().build())
-                {
-                    // 若配置不完整（如缺少 pubkey），跳过 Updater 而不中断应用
-                    log::warn!("初始化 Updater 插件失败，已跳过：{e}");
-                }
-            }
+            // MITUAN: omit upstream registration.
 
             // 注入 AppHandle 给 usage_events，让无 AppHandle 持有的写日志路径
             // 也能向前端推送 `usage-log-recorded`。
@@ -816,6 +807,7 @@ pub fn run() {
             }
 
             let app_state = AppState::new(db);
+            mituan::secure(&app_state).map_err(std::io::Error::other)?; // MITUAN
 
             // 设置 AppHandle 用于代理故障转移时的 UI 更新
             app_state.proxy_service.set_app_handle(app.handle().clone());
@@ -897,6 +889,7 @@ pub fn run() {
             for app_type in
                 crate::app_config::AppType::all()
                     .filter(crate::services::provider::imports_default_config)
+                    .filter(mituan::supported) // MITUAN
             {
                 if !crate::services::provider::should_import_default_config_on_startup(
                     &app_state,
@@ -1056,41 +1049,7 @@ pub fn run() {
                 Ok(_) => log::debug!("○ No OpenCode provider changes from live config"),
                 Err(e) => log::warn!("✗ Failed to import OpenCode providers: {e}"),
             }
-            match crate::services::provider::import_openclaw_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} OpenClaw provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No OpenClaw provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import OpenClaw providers: {e}"),
-            }
-            match crate::services::provider::import_hermes_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Hermes provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No Hermes provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import Hermes providers: {e}"),
-            }
-            match crate::services::provider::import_pi_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Pi provider(s) from native config");
-                }
-                Ok(_) => log::debug!("○ No Pi provider changes from native config"),
-                Err(e) => log::warn!("✗ Failed to import Pi providers: {e}"),
-            }
-            match crate::services::provider::import_omp_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Oh My Pi provider(s) from native config");
-                }
-                Ok(_) => log::debug!("○ No Oh My Pi provider changes from native config"),
-                Err(e) => log::warn!("✗ Failed to import Oh My Pi providers: {e}"),
-            }
-            match crate::services::provider::import_zcode_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} ZCode provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No ZCode provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import ZCode providers: {e}"),
-            }
+            // MITUAN: omit upstream registration.
 
             // 2. OMO 配置导入（当数据库中无 OMO provider 时，从本地文件导入）
             {
@@ -1157,6 +1116,7 @@ pub fn run() {
                     (crate::app_config::AppType::OpenCode, "OpenCode"),
                     (crate::app_config::AppType::Hermes, "Hermes"),
                 ] {
+                    if !mituan::supported(&app) { continue; } // MITUAN
                     match crate::services::mcp::McpService::import_from_app(&app_state, &app) {
                         Ok(count) if count > 0 => {
                             log::info!("✓ Imported {count} MCP server(s) from {label}");
@@ -1184,6 +1144,7 @@ pub fn run() {
                     crate::app_config::AppType::WorkBuddy,
                     crate::app_config::AppType::Codebuddy,
                 ] {
+                    if !mituan::supported(&app) { continue; } // MITUAN
                     match crate::services::prompt::PromptService::import_from_file_on_first_launch(
                         &app_state,
                         app.clone(),
@@ -1320,15 +1281,10 @@ pub fn run() {
             let _tray = tray_builder.build(app)?;
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
-            crate::services::auto_sync::start_worker::<
-                crate::services::webdav_auto_sync::WebDavAutoSync,
-            >(app_state.db.clone(), app.handle().clone());
-            crate::services::auto_sync::start_worker::<crate::services::s3_auto_sync::S3AutoSync>(
-                app_state.db.clone(),
-                app.handle().clone(),
-            );
+            // MITUAN: omit upstream registration.
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(mituan::Account::default()); // MITUAN
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
 
@@ -1444,7 +1400,7 @@ pub fn run() {
             }
 
             // 自动更新：开关打开时后台定时检查并下载新版本（装不装由用户确认）
-            crate::app_update::spawn_background_loop(app.handle().clone());
+            // MITUAN: no upstream updates.
 
             // 异常退出恢复 + 代理状态自动恢复
             let app_handle = app.handle().clone();
@@ -1495,14 +1451,7 @@ pub fn run() {
                 crate::services::provider::codex_official_models::start_background_checks(
                     state.inner().clone(),
                 );
-                // 为本机已保存的官方账号补齐卡片，保留其他设备同步来的卡片配置。
-                let sync_handle = app_handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    crate::commands::official_cards_sync::sync_all_official_account_cards_on_startup(
-                        &sync_handle,
-                    )
-                    .await;
-                });
+            // MITUAN: omit upstream registration.
 
                 // Backup and log maintenance can hold the database lock for a
                 // long time. Keep disk work off both the UI and async workers.
@@ -1645,6 +1594,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mituan::mituan_account, // MITUAN
             commands::get_providers,
             commands::get_unreadable_providers,
             commands::get_current_provider,
@@ -1692,12 +1642,7 @@ pub fn run() {
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,
-            commands::install_update_and_restart,
-            commands::get_auto_update_status,
-            commands::download_app_update,
-            commands::check_app_update_available,
-            commands::check_for_updates,
-            commands::open_portable_update_download,
+            // MITUAN: omit upstream registration.
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,
             commands::list_installed_plugins,
@@ -1791,18 +1736,7 @@ pub fn run() {
             // theirs: config import/export and dialogs
             commands::export_config_to_file,
             commands::import_config_from_file,
-            commands::webdav_test_connection,
-            commands::webdav_sync_upload,
-            commands::webdav_sync_download,
-            commands::webdav_sync_save_settings,
-            commands::webdav_sync_clear_settings,
-            commands::webdav_sync_fetch_remote_info,
-            commands::s3_test_connection,
-            commands::s3_sync_upload,
-            commands::s3_sync_download,
-            commands::s3_sync_save_settings,
-            commands::s3_sync_clear_settings,
-            commands::s3_sync_fetch_remote_info,
+            // MITUAN: omit upstream registration.
             commands::save_file_dialog,
             commands::open_file_dialog,
             commands::open_zip_file_dialog,
@@ -1855,7 +1789,7 @@ pub fn run() {
             commands::delete_skill_repo_token,
             commands::install_skills_from_zip,
             // Auto launch
-            commands::set_auto_launch,
+            // MITUAN: do not register the upstream auto-launch name.
             // Proxy server management
             commands::start_proxy_server,
             commands::stop_proxy_server,
@@ -1922,20 +1856,7 @@ pub fn run() {
             // Stream health check
             commands::stream_check_provider,
             // Session manager
-            commands::list_sessions,
-            commands::sync_session_index,
-            commands::search_session_content,
-            commands::cancel_session_content_search,
-            commands::clear_session_index,
-            commands::get_session_messages,
-            commands::stream_session_messages,
-            commands::get_session_block_content,
-            commands::get_session_image,
-            commands::reveal_session_path,
-            commands::export_session_markdown,
-            commands::delete_session,
-            commands::delete_sessions,
-            commands::launch_session_terminal,
+            // MITUAN: omit upstream registration.
             commands::get_tool_versions,
             commands::run_tool_lifecycle_action,
             commands::get_install_manager_availability,
@@ -2001,58 +1922,7 @@ pub fn run() {
             commands::diagnose_ip,
             // Window theme control
             commands::set_window_theme,
-            // Generic managed auth commands
-            commands::auth_start_login,
-            commands::auth_poll_for_account,
-            commands::auth_cancel_login,
-            commands::auth_get_status,
-            commands::auth_remove_account,
-            commands::auth_set_default_account,
-            commands::auth_logout,
-            commands::agy_account_quota,
-            commands::agy_account_last_quota,
-            commands::agy_account_import_current,
-            commands::agy_account_open_login_terminal,
-            commands::agy_account_open_desktop,
-            commands::agy_account_submit_paste,
-            commands::workbuddy_account_live_state,
-            commands::workbuddy_model_owners,
-            commands::workbuddy_account_import_current,
-            commands::workbuddy_account_prepare_new_login,
-            commands::workbuddy_account_open_app,
-            commands::workbuddy_account_quota,
-            commands::codebuddy_account_live,
-            commands::codebuddy_account_import_current,
-            commands::codebuddy_account_open_login_terminal,
-            commands::codebuddy_account_quota,
-            commands::codebuddy_account_switch_provider,
-            commands::claude_account_submit_paste,
-            commands::get_claude_account_quota,
-            commands::get_claude_default_plan,
-            commands::get_claude_login_switch,
-            commands::kimi_oauth_status,
-            commands::dsh_account_status,
-            commands::dsh_account_sign_out,
-            commands::dsh_account_login_start,
-            commands::dsh_account_login_poll,
-            commands::dsh_account_login_cancel,
-            commands::kimi_oauth_start,
-            commands::kimi_oauth_poll,
-            commands::kimi_oauth_cancel,
-            commands::kimi_oauth_remove,
-            commands::kimi_oauth_quota,
-            commands::kimi_oauth_use_account,
-            commands::kimi_oauth_models,
-            // Copilot OAuth commands (multi-account support)
-            commands::copilot_get_models,
-            commands::copilot_get_models_for_account,
-            commands::copilot_get_usage,
-            commands::copilot_get_usage_for_account,
-            commands::copilot_cli_signed_in_account,
-            // Copilot CLI model sync to VS Code
-            commands::get_copilot_vscode_targets,
-            commands::get_copilot_vscode_sync_status,
-            commands::sync_copilot_vscode,
+            // MITUAN: omit upstream registration.
             // OMO commands
             commands::read_omo_local_file,
             commands::get_current_omo_provider_id,

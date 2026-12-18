@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy } from "lucide-react";
@@ -370,10 +371,11 @@ function RequestDetailBody({ request }: { request: RequestLog }) {
         title={t("usage.detail.tokensTitle")}
         rows={sections.tokens}
       />
+      {upstreamExtras && ( // MITUAN
       <DetailSection
         title={t("usage.detail.costTitle", { currency })}
         rows={sections.cost}
-      />
+      />)}
       <DetailSection
         title={t("usage.detail.performance")}
         rows={sections.performance}

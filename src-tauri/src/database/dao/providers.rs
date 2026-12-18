@@ -993,6 +993,7 @@ impl Database {
         let now_ms = chrono::Utc::now().timestamp_millis();
 
         for seed in OFFICIAL_SEEDS {
+            if !crate::mituan::supported(&seed.app_type) { continue; } // MITUAN
             let app_type = &seed.app_type;
 
             // 若该 id 已存在（极端情况：用户曾手动用过同 id），跳过

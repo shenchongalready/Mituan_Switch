@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
@@ -70,11 +71,11 @@ export function AddProviderDialog({
   const showUniversalTab =
     appId === "claude" || appId === "codex" || appId === "gemini";
   // 两步：先选预设，再填写（每次打开都从第 1 步开始）
-  const [step, setStep] = useState<"pick" | "form">("pick");
+  const [step, setStep] = useState<"pick" | "form">("form");
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);
   const [manageUniversalOpen, setManageUniversalOpen] = useState(false);
   useEffect(() => {
-    if (open) setStep("pick");
+    if (open) setStep("form"); // MITUAN: start with custom card
   }, [open, appId]);
   const selectorCount = useRef(0);
   const registerSelector = useCallback(() => {
@@ -248,7 +249,7 @@ export function AddProviderDialog({
       return;
     }
     // 第 2 步的返回回到选预设
-    if (step === "form") {
+    if (upstreamExtras && step === "form") {
       setStep("pick");
       return;
     }
@@ -608,7 +609,7 @@ export function AddProviderDialog({
           : APP_DISPLAY_NAME[appId]
       }
       backLabel={
-        step === "form"
+        upstreamExtras && step === "form"
           ? t("providerPreset.backToPick")
           : t("provider.backToList")
       }

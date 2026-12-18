@@ -43,6 +43,7 @@ fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
             }
 
             let path = resolve_path(path_str);
+            if crate::mituan::upstream_dir(&path) { return None; } // MITUAN
 
             if !path.exists() {
                 log::warn!(
@@ -83,6 +84,7 @@ pub fn set_app_config_dir_to_store(
     match path {
         Some(p) => {
             let trimmed = p.trim();
+            if crate::mituan::upstream_dir(&resolve_path(trimmed)) { return Err(AppError::Message("不能共用原版数据目录".into())); } // MITUAN
             if !trimmed.is_empty() {
                 store.set(STORE_KEY_APP_CONFIG_DIR, Value::String(trimmed.to_string()));
                 log::info!("已将 app_config_dir 写入 Store: {trimmed}");

@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useModelStats } from "@/lib/query/usage";
@@ -75,6 +76,7 @@ export function ModelStatsTable({
               <SortableHeader sortKey="requests" sort={sort} onSort={onSort}>
                 {t("usage.requests")}
               </SortableHeader>
+              {upstreamExtras && ( // MITUAN
               <SortableHeader
                 sortKey="cost"
                 sort={sort}
@@ -82,7 +84,7 @@ export function ModelStatsTable({
                 className={usageTable.groupGap}
               >
                 {t("usage.cost")}
-              </SortableHeader>
+              </SortableHeader>)}
               <SortableHeader
                 sortKey="tokens"
                 sort={sort}
@@ -111,6 +113,7 @@ export function ModelStatsTable({
                   <td className={usageTable.td}>
                     {fmtInt(stat.requestCount, locale)}
                   </td>
+                  {upstreamExtras && ( // MITUAN
                   <td
                     className={cn(
                       usageTable.td,
@@ -120,7 +123,7 @@ export function ModelStatsTable({
                     title={`${moneyTitle(stat.totalCost, 6)} · ${t("usage.avgCost")} ${money(stat.avgCostPerRequest, 4)}`}
                   >
                     {money(stat.totalCost, 2)}
-                  </td>
+                  </td>)}
                   <td
                     className={cn(usageTable.td, usageTable.groupGap)}
                     title={fmtInt(stat.totalTokens, locale)}

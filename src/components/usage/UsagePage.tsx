@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useSettings } from "@/hooks/useSettings";
 import { useAutoExchangeRates } from "@/hooks/useAutoExchangeRates";
 import type { SettingsFormState } from "@/hooks/useSettings";
@@ -34,7 +35,7 @@ export function UsagePage({
   useAutoExchangeRates(
     settings?.usageDisplay,
     (usageDisplay) => save({ usageDisplay }),
-    settings != null,
+    upstreamExtras && settings != null,
   );
 
   return (

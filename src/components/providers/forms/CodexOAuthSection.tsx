@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -391,7 +392,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
           </div>
         )}
 
-        {onFastModeChange && (
+        {upstreamExtras && onFastModeChange && (
           <div className="flex items-center justify-between rounded-md border bg-subtle p-3">
             <div className="space-y-1 pr-4">
               <Label className="text-sm font-medium">

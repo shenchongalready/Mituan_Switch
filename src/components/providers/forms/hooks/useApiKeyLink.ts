@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useMemo } from "react";
 import type { AppId } from "@/lib/api";
 import type { ProviderCategory } from "@/types";
@@ -144,7 +145,7 @@ export function useApiKeyLink({
       appId === "openclaw" ||
       appId === "hermes" ||
       appId === "zcode"
-        ? shouldShowApiKeyLink
+        ? upstreamExtras && shouldShowApiKeyLink
         : false,
     websiteUrl: getWebsiteUrl,
     isPartner,

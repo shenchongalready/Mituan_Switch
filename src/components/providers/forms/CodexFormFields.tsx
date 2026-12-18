@@ -1770,7 +1770,7 @@ export function CodexFormFields({
                   {!isCopilotPreset &&
                     effectiveApiFormat === "openai_responses" && (
                       <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
-                        {CATALOG_TIERS.map((tier) =>
+                        {/* MITUAN */ CATALOG_TIERS.filter((tier) => tier !== "fast").map((tier: CatalogTier) =>
                           renderCatalogTierSelect(row, index, tier),
                         )}
                         {renderCatalogToolModeSelect(row, index)}

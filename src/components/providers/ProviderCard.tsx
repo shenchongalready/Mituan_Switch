@@ -1,3 +1,4 @@
+import { managed, protectCard, routeOnly } from "@/mituan/policy"; // MITUAN
 import { useMemo, useState, useEffect } from "react";
 import { GripVertical, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -758,13 +759,13 @@ export function ProviderCard({
           </div>
           <ProviderCardActions
             providerName={provider.name}
-            presentation={presentation}
+            presentation={protectCard(provider.id, presentation)}
             onEdit={() => onEdit(provider)}
             onDelete={() => onDelete(provider)}
             onDuplicate={
               // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
-              onDuplicate &&
+              !managed(provider.id) && onDuplicate &&
               !isManagedOfficialAccountCard(appId, provider) &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
               appId !== "codebuddy"
@@ -778,7 +779,7 @@ export function ProviderCard({
             }
             isTesting={isTesting}
             onConfigureUsage={
-              (isOfficial &&
+              managed(provider.id) || (isOfficial &&
                 !supportsOfficialSubscription &&
                 !isCopilotCliOfficial) ||
               isCopilot ||
@@ -790,7 +791,7 @@ export function ProviderCard({
                   : undefined
             }
             onOpenTerminal={
-              onOpenTerminal && terminalAvailable(provider, appId, isCurrent)
+              !routeOnly(provider.id) && onOpenTerminal && terminalAvailable(provider, appId, isCurrent)
                 ? () => onOpenTerminal(provider)
                 : undefined
             }

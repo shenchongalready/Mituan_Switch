@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import {
   useCallback,
   useEffect,
@@ -639,6 +640,7 @@ export function SettingsPage({
                 />
               </div>
             </SettingsBlock>
+            {upstreamExtras && ( // MITUAN
             <SettingsBlock
               title={t("settings.advanced.cloudSync.title")}
               help={{
@@ -654,7 +656,7 @@ export function SettingsPage({
                   onAutoSave={handleAutoSave}
                 />
               </div>
-            </SettingsBlock>
+            </SettingsBlock>)}
             <SettingsBlock
               title={t("settings.advanced.privacyFilter.title")}
               help={{
@@ -688,6 +690,7 @@ export function SettingsPage({
           </>
         );
       case "about":
+        if (!upstreamExtras) return null;
         return (
           <AboutSection
             isPortable={isPortable}

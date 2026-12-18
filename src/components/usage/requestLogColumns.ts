@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 /**
  * 请求日志的列：顺序即表格从左到右的顺序。`locked` 的列不能关（时间列是打开详情的入口）。
  * 分四组：身份（时间 → 模型）、成本、Tokens、性能；`groupStart` 的列前面多留一段间距，靠间距分组不画线。
@@ -104,7 +105,7 @@ export function requestLogPinnedStart(
 }
 
 /** 菜单里能开关的列（不含时间列） */
-export const TOGGLEABLE_REQUEST_LOG_COLUMNS = REQUEST_LOG_COLUMNS.filter(
+export const TOGGLEABLE_REQUEST_LOG_COLUMNS = REQUEST_LOG_COLUMNS.filter(c => c.id !== "cost" || upstreamExtras).filter(
   (column) => !isLocked(column),
 );
 
@@ -112,7 +113,7 @@ export const TOGGLEABLE_REQUEST_LOG_COLUMNS = REQUEST_LOG_COLUMNS.filter(
 export function resolveRequestLogColumns(
   overrides: Record<string, boolean> | undefined,
 ): RequestLogColumnId[] {
-  return REQUEST_LOG_COLUMNS.filter((column) => {
+  return REQUEST_LOG_COLUMNS.filter(c => c.id !== "cost" || upstreamExtras).filter((column) => {
     if (isLocked(column)) return true;
     const override = overrides?.[column.id];
     return typeof override === "boolean" ? override : column.defaultVisible;

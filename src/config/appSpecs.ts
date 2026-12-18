@@ -1,3 +1,4 @@
+import { supported } from "@/mituan/policy"; // MITUAN
 import type { AppId } from "@/lib/api/types";
 
 /**
@@ -324,7 +325,7 @@ export type AppIdWith<Cap extends keyof AppCaps> = {
 }[AppId];
 
 /** 所有应用，按默认顺序 */
-export const APP_IDS = Object.keys(APP_SPECS) as AppId[];
+export const APP_IDS = (Object.keys(APP_SPECS) as AppId[]).filter(supported);
 
 /** 每项功能为 true 的应用，按默认顺序 */
 export const APP_IDS_WITH = Object.fromEntries(

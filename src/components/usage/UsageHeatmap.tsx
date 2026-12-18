@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import {
   Fragment,
   useCallback,
@@ -737,7 +738,7 @@ export function UsageHeatmap({
                   {t("usage.heatmap.spanSummary", {
                     tokens: formatTokensShort(span.totals.tokens, language),
                     requests: formatTokensShort(span.totals.requests, language),
-                    cost: money(span.totals.cost, 2),
+                    cost: upstreamExtras ? money(span.totals.cost, 2) : "—",
                   })}
                 </span>
               </div>
@@ -802,7 +803,7 @@ export function UsageHeatmap({
                             date: fullDayFormatter.format(cell.date),
                             tokens: formatTokensShort(cell.tokens, language),
                             requests: fmtInt(cell.requests, locale),
-                            cost: money(cell.cost, cellCostDigits),
+                            cost: upstreamExtras ? money(cell.cost, cellCostDigits) : "—",
                           })}
                           onMouseDown={(event) => {
                             if (event.button !== 0) return;
@@ -1002,6 +1003,7 @@ export function UsageHeatmap({
                     {fmtInt(drawerSummary.requests, locale)}
                   </dd>
                 </div>
+                {upstreamExtras && ( // MITUAN
                 <div className="min-w-0">
                   <dt className="text-badge text-fg-3">
                     {t("usage.trend.cost")}
@@ -1014,7 +1016,7 @@ export function UsageHeatmap({
                   >
                     {money(drawerSummary.cost, drawerCostDigits)}
                   </dd>
-                </div>
+                </div>)}
                 <div className="min-w-0">
                   <dt className="text-badge text-fg-3">
                     {t("usage.cacheHitRate")}

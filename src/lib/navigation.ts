@@ -41,7 +41,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "routing",
   "network",
   "data",
-  "about",
+  // MITUAN: no upstream about page
 ];
 
 const APP_PAGES: AppPage[] = [
@@ -59,7 +59,7 @@ const GLOBAL_PAGES: GlobalPage[] = [
   "skillsDiscovery",
   "plugins",
   "prompts",
-  "sessions",
+  // MITUAN: no session page
   "apps",
 ];
 

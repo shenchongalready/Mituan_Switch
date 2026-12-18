@@ -1,0 +1,369 @@
+//! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
+use crate::{
+    mode::{
+        controller,
+        current::{self, Purpose},
+    },
+    AppError, AppState, AppType, Provider, ProviderService,
+};
+use mituan_account::{Client, DesktopAuth, PoolView, Secret};
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use tauri::State;
+
+const API: &str = "https://api.ai6xer.cc";
+const PANEL: &str = "https://token.ai6xer.cc";
+pub const TOOLS: [AppType; 3] = [AppType::Claude, AppType::Codex, AppType::OpenCode];
+const PREFIX: &str = "mituan-device-";
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+pub fn supported(a: &AppType) -> bool {
+    TOOLS.contains(a)
+}
+pub fn reserved(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+fn tag(user: i64) -> String {
+    format!("{PREFIX}{user}-")
+}
+fn restore_slot(a: &AppType) -> String {
+    format!("mituan.restore.{}", a.as_str())
+}
+
+#[derive(Default)]
+pub struct Account(tokio::sync::Mutex<DesktopAuth>);
+// Upstream provider writes are synchronous. A separate gate covers observation of logout.
+static CLOSING: Mutex<bool> = Mutex::new(false);
+struct Reset;
+impl Drop for Reset {
+    fn drop(&mut self) {
+        if let Ok(mut v) = CLOSING.lock() {
+            *v = false;
+        }
+    }
+}
+
+pub fn secure(state: &AppState) -> Result<()> {
+    let db = state.db.conn.lock().map_err(|_| "数据库正忙")?;
+    db.execute_batch("PRAGMA secure_delete=ON").map_err(err)?;
+    let yes: i64 = db
+        .query_row("PRAGMA secure_delete", [], |r| r.get(0))
+        .map_err(err)?;
+    if yes != 1 {
+        return Err("未能开启安全删除".into());
+    }
+    Ok(())
+}
+pub fn before_switch(s: &AppState, app: &AppType, id: &str) -> std::result::Result<(), AppError> {
+    if !reserved(id) {
+        return Ok(());
+    }
+    if *CLOSING
+        .lock()
+        .map_err(|_| AppError::Message("账号状态异常".into()))?
+    {
+        return Err(AppError::Message("正在退出米团".into()));
+    }
+    if app == &AppType::OpenCode || current::is_proxy(app) {
+        return Ok(());
+    }
+    if app == &AppType::Codex && id.contains("-claude-") {
+        return Err(AppError::Message(
+            "Codex 使用 MiniMax 需要先切换到路由或聚合".into(),
+        ));
+    }
+    let old = original(s, app).map_err(AppError::Message)?;
+    s.db.set_setting(&restore_slot(app), &old)
+}
+fn original(s: &AppState, a: &AppType) -> Result<String> {
+    let direct = current::provider_for(&s.db, a, Purpose::Direct).map_err(err)?;
+    let id = match direct {
+        Some(id) if reserved(&id) => {
+            s.db.get_setting(&restore_slot(a))
+                .map_err(err)?
+                .unwrap_or_default()
+        }
+        Some(id) => id,
+        None => format!("{}-official", a.as_str()),
+    };
+    if id.is_empty() || reserved(&id) || !s.db.provider_exists(&id, a).map_err(err)? {
+        return Err("找不到原供应商，请先选一张自己的卡片".into());
+    }
+    Ok(id)
+}
+fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Provider> {
+    let m = p.allowed_models.first().ok_or("默认模型暂不可用")?;
+    let plan = p.plan_id.as_ref().ok_or("缺少计划编号")?;
+    if !p.authorized || !supported(app) || !matches!(p.pool_type, "gpt" | "claude") {
+        return Err("该号池暂不支持桌面接入".into());
+    }
+    let g = p.pool_type == "gpt";
+    let id = format!("{}{}-{}-{}", tag(user), app.as_str(), p.pool_type, plan);
+    let key = format!(
+        "sk-{}",
+        key.expose().strip_prefix("sk-").unwrap_or(key.expose())
+    );
+    let models = p
+        .allowed_models
+        .iter()
+        .map(|m| json!({"model":m}))
+        .collect::<Vec<_>>();
+    let display = if g { "GPT" } else { "MiniMax" };
+    let name = format!("米团 · {display}");
+    let v = match app {
+        AppType::Claude => {
+            json!({"env":{"ANTHROPIC_BASE_URL":API,"ANTHROPIC_AUTH_TOKEN":key,"ANTHROPIC_MODEL":m}})
+        }
+        AppType::Codex => {
+            json!({"auth":{"OPENAI_API_KEY":key},"config":format!("model_provider = \"custom\"\nmodel = \"{m}\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"{API}/v1\"\nwire_api = \"responses\"\n"),"modelCatalog":{"models":models}})
+        }
+        AppType::OpenCode => {
+            json!({"npm":if g{"@ai-sdk/openai"}else{"@ai-sdk/anthropic"},"name":name,"options":{"baseURL":format!("{API}/v1"),"apiKey":key},"models":p.allowed_models.iter().map(|m|(m.clone(),json!({"name":m}))).collect::<serde_json::Map<_,_>>() })
+        }
+        _ => return Err("暂不支持该工具".into()),
+    };
+    let mut row = Provider::with_id(id, name, v, None);
+    let mut meta = json!({"apiFormat":if g{"openai_responses"}else{"anthropic"}});
+    if app == &AppType::Claude {
+        meta["stackModels"] = json!(models)
+    }
+    row.meta = Some(serde_json::from_value(meta).map_err(err)?);
+    if app == &AppType::Codex && !g {
+        row.notes = Some("仅路由或聚合可用".into())
+    }
+    Ok(row)
+}
+fn save(s: &AppState, a: AppType, p: Provider) -> Result<()> {
+    secure(s)?;
+    if s.db.provider_exists(&p.id, &a).map_err(err)? {
+        ProviderService::update(s, a, None, p).map_err(err)?;
+    } else {
+        ProviderService::add_without_switching(s, a, p).map_err(err)?;
+    }
+    Ok(())
+}
+fn contains_key(config: &Value) -> Option<&str> {
+    [
+        "/auth/OPENAI_API_KEY",
+        "/env/ANTHROPIC_AUTH_TOKEN",
+        "/options/apiKey",
+    ]
+    .iter()
+    .find_map(|p| config.pointer(p)?.as_str())
+}
+// A copy with a new id would escape owner-scoped cleanup.
+pub fn check_manual(s: &AppState, p: &Provider, old: Option<&str>) -> Result<()> {
+    if reserved(&p.id) || old.is_some_and(reserved) {
+        return Err("米团卡片请在米团账号中管理".into());
+    }
+    if let Some(key) = contains_key(&p.settings_config).filter(|v| !v.is_empty()) {
+        for app in TOOLS {
+            if s.db
+                .get_all_providers(&app)
+                .map_err(err)?
+                .values()
+                .any(|row| reserved(&row.id) && contains_key(&row.settings_config) == Some(key))
+            {
+                return Err("设备令牌不能复制到普通卡片".into());
+            }
+        }
+    }
+    Ok(())
+}
+fn paths() -> Result<Vec<std::path::PathBuf>> {
+    Ok(vec![
+        crate::config::get_claude_settings_path(),
+        crate::codex_config::get_codex_config_path(),
+        crate::codex_config::get_codex_auth_path(),
+        crate::opencode_config::get_opencode_config_path().map_err(err)?,
+    ])
+}
+async fn cleanup(s: &AppState, uid: i64) -> Result<()> {
+    {
+        let mut flag = CLOSING.lock().map_err(|_| "账号状态异常")?;
+        if *flag {
+            return Err("正在退出".into());
+        }
+        *flag = true;
+    }
+    let _reset = Reset;
+    secure(s)?;
+    let prefix = tag(uid);
+    let mut jobs = vec![];
+    let mut keys = vec![];
+    for app in TOOLS {
+        let rows = s.db.get_all_providers(&app).map_err(err)?;
+        let ids: Vec<_> = rows
+            .keys()
+            .filter(|id| id.starts_with(&prefix))
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+        for id in &ids {
+            let key = contains_key(&rows[id].settings_config)
+                .filter(|k| !k.is_empty())
+                .ok_or("卡片的凭据无法核验")?;
+            keys.push(key.to_owned());
+        }
+        let prev = if app != AppType::OpenCode
+            && current::provider_for(&s.db, &app, Purpose::Direct)
+                .map_err(err)?
+                .is_some_and(|id| ids.contains(&id))
+        {
+            Some(original(s, &app)?)
+        } else {
+            None
+        };
+        jobs.push((app, ids, prev));
+    }
+    for (a, ids, prev) in &jobs {
+        if current::is_proxy(a)
+            && (prev.is_some()
+                || ids.iter().any(|id| {
+                    current::mode_state(a).routes_to(id)
+                        || crate::mode::stack::is_member(a, id).unwrap_or(true)
+                }))
+        {
+            controller::exit(s, a).await?;
+        }
+        if let Some(id) = prev {
+            let state = s.clone();
+            let app = a.clone();
+            let target = id.clone();
+            tokio::task::spawn_blocking(move || ProviderService::switch(&state, app, &target))
+                .await
+                .map_err(err)?
+                .map_err(err)?;
+        }
+    }
+    // Never discard the mapping required for a retry if an external tool changed a live file.
+    for (a, ids, _) in &jobs {
+        if *a == AppType::OpenCode {
+            for id in ids {
+                if crate::opencode_config::get_providers()
+                    .map_err(err)?
+                    .contains_key(id)
+                {
+                    let state = s.clone();
+                    let id = id.clone();
+                    tokio::task::spawn_blocking(move || {
+                        ProviderService::remove_from_live_config(&state, AppType::OpenCode, &id)
+                    })
+                    .await
+                    .map_err(err)?
+                    .map_err(err)?;
+                }
+            }
+        }
+    }
+    for path in paths()? {
+        if !path.try_exists().map_err(err)? {
+            continue;
+        }
+        let b = std::fs::read(path).map_err(err)?;
+        if keys
+            .iter()
+            .any(|k| b.windows(k.len()).any(|w| w == k.as_bytes()))
+        {
+            return Err("工具配置仍含米团凭据，请处理冲突后重试退出".into());
+        }
+    }
+    for (a, ids, _) in jobs {
+        let state = s.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            for id in ids {
+                ProviderService::delete(&state, a.clone(), &id).map_err(err)?;
+                if state.db.provider_exists(&id, &a).map_err(err)? {
+                    return Err("卡片删除未完成".into());
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(err)??;
+    }
+    s.db.checkpoint_wal().map_err(err)
+}
+
+fn device(state: &AppState) -> Result<String> {
+    let slot = "mituan.device";
+    if let Some(value) = state.db.get_setting(slot).map_err(err)? {
+        return Ok(value);
+    }
+    let value = uuid::Uuid::new_v4().simple().to_string();
+    state.db.set_setting(slot, &value).map_err(err)?;
+    Ok(value)
+}
+#[tauri::command]
+pub async fn mituan_account(
+    state: State<'_, AppState>,
+    account: State<'_, Account>,
+    action: String,
+    args: Value,
+) -> Result<Value> {
+    let mut auth = account.0.lock().await;
+    let client = Client::new(PANEL, format!("{API}/v1"));
+    let field = |n: &str| args[n].as_str().ok_or("缺少参数");
+    match action.as_str() {
+        "restore" => Ok(json!(auth.restore(&client).await.map_err(err)?)),
+        "login" => Ok(json!(auth
+            .login(
+                &client,
+                field("username")?,
+                &Secret::new(field("password")?)
+            )
+            .await
+            .map_err(err)?)),
+        "verify" => Ok(json!(auth
+            .verify(&client, &Secret::new(field("code")?))
+            .await
+            .map_err(err)?)),
+        "cancel" => {
+            auth.cancel_verification();
+            Ok(Value::Null)
+        }
+        "pools" => Ok(json!(client.list().await.map_err(err)?)),
+        "usage" => Ok(json!(client.bill(field("plan")?).await.map_err(err)?)),
+        "add" => {
+            let a = TOOLS
+                .into_iter()
+                .find(|a| Some(a.as_str()) == args["app"].as_str())
+                .ok_or("暂不支持该工具")?;
+            let owner = client.owner().map_err(err)?.ok_or("请先登录")?;
+            let models: Vec<String> =
+                serde_json::from_value(args["models"].clone()).map_err(|_| "模型名单无效")?;
+            let (pool, key) = client
+                .provision(owner, field("plan")?, &device(&state)?, &models)
+                .await
+                .map_err(err)?;
+            let row = make_card(&a, owner, &pool, &key)?;
+            let s = state.inner().clone();
+            tokio::task::spawn_blocking(move || save(&s, a, row))
+                .await
+                .map_err(err)??;
+            Ok(Value::Null)
+        }
+        "logout" => {
+            if let Some(owner) = client.owner().map_err(err)? {
+                cleanup(&state, owner).await?;
+            }
+            Ok(json!(auth.logout(&client, false).await.map_err(err)?))
+        }
+        _ => Err("未知操作".into()),
+    }
+}
+
+pub fn upstream_dir(path: &std::path::Path) -> bool {
+    let real = path.canonicalize().unwrap_or_else(|_| path.into());
+    real.components().any(|p| {
+        p.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(".cc-switch")
+    })
+}
+#[cfg(test)]
+mod tests;

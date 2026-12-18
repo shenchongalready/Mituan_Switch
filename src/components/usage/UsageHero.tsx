@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
@@ -270,6 +271,7 @@ export function UsageHero({
       className="relative z-10 border-b border-border"
     >
       <div className={cn("grid", columns)}>
+        {upstreamExtras && ( // MITUAN
         <MetricCell
           label={t("usage.totalCost")}
           value={placeholder ?? (totalCost == null ? "—" : money(totalCost, 2))}
@@ -278,7 +280,7 @@ export function UsageHero({
           }
           selected={metric === "cost"}
           onSelect={() => onMetricChange("cost")}
-        />
+        />)}
         <MetricCell
           label={t("usage.totalRequests")}
           value={placeholder ?? fmtInt(requests, locale)}

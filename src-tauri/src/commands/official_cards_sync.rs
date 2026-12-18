@@ -33,7 +33,8 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
     app_type: &AppType,
     edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
 ) -> Result<(Vec<OfficialAccountEntry>, usize), String> {
-    if crate::services::provider::official_account_cards::auth_provider_for_app(app_type).is_none()
+    if crate::mituan::supported(app_type) // MITUAN: no third-party account sync
+        || crate::services::provider::official_account_cards::auth_provider_for_app(app_type).is_none()
     {
         return Ok((Vec::new(), 0));
     }

@@ -1,3 +1,5 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
+import { Account, Usage } from "@/mituan/Account"; // MITUAN
 import {
   lazy,
   Suspense,
@@ -1506,6 +1508,7 @@ function App() {
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[180px]">
+        {upstreamExtras && ( // MITUAN
         <DropdownMenuItem
           onSelect={() => {
             setSessionsAppFilter(sharedFeatureApp);
@@ -1513,7 +1516,7 @@ function App() {
           }}
         >
           {t("appPage.viewSessions")}
-        </DropdownMenuItem>
+        </DropdownMenuItem>)}
         {activeUsageApp && (
           <DropdownMenuItem
             onSelect={() => {
@@ -1846,12 +1849,13 @@ function App() {
     switch (currentView) {
       case "usage":
         return (
-          <UsagePage
+          <Usage><UsagePage
             initialAppType={usageAppFilter}
             onOpenRoutingSettings={() => openSettings("routing")}
-          />
+          /></Usage>
         );
       case "auth":
+        if (!upstreamExtras) return <Account />;
         return (
           <>
             <AppPageHeader
@@ -1937,6 +1941,7 @@ function App() {
           </div>
         );
       case "sessions":
+        if (!upstreamExtras) return null;
         // 页头（含 ⋯ 菜单）由会话页自己画：菜单里的操作都在页面状态里
         return (
           <SessionManagerPage
@@ -2029,7 +2034,8 @@ function App() {
           >
             <Suspense fallback={<PageLoading />}>{renderContent()}</Suspense>
           </div>
-          <AutoUpdatePrompt />
+          {upstreamExtras && ( // MITUAN
+          <AutoUpdatePrompt />)}
         </main>
       </div>
 
@@ -2128,6 +2134,7 @@ function App() {
       />
 
       <DeepLinkImportDialog />
+      {upstreamExtras && ( // MITUAN
       <FirstRunNoticeDialog
         onBeforeOpen={() => {
           // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
@@ -2139,9 +2146,11 @@ function App() {
           if (page === "usage") setUsageAppFilter("all");
           setCurrentView(page);
         }}
-      />
-      <NewLayoutDialog />
-      <WhatsNewNotice />
+      />)}
+      {upstreamExtras && ( // MITUAN
+      <NewLayoutDialog />)}
+      {upstreamExtras && ( // MITUAN
+      <WhatsNewNotice />)}
     </WindowControlsContext.Provider>
   );
 }

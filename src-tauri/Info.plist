@@ -20,21 +20,21 @@
     <string>tr</string>
   </array>
 
-  <!-- 注册 ccswitch:// 自定义 URL 协议，用于深链接导入 -->
+  <!-- 注册 mituanswitch:// 自定义 URL 协议，用于深链接导入 -->
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>CC Switch Deep Link</string>
+      <string>米团切换 Deep Link</string>
       <key>CFBundleURLSchemes</key>
       <array>
-        <string>ccswitch</string>
+        <string>mituanswitch</string>
       </array>
     </dict>
   </array>
 
   <!-- macOS local-network privacy prompt for LAN API endpoints -->
   <key>NSLocalNetworkUsageDescription</key>
-  <string>CC Switch needs access to your local network to connect to local API endpoints.</string>
+  <string>米团切换 needs access to your local network to connect to local API endpoints.</string>
 </dict>
 </plist>

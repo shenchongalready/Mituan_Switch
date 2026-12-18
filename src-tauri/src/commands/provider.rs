@@ -89,6 +89,7 @@ pub async fn add_provider(
         let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
+        crate::mituan::check_manual(state.inner(), &provider, None)?; // MITUAN
         if app_type == AppType::Agy && add_to_live {
             return agy_direct::save_from_editor(
                 state.inner(),
@@ -118,6 +119,7 @@ pub async fn update_provider<R: tauri::Runtime>(
         let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
+        crate::mituan::check_manual(state.inner(), &provider, originalId.as_deref())?; // MITUAN
         if app_type == AppType::Agy && originalId.as_ref().is_none_or(|id| id == &provider.id) {
             return agy_direct::save_from_editor(
                 state.inner(),

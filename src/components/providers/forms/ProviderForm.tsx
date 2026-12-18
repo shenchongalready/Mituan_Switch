@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import {
   useEffect,
   useMemo,
@@ -1087,6 +1088,7 @@ function ProviderFormFull({
   );
 
   const presetEntries = useMemo(() => {
+    if (!upstreamExtras) return [] as PresetEntry[];
     // 先编号再过滤 hidden：id 里的序号是原数组下标，AddProviderDialog /
     // useProviderCategory 按它回查预设，先过滤会让隐藏项之后的预设全部错位
     if (appId === "codex") {
@@ -2816,7 +2818,7 @@ function ProviderFormFull({
     />
   );
 
-  const presetSelector = !initialData && (
+  const presetSelector = upstreamExtras && !initialData && (
     <ProviderPresetSelector
       selectedPresetId={selectedPresetId}
       presetEntries={presetEntries}
@@ -2837,7 +2839,7 @@ function ProviderFormFull({
         presetSelector={presetSelector}
         showPanel={showOfficialAccountAdd}
         authProvider={officialManagedAuthProvider}
-        onManageAuthAccounts={onManageAuthAccounts}
+        onManageAuthAccounts={upstreamExtras ? onManageAuthAccounts : undefined}
       />
     );
   }
@@ -2901,7 +2903,7 @@ function ProviderFormFull({
               isCopilotAuthenticated={isCopilotAuthenticated}
               selectedGitHubAccountId={selectedGitHubAccountId}
               onGitHubAccountSelect={setSelectedGitHubAccountId}
-              onManageAuthAccounts={onManageAuthAccounts}
+              onManageAuthAccounts={upstreamExtras ? onManageAuthAccounts : undefined}
               isCodexOauthAuthenticated={isCodexOauthAuthenticated}
               selectedCodexAccountId={selectedCodexAccountId}
               onCodexAccountSelect={setSelectedCodexAccountId}
@@ -2973,7 +2975,7 @@ function ProviderFormFull({
             <OfficialAccountManagedInfo
               authProvider="claude_official"
               accountId={selectedClaudeAccountId}
-              onManageAuthAccounts={onManageAuthAccounts}
+              onManageAuthAccounts={upstreamExtras ? onManageAuthAccounts : undefined}
             />
           )}
 
@@ -3000,7 +3002,7 @@ function ProviderFormFull({
                 websiteUrl={codexWebsiteUrl}
                 isPartner={isCodexPartner}
                 partnerPromotionKey={codexPartnerPromotionKey}
-                onManageAuthAccounts={onManageAuthAccounts}
+                onManageAuthAccounts={upstreamExtras ? onManageAuthAccounts : undefined}
                 shouldShowSpeedTest={shouldShowSpeedTest}
                 codexBaseUrl={codexBaseUrl}
                 onBaseUrlChange={handleCodexBaseUrlChange}
@@ -3068,7 +3070,7 @@ function ProviderFormFull({
                 <OfficialAccountManagedInfo
                   authProvider="codex_oauth"
                   accountId={selectedCodexAccountId}
-                  onManageAuthAccounts={onManageAuthAccounts}
+                  onManageAuthAccounts={upstreamExtras ? onManageAuthAccounts : undefined}
                 />
               )}
             </>

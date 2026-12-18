@@ -7912,6 +7912,7 @@ impl ProviderService {
     ///   操作里提交；累加式应用按各自的规则写入。
     pub fn switch(state: &AppState, app_type: AppType, id: &str) -> Result<SwitchResult, AppError> {
         let app = app_type.as_str().to_string();
+        crate::mituan::before_switch(state, &app_type, id)?; // MITUAN
         let result = Self::switch_inner(state, app_type, id);
         match &result {
             Ok(result) if result.warnings.is_empty() => {

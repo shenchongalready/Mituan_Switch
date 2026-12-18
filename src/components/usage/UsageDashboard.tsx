@@ -295,7 +295,7 @@ export function UsageDashboard({
   // 指标条选中的指标，也是趋势图 / 热力图画的指标
   const [metric, setMetric] = useRememberedChoice<UsageMetric>(
     USAGE_CHOICE_KEYS.trendMetric,
-    USAGE_METRICS,
+    USAGE_METRICS.filter((v) => v !== "cost") as UsageMetric[], // MITUAN
     "tokens",
   );
   // 请求日志每页几条：记在本机；页签计数的查询也用它，和表格合并成一次请求

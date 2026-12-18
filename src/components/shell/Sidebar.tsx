@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -153,7 +154,7 @@ function SidebarTopBar({
             className="pointer-events-none h-5 w-5 shrink-0"
           />
           <span className="pointer-events-none me-auto min-w-0 truncate text-strong font-semibold text-fg-1">
-            CC Switch
+            米团切换
           </span>
           {toggleButton}
         </div>
@@ -198,7 +199,7 @@ function SidebarTopBar({
             className="h-[22px] w-[22px] shrink-0"
           />
           <span className="truncate text-strong font-semibold text-fg-1">
-            CC Switch
+            米团切换
           </span>
         </span>
       )}
@@ -242,7 +243,7 @@ function MainDirectory({
   const todayValue = (item: SidebarTodayItem): string | null => {
     switch (item) {
       case "cost":
-        return todayCost > 0 ? moneyShort(todayCost) : null;
+        return upstreamExtras && todayCost > 0 ? moneyShort(todayCost) : null;
       case "tokens":
         return todayTokens > 0
           ? formatTokensCompact(todayTokens, locale)
@@ -278,12 +279,12 @@ function MainDirectory({
     { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
     { page: "plugins", label: t("nav.plugins"), icon: Puzzle },
     { page: "prompts", label: t("nav.prompts"), icon: BookOpen },
-    { page: "sessions", label: t("nav.sessions"), icon: History },
+    ...(upstreamExtras ? [{ page: "sessions" as const, label: t("nav.sessions"), icon: History }] : []),
     {
       page: "auth",
-      label: t("nav.auth"),
+      label: "米团账号",
       icon: KeyRound,
-      alert: authNeedsAttention ? t("nav.authNeedsReauth") : undefined,
+      alert: upstreamExtras && authNeedsAttention ? t("nav.authNeedsReauth") : undefined,
     },
     {
       page: "usage",
@@ -711,7 +712,7 @@ const SETTINGS_ITEMS: { section: SettingsSection; icon: IconComponent }[] = [
   { section: "routing", icon: Route },
   { section: "network", icon: Globe },
   { section: "data", icon: Database },
-  { section: "about", icon: Info },
+  ...(upstreamExtras ? [{ section: "about" as const, icon: Info }] : []),
 ];
 
 function SettingsDirectory({
@@ -779,7 +780,7 @@ function SettingsDirectory({
       </div>
       {!collapsed && version && (
         <div className="shrink-0 px-4 pb-4 text-caption text-fg-3">
-          CC Switch v{version}
+          米团切换 v{version}
         </div>
       )}
     </>

@@ -324,7 +324,7 @@ pub fn get_claude_settings_path() -> PathBuf {
 }
 
 pub(crate) fn get_default_app_config_dir() -> PathBuf {
-    get_home_dir().join(".cc-switch")
+    get_home_dir().join(".mituan-switch") // MITUAN
 }
 
 /// 获取应用配置目录路径 (~/.cc-switch)
@@ -356,7 +356,7 @@ pub fn get_app_config_dir() -> PathBuf {
             if let Ok(home_env) = std::env::var("HOME") {
                 let trimmed = home_env.trim();
                 if !trimmed.is_empty() {
-                    let legacy_dir = PathBuf::from(trimmed).join(".cc-switch");
+                    let legacy_dir = PathBuf::from(trimmed).join(".mituan-switch"); // MITUAN
                     if legacy_dir.join("cc-switch.db").exists() {
                         log::info!(
                             "Detected v3.10.3 legacy database at {}, using it instead of {}",
@@ -928,7 +928,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let home = tempfile::tempdir().unwrap();
-        let dir = home.path().join(".cc-switch");
+        let dir = home.path().join(".mituan-switch"); // MITUAN
         ensure_private_default_app_config_dir(&dir).unwrap();
         assert_eq!(
             fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
@@ -965,7 +965,7 @@ mod tests {
         let target = home.path().join("shared-config");
         fs::create_dir(&target).unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
-        let dir = home.path().join(".cc-switch");
+        let dir = home.path().join(".mituan-switch"); // MITUAN
         symlink(&target, &dir).unwrap();
 
         ensure_private_default_app_config_dir(&dir).unwrap();
@@ -1372,7 +1372,7 @@ mod tests {
 
         // 假装 HOME 指向另一处，并且那里有一份 db——正是会触发回退的形状
         let legacy_home = tempfile::tempdir().expect("tempdir");
-        let legacy_dir = legacy_home.path().join(".cc-switch");
+        let legacy_dir = legacy_home.path().join(".mituan-switch"); // MITUAN
         std::fs::create_dir_all(&legacy_dir).expect("create legacy dir");
         std::fs::write(legacy_dir.join("cc-switch.db"), b"legacy").expect("seed legacy db");
 
@@ -1385,7 +1385,7 @@ mod tests {
 
         drop(env);
 
-        let expected = test_home.path().join(".cc-switch");
+        let expected = test_home.path().join(".mituan-switch"); // MITUAN
         assert_eq!(
             dir, expected,
             "测试 home 优先：不得回退到 HOME 下的旧库目录"

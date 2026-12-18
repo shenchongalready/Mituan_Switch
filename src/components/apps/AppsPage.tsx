@@ -1,3 +1,4 @@
+import { supported } from "@/mituan/policy"; // MITUAN
 import {
   createContext,
   useContext,
@@ -138,7 +139,7 @@ const ROW_BY_APP = Object.fromEntries([
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
-const alphabeticalAppOrder = (Object.keys(ROW_BY_APP) as AppId[]).sort(
+const alphabeticalAppOrder = (Object.keys(ROW_BY_APP) as AppId[]).filter(supported).sort(
   (left, right) =>
     APP_DISPLAY_NAME[left].localeCompare(APP_DISPLAY_NAME[right], "en"),
 );
@@ -463,7 +464,7 @@ export function AppsPage() {
     ...DEFAULT_VISIBLE_APPS,
     ...settings?.visibleApps,
   };
-  const visibleCount = Object.values(visibleApps).filter(Boolean).length;
+  const visibleCount = appOrder.filter((app) => visibleApps[app]).length;
 
   const setVisible = (app: AppId, visible: boolean) => {
     if (!settings) return;

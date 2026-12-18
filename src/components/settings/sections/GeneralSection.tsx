@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Monitor, Moon, Sun } from "lucide-react";
 import type { SettingsFormState } from "@/hooks/useSettings";
@@ -271,14 +272,15 @@ export function GeneralSection({
 
       <SettingsBlock title={t("settings.general.windowAndTerminal")}>
         <SettingsCard>
+          {upstreamExtras && ( // MITUAN
           <SettingsSwitchRow
             label={t("settings.launchOnStartup")}
             checked={!!settings.launchOnStartup}
             onCheckedChange={(value) =>
               void onAutoSave({ launchOnStartup: value })
             }
-          />
-          {settings.launchOnStartup && (
+          />)}
+          {upstreamExtras && settings.launchOnStartup && (
             <SettingsSwitchRow
               label={t("settings.silentStartup")}
               help={{

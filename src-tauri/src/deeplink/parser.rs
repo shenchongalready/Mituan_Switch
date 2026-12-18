@@ -1,6 +1,6 @@
 //! Deep link URL parser
 //!
-//! Parses ccswitch:// URLs into DeepLinkImportRequest structures.
+//! Parses mituanswitch:// URLs into DeepLinkImportRequest structures.
 
 use super::utils::validate_url;
 use super::DeepLinkImportRequest;
@@ -8,10 +8,10 @@ use crate::error::AppError;
 use std::collections::HashMap;
 use url::Url;
 
-/// Parse a ccswitch:// URL into a DeepLinkImportRequest
+/// Parse a mituanswitch:// URL into a DeepLinkImportRequest
 ///
 /// Expected format:
-/// ccswitch://v1/import?resource={type}&...
+/// mituanswitch://v1/import?resource={type}&...
 pub fn parse_deeplink_url(url_str: &str) -> Result<DeepLinkImportRequest, AppError> {
     // Parse URL
     let url = Url::parse(url_str)
@@ -19,9 +19,9 @@ pub fn parse_deeplink_url(url_str: &str) -> Result<DeepLinkImportRequest, AppErr
 
     // Validate scheme
     let scheme = url.scheme();
-    if scheme != "ccswitch" {
+    if scheme != "mituanswitch" {
         return Err(AppError::InvalidInput(format!(
-            "Invalid scheme: expected 'ccswitch', got '{scheme}'"
+            "Invalid scheme: expected 'mituanswitch', got '{scheme}'"
         )));
     }
 
@@ -56,6 +56,12 @@ pub fn parse_deeplink_url(url_str: &str) -> Result<DeepLinkImportRequest, AppErr
         .clone();
 
     // Dispatch to appropriate parser based on resource type
+    // MITUAN: existing imports only, restricted to enabled clients.
+    if let Some(app) = params.get("app") {
+        if !matches!(app.as_str(), "opencode" | "claude" | "codex") {
+            return Err(AppError::InvalidInput("该工具未开放".into()));
+        }
+    }
     match resource.as_str() {
         "provider" => parse_provider_deeplink(&params, version, resource),
         "prompt" => parse_prompt_deeplink(&params, version, resource),
@@ -491,7 +497,7 @@ mod tests {
     fn parse_provider_rejects_invalid_usage_base_url() {
         for bad in ["javascript:alert(1)", "file:///etc/passwd", "not-a-url"] {
             let link = Url::parse_with_params(
-                "ccswitch://v1/import",
+                "mituanswitch://v1/import",
                 &[
                     ("resource", "provider"),
                     ("app", "claude"),
@@ -510,7 +516,7 @@ mod tests {
             );
         }
 
-        let valid = "ccswitch://v1/import?resource=provider&app=claude&name=Test&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-1&usageBaseUrl=https%3A%2F%2Fusage.example.com";
+        let valid = "mituanswitch://v1/import?resource=provider&app=claude&name=Test&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-1&usageBaseUrl=https%3A%2F%2Fusage.example.com";
         assert!(parse_deeplink_url(valid).is_ok());
     }
 }

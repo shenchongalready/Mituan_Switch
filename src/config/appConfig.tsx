@@ -29,7 +29,7 @@ export function orderAppIds(
   saved: readonly string[] | undefined,
   defaults: readonly AppId[] = APP_IDS,
 ): AppId[] {
-  if (!saved?.length) return [...defaults];
+  if (!saved?.length) return defaults.filter((app) => APP_IDS.includes(app)); // MITUAN
   const known = new Set<string>(APP_IDS);
   const ordered: AppId[] = [];
   for (const id of saved) {
@@ -45,7 +45,7 @@ export function orderAppIds(
       .find((id) => ordered.includes(id));
     ordered.splice(previous ? ordered.indexOf(previous) + 1 : 0, 0, app);
   });
-  return ordered;
+  return ordered.filter((app) => APP_IDS.includes(app)); // MITUAN
 }
 
 export function usesGeminiStyleForm(appId: string): boolean {

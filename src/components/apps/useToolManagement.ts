@@ -1,3 +1,4 @@
+import { supported } from "@/mituan/policy"; // MITUAN
 import {
   useCallback,
   useEffect,
@@ -70,7 +71,7 @@ export interface ToolVersion {
   manual_update_only?: boolean;
 }
 
-export const TOOL_NAMES = [
+const UPSTREAM_TOOL_NAMES = [
   "claude",
   "codex",
   "gemini",
@@ -90,7 +91,8 @@ export const TOOL_NAMES = [
   "qoder",
   "qodercn",
 ] as const;
-export type ToolName = (typeof TOOL_NAMES)[number];
+export type ToolName = (typeof UPSTREAM_TOOL_NAMES)[number];
+export const TOOL_NAMES = UPSTREAM_TOOL_NAMES.filter(supported);
 export type ToolLifecycleAction = "install" | "update" | "uninstall";
 
 export function hermesUninstallMayLeaveFiles(plan: ToolUninstallPlan) {

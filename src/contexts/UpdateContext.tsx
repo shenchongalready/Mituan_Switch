@@ -1,3 +1,4 @@
+import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import React, {
   createContext,
   useContext,
@@ -123,7 +124,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const isCheckingRef = useRef(false);
 
   const checkUpdate = useCallback(async () => {
-    if (isCheckingRef.current) return false;
+    if (!upstreamExtras || isCheckingRef.current) return false;
     isCheckingRef.current = true;
     setIsChecking(true);
     setError(null);
