@@ -4,7 +4,7 @@ import { useDshAccountStatus } from "@/components/providers/DshAccount";
 import { dshApi } from "@/lib/api/dsh";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import { renderWithQueryClient } from "../../tests/utils/testQueryClient";
-import { displayTools, tools } from "./policy";
+import { displayTools } from "./policy";
 
 vi.mock("@/lib/query/quotaPolicy", () => ({
   useQuotaPolicy: () => ({ autoAllowed: true, manualOnly: false }),
@@ -32,27 +32,26 @@ beforeAll(() => {
   });
 });
 
-it.each(displayTools.filter((app) => !tools.some((id) => app === id)))(
-  "%s opens a custom card without a path back to presets",
-  async (appId) => {
-    const { baseElement } = renderWithQueryClient(
-      <AddProviderDialog
-        open
-        appId={appId}
-        onOpenChange={vi.fn()}
-        onSubmit={vi.fn()}
-      />,
-    );
-    await waitFor(() =>
-      expect(
-        baseElement.querySelector("#provider-form input"),
-      ).toBeInTheDocument(),
-    );
-    expect(baseElement.querySelector("[data-preset-selector]")).toBeNull();
-    expect(baseElement.textContent).not.toContain("providerPreset.change");
-    expect(baseElement.textContent).not.toContain("providerPreset.backToPick");
-  },
-);
+it.each(
+  displayTools.filter((app) => !["claude", "codex", "opencode"].includes(app)),
+)("%s opens a custom card without a path back to presets", async (appId) => {
+  const { baseElement } = renderWithQueryClient(
+    <AddProviderDialog
+      open
+      appId={appId}
+      onOpenChange={vi.fn()}
+      onSubmit={vi.fn()}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      baseElement.querySelector("#provider-form input"),
+    ).toBeInTheDocument(),
+  );
+  expect(baseElement.querySelector("[data-preset-selector]")).toBeNull();
+  expect(baseElement.textContent).not.toContain("providerPreset.change");
+  expect(baseElement.textContent).not.toContain("providerPreset.backToPick");
+});
 
 it("does not poll the removed DeepSeek account command on the provider page", () => {
   const status = vi

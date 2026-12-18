@@ -27,7 +27,20 @@ describe("visible tools are independent of Mituan device cards", () => {
   });
 
   it("never offers a managed connection for a display-only tool", () => {
-    expect(tools).toEqual(["claude", "codex", "opencode"]);
+    expect(tools).toEqual([
+      "claude",
+      "codex",
+      "opencode",
+      "qoder",
+      "mcode",
+      "zcode",
+    ]);
+    for (const app of ["qoder", "mcode", "zcode"])
+      for (const kind of ["gpt", "claude"]) {
+        expect(canConnect(app, kind, "direct")).toBe(true);
+        for (const mode of ["route", "stack"])
+          expect(canConnect(app, kind, mode)).toBe(false);
+      }
     const excluded = [
       "openclaw",
       "hermes",

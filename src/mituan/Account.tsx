@@ -23,7 +23,7 @@ import {
 import { LedgerView } from "./LedgerView";
 import { LoginCard } from "./LoginCard";
 import { LogoutDialog } from "./LogoutDialog";
-import { toolNames, type MituanToolId } from "./policy";
+import { needsModelChoice, toolNames, type MituanToolId } from "./policy";
 import type {
   AutoSetupReport,
   Bill,
@@ -108,6 +108,7 @@ export function Account({
     await Promise.all([
       cache.invalidateQueries({ queryKey: ["providers"] }),
       cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
+      cache.invalidateQueries({ queryKey: ["zcode", "liveProviderIds"] }),
       invoke("update_tray_menu").catch(() => false),
     ]);
   };
@@ -239,7 +240,9 @@ export function Account({
       });
       await refreshCards();
       setNotice(
-        `${toolNames[app]} 卡片已更新，可点击「前往工具页启用」或到对应工具页切换连接模式。`,
+        needsModelChoice(app)
+          ? `${toolNames[app]} 卡片已写入，请重启工具并在工具中选择模型。`
+          : `${toolNames[app]} 卡片已更新，可点击「前往工具页启用」或到对应工具页切换连接模式。`,
       );
     }).finally(() => {
       setBusyToolKey(null);

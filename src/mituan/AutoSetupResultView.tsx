@@ -10,7 +10,7 @@ import { AppGlyph } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { FriendlyError } from "./errors";
-import { toolNames, type MituanToolId } from "./policy";
+import { needsModelChoice, toolNames, type MituanToolId } from "./policy";
 import type { AutoSetupReport, AutoSetupToolItem } from "./types";
 
 interface AutoSetupResultViewProps {
@@ -41,7 +41,10 @@ function modeChipForItem(item: AutoSetupToolItem) {
   }
   return {
     key: "mode",
-    label: item.app === "opencode" ? "已添加至配置" : "直连已启用",
+    label:
+      item.app === "opencode" || needsModelChoice(item.app)
+        ? "已添加至配置"
+        : "直连已启用",
     tone: "direct" as const,
   };
 }
@@ -52,6 +55,10 @@ function formatOriginalCardSummary(group: GroupedToolItems): string {
   )?.original_card_name;
   if (named) {
     return `保存在「${named.trim()}」卡片`;
+  }
+  if (needsModelChoice(group.app)) {
+    const first = group.items[0];
+    return `原有默认选择不变。请在工具内选择 ${first.pool_type === "gpt" ? "GPT" : "MiniMax"} 池的 ${first.model}。`;
   }
   if (group.app === "opencode") {
     return "共存模式，已保留原有供应商与默认模型";
@@ -235,8 +242,12 @@ export function AutoSetupResultView({
                           </div>
                         </div>
                         <div className="min-w-0 space-y-1">
-                          <div className="text-fg-3">原配置保存卡片</div>
-                          <div className="truncate font-medium text-fg-1">
+                          <div className="text-fg-3">
+                            {needsModelChoice(group.app)
+                              ? "选用模型"
+                              : "原配置保存卡片"}
+                          </div>
+                          <div className="break-words font-medium text-fg-1">
                             {formatOriginalCardSummary(group)}
                           </div>
                         </div>

@@ -143,7 +143,7 @@ export function AccountSignedInView({
           />
           <SettingsRow
             label="工具默认配置"
-            description="Codex 直连 GPT，Claude Code 优先直连 MiniMax，没有该池时使用 GPT。OpenCode 追加可用卡片。保留路由、聚合和无法确认的配置。"
+            description="Codex 直连 GPT，Claude Code 优先直连 MiniMax，没有该池时使用 GPT。OpenCode 追加可用卡片。Qoder CLI、MiniMax Code 和 ZCode 追加两池中可用的卡片，请在工具内选模型。保留路由、聚合和无法确认的配置。"
             control={
               <Button
                 type="button"

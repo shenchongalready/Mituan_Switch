@@ -53,8 +53,8 @@ fn cards_have_expected_shape() {
             assert!(notes.contains(if g { "GPT 池" } else { "MiniMax 池" }));
             assert!(notes.contains(&pool(g).allowed_models[0]));
             assert_eq!(notes.contains("直连"), g || app != AppType::Codex);
-            assert_eq!(notes.contains("路由"), app != AppType::OpenCode);
-            assert_eq!(notes.contains("聚合"), app != AppType::OpenCode);
+            assert_eq!(notes.contains("路由"), !app.spec().additive);
+            assert_eq!(notes.contains("聚合"), !app.spec().additive);
             assert_ne!(
                 p.id,
                 make_card(&app, 8, &pool(g), &Secret::new("test"))
@@ -152,7 +152,7 @@ fn isolated_logout() {
     for app in TOOLS.iter().filter(|app| !CARD_TOOLS.contains(app)) {
         s.db.save_provider(app, &unmanaged).unwrap();
     }
-    for app in CARD_TOOLS {
+    for app in STANDARD {
         if case != "fresh" && app != AppType::OpenCode {
             let orig = make_card(&app, 99, &pool(true), &Secret::new("sk-original")).unwrap();
             let mut orig = Provider::with_id(
@@ -221,7 +221,7 @@ fn isolated_logout() {
     }
     rt.block_on(cleanup(&s, 4)).unwrap();
     rt.block_on(cleanup(&s, 4)).unwrap();
-    for a in CARD_TOOLS {
+    for a in STANDARD {
         assert!(!s
             .db
             .get_all_providers(&a)
@@ -454,7 +454,14 @@ fn display_and_device_card_scopes() {
     );
     assert_eq!(
         CARD_TOOLS,
-        [AppType::Claude, AppType::Codex, AppType::OpenCode]
+        [
+            AppType::Claude,
+            AppType::Codex,
+            AppType::OpenCode,
+            AppType::Qoder,
+            AppType::Mcode,
+            AppType::ZCode
+        ]
     );
     for app in AppType::all() {
         let visible = !matches!(

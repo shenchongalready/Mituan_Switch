@@ -1,7 +1,7 @@
 //! MITUAN: bootstrap is a single explicit sign-in, never an effect of page load.
 use super::*;
 use crate::{live::engine::DeviceStore, mode::state};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 const UNKNOWN: &str = "无法确认原配置，未自动切换";
 const ROUTED: &str = "正在路由或聚合，已保留当前模式";
@@ -11,7 +11,7 @@ fn tool(a: &AppType) -> &'static str {
     match a {
         AppType::Claude => "Claude Code",
         AppType::Codex => "Codex",
-        _ => "OpenCode",
+        _ => a.display_name(),
     }
 }
 
@@ -317,20 +317,23 @@ impl Target {
     }
 }
 
-fn targets(s: &AppState) -> (Vec<Target>, Report) {
+fn targets(s: &AppState) -> (Vec<Target>, Vec<AppType>, Report) {
     let mut apps = vec![];
     let mut notes = Report::default();
+    let mut extras = vec![];
     for app in CARD_TOOLS {
-        if crate::commands::tool_runs_in_wsl(app.as_str())
-            || crate::commands::locate_detected_tool(app.as_str(), Duration::from_secs(3)).is_err()
-        {
+        if !additive::installed(&app) {
             notes.skip(
                 &app,
                 &format!(
-                    "未检测到本机命令，安装后可在账号页点「添加 {}」。",
+                    "未确认本机安装，安装后可在账号页点「添加 {}」。",
                     tool(&app)
                 ),
             );
+            continue;
+        }
+        if additive::APPS.contains(&app) {
+            extras.push(app);
             continue;
         }
         apps.push(Target {
@@ -339,7 +342,7 @@ fn targets(s: &AppState) -> (Vec<Target>, Report) {
             defaults: vec![],
         });
     }
-    (apps, notes)
+    (apps, extras, notes)
 }
 
 pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> AccountResult<Report> {
@@ -347,7 +350,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
         return Ok(Report::default());
     }
     let state = s.clone();
-    let (mut apps, mut notes) = tokio::task::spawn_blocking(move || targets(&state))
+    let (mut apps, extras, mut notes) = tokio::task::spawn_blocking(move || targets(&state))
         .await
         .map_err(|_| AccountError::DatabaseUnavailable)?;
     if manual {
@@ -367,11 +370,29 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
             true
         });
     }
-    if apps.is_empty() {
+    if apps.is_empty() && extras.is_empty() {
         return Ok(notes);
     }
     let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
     let pools = client.list().await?;
+    let mut pending = vec![];
+    for a in extras {
+        let preflight = (|| {
+            let rows = additive::ordered(&a, &pools)?
+                .into_iter()
+                .map(|p| make_card(&a, owner, p, &Secret::new("preview")).map_err(|_| UNKNOWN))
+                .collect::<Check<Vec<_>>>()?;
+            Ok((additive::Batch::preflight(s, &a, &rows)?, rows))
+        })();
+        match preflight {
+            Ok(item) => pending.push(item),
+            Err(why) => notes.skip(&a, why),
+        }
+    }
+    if apps.is_empty() && pending.is_empty() {
+        return Ok(notes);
+    }
+    let mut added = std::collections::HashMap::new();
     let device = device(s).map_err(|_| AccountError::DatabaseUnavailable)?;
     // Decide from entitlements, never switch to GPT just because issuing MiniMax failed.
     let has_minimax = pools
@@ -406,6 +427,17 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                 continue;
             }
         };
+        for (batch, expected) in &pending {
+            let a = &batch.app;
+            let row =
+                make_card(a, owner, &pool, &key).map_err(|_| AccountError::PoolUnavailable)?;
+            if expected
+                .iter()
+                .any(|p| p.id == row.id && p.name == row.name)
+            {
+                added.insert(row.id.clone(), (Candidate::new(&row, &pool), row));
+            }
+        }
         for target in &mut apps {
             let app = &target.app;
             let row =
@@ -441,6 +473,34 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
     }
     let state = s.clone();
     tokio::task::spawn_blocking(move || {
+        let mut changes = vec![];
+        let mut reports = vec![];
+        for (b, expected) in pending {
+            let Some(items) = expected
+                .iter()
+                .map(|row| added.remove(&row.id))
+                .collect::<Option<Vec<_>>>()
+            else {
+                notes.skip(&b.app, "号池或设备令牌未就绪，未写入。");
+                continue;
+            };
+            let (candidates, rows): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+            reports.push((b.app.clone(), candidates));
+            changes.push((b, rows));
+        }
+        let result = additive::commit(&state, changes, false);
+        for (a, candidates) in reports {
+            if let Err(reason) = result {
+                notes.skip(&a, reason);
+                continue;
+            }
+            for c in &candidates {
+                notes.enabled(&a, c, None);
+            }
+            notes
+                .lines
+                .push(format!("{}：已追加供应商，请在工具内选择模型。", tool(&a)));
+        }
         for target in apps {
             let result = target.activate(&state, &mut notes);
             log::info!(

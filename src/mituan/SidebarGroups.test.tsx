@@ -287,7 +287,7 @@ describe("Mituan six-group sidebar navigation", () => {
   });
 });
 
-describe("Pool icons, 3-tool card provisioning rows, and login-gate background toast suppression", () => {
+describe("Pool icons, 6-tool card provisioning rows, and login-gate background toast suppression", () => {
   const samplePools = [
     {
       plan_id: "17",
@@ -311,7 +311,7 @@ describe("Pool icons, 3-tool card provisioning rows, and login-gate background t
     },
   ];
 
-  it("shows OpenAI icon for GPT pools, MiniMax icon for MiniMax pools, and lists only the 3 card-capable tools on Account page", () => {
+  it("shows OpenAI icon for GPT pools, MiniMax icon for MiniMax pools, and lists only the 6 card-capable tools on Account page", () => {
     expect(poolIconName("gpt")).toBe("openai");
     expect(poolIconName("claude")).toBe("minimax");
 
@@ -340,7 +340,7 @@ describe("Pool icons, 3-tool card provisioning rows, and login-gate background t
     expect(container.querySelector('[data-pool-icon="openai"]')).toBeTruthy();
     expect(container.querySelector('[data-pool-icon="minimax"]')).toBeTruthy();
 
-    // 只列出 Claude Code、Codex、OpenCode 的添加按钮，其余 10 款工具均不出现添加按钮
+    // 两池各列出六个发卡工具，其余七款不显示添加按钮
     expect(
       screen.getAllByRole("button", { name: /添加 Claude Code/ }),
     ).toHaveLength(2);
@@ -350,15 +350,17 @@ describe("Pool icons, 3-tool card provisioning rows, and login-gate background t
     expect(
       screen.getAllByRole("button", { name: /添加 OpenCode/ }),
     ).toHaveLength(2);
+    for (const name of ["ZCode", "Qoder CLI", "MiniMax Code"]) {
+      expect(
+        screen.getAllByRole("button", { name: new RegExp("添加 " + name) }),
+      ).toHaveLength(2);
+    }
     for (const nonCardName of [
       "Claude Desktop",
       "Gemini",
       "Antigravity",
       "Grok Build",
-      "ZCode",
-      "Qoder",
       "DeepSeek",
-      "MiniMax Code",
       "Kimi",
       "WorkBuddy",
     ]) {

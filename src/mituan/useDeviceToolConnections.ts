@@ -1,13 +1,16 @@
+import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
 import { useCallback } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
-import {
-  providersQueryOptions,
-  type ProvidersQueryData,
-} from "@/lib/query/queries";
+import { providersQueryOptions } from "@/lib/query/queries";
 import type { AppModeView, ProxyStack } from "@/types/proxy";
-import { canConnect, matchesPoolCardId, type MituanToolId } from "./policy";
+import {
+  tools,
+  canConnect,
+  matchesPoolCardId,
+  type MituanToolId,
+} from "./policy";
 import type { Pool, ToolConnectionInfo } from "./types";
 
 function hasTauriRuntime(): boolean {
@@ -18,7 +21,7 @@ function hasTauriRuntime(): boolean {
 }
 
 /**
- * 读取这台电脑上 Claude Code、Codex、OpenCode 当前的供应商列表与生效模式，
+ * 读取这台电脑上 可接入米团工具 当前的供应商列表与生效模式，
  * 用于在米团号池卡片上准确展示每个工具的接入状态（直连 / 路由 / 聚合 / 已接入 / 已添加卡片 / 未接入）。
  */
 export function useDeviceToolConnections(
@@ -28,7 +31,7 @@ export function useDeviceToolConnections(
   const fetchEnabled = enabled && hasTauriRuntime();
 
   const providerQueries = useQueries({
-    queries: (["claude", "codex", "opencode"] as const).map((app) => ({
+    queries: tools.map((app) => ({
       ...providersQueryOptions(app),
       enabled: fetchEnabled,
     })),
@@ -67,9 +70,7 @@ export function useDeviceToolConnections(
     enabled: fetchEnabled,
   });
 
-  const claudeProviders = providerQueries[0]?.data;
-  const codexProviders = providerQueries[1]?.data;
-  const opencodeProviders = providerQueries[2]?.data;
+  const { data: zcodeLiveIds } = useZcodeLiveProviderIds(fetchEnabled);
   const claudeStack = stackQueries[0]?.data;
   const codexStack = stackQueries[1]?.data;
 
@@ -81,20 +82,21 @@ export function useDeviceToolConnections(
         return { kind: "not_added", directSupported };
       }
 
-      const dataMap: Record<MituanToolId, ProvidersQueryData | undefined> = {
-        claude: claudeProviders,
-        codex: codexProviders,
-        opencode: opencodeProviders,
-      };
-      const providersRecord = dataMap[app]?.providers ?? {};
+      const data = providerQueries[tools.indexOf(app)]?.data;
+      const providersRecord = data?.providers ?? {};
       const matchingId = Object.keys(providersRecord).find((id) =>
         matchesPoolCardId(id, app, pool.pool_type, planId),
       );
       const provisionedKey = `${planId}:${app}`;
 
-      if (app === "opencode") {
-        const liveList = Array.isArray(opencodeLiveIds) ? opencodeLiveIds : [];
-        if (matchingId && liveList.includes(matchingId)) {
+      if (app !== "claude" && app !== "codex") {
+        const ids = app === "opencode" ? opencodeLiveIds : zcodeLiveIds;
+        const active =
+          matchingId &&
+          (app === "mcode" || app === "qoder"
+            ? providersRecord[matchingId]?.meta?.liveConfigManaged === true
+            : Array.isArray(ids) && ids.includes(matchingId));
+        if (active) {
           return {
             kind: "active_additive",
             cardId: matchingId,
@@ -121,7 +123,7 @@ export function useDeviceToolConnections(
       };
 
       const modeView = modeMap[app];
-      const currentId = dataMap[app]?.currentProviderId ?? "";
+      const currentId = data?.currentProviderId ?? "";
 
       if (matchingId) {
         if (modeView?.mode === "stack") {
@@ -173,13 +175,13 @@ export function useDeviceToolConnections(
     },
     [
       claudeMode,
-      claudeProviders,
+      providerQueries,
       claudeStack,
       codexMode,
-      codexProviders,
+      zcodeLiveIds,
       codexStack,
       opencodeLiveIds,
-      opencodeProviders,
+
       sessionProvisioned,
     ],
   );

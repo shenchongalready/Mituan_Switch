@@ -16,7 +16,16 @@ export const displayTools = [
 ] as const;
 
 // Account actions and card IDs use only this subset, even when more tools are installed.
-export const tools = ["claude", "codex", "opencode"] as const;
+export const tools = [
+  "claude",
+  "codex",
+  "opencode",
+  "qoder",
+  "mcode",
+  "zcode",
+] as const;
+export const needsModelChoice = (app: MituanToolId) =>
+  app === "qoder" || app === "mcode" || app === "zcode";
 export type MituanToolId = (typeof tools)[number];
 export const upstreamExtras = false;
 
@@ -39,12 +48,17 @@ export function canConnect(app: string, kind: string, mode: string) {
   if (!tools.some((tool) => tool === app) || !["gpt", "claude"].includes(kind))
     return false;
   if (mode === "direct") return app !== "codex" || kind === "gpt";
-  return app !== "opencode" && ["route", "stack"].includes(mode);
+  return (
+    (app === "claude" || app === "codex") && ["route", "stack"].includes(mode)
+  );
 }
 export const toolNames = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  qoder: "Qoder CLI",
+  mcode: "MiniMax Code",
+  zcode: "ZCode",
 };
 
 import type { CardPresentation } from "@/components/providers/presentation";

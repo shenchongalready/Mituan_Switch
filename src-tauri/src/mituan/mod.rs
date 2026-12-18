@@ -1,4 +1,5 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
+mod additive;
 mod error;
 mod first_login;
 pub(crate) mod gate;
@@ -33,7 +34,15 @@ pub const TOOLS: [AppType; 13] = [
     AppType::ZCode,
     AppType::Qoder,
 ];
-const CARD_TOOLS: [AppType; 3] = [AppType::Claude, AppType::Codex, AppType::OpenCode];
+const STANDARD: [AppType; 3] = [AppType::Claude, AppType::Codex, AppType::OpenCode];
+const CARD_TOOLS: [AppType; 6] = [
+    AppType::Claude,
+    AppType::Codex,
+    AppType::OpenCode,
+    AppType::Qoder,
+    AppType::Mcode,
+    AppType::ZCode,
+];
 const PREFIX: &str = "mituan-device-";
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
@@ -113,7 +122,7 @@ pub fn before_switch(s: &AppState, app: &AppType, id: &str) -> std::result::Resu
     {
         return Err(AppError::Message("正在退出米团".into()));
     }
-    if app == &AppType::OpenCode || current::is_proxy(app) {
+    if app.spec().additive || current::is_proxy(app) {
         return Ok(());
     }
     if app == &AppType::Codex && id.contains("-claude-") {
@@ -169,9 +178,8 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         (AppType::Claude, _) => ("anthropic", "直连、路由、聚合"),
         (AppType::Codex, true) => ("openai_responses", "直连、路由、聚合"),
         (AppType::Codex, false) => ("anthropic", "路由、聚合"),
-        (AppType::OpenCode, true) => ("openai_responses", "直连"),
-        (AppType::OpenCode, false) => ("anthropic", "直连"),
-        _ => return Err("暂不支持该工具".into()),
+        (_, true) => ("openai_responses", "直连"),
+        (_, false) => ("anthropic", "直连"),
     };
     let v = match app {
         AppType::Claude => {
@@ -191,7 +199,7 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
         AppType::OpenCode => {
             json!({"npm":if g{"@ai-sdk/openai"}else{"@ai-sdk/anthropic"},"name":name,"options":{"baseURL":format!("{API}/v1"),"apiKey":key},"models":p.allowed_models.iter().map(|m|(m.clone(),json!({"name":m}))).collect::<serde_json::Map<_,_>>() })
         }
-        _ => return Err("暂不支持该工具".into()),
+        _ => additive::config(app, g, &name, &key, &p.allowed_models),
     };
     let mut row = Provider::with_id(id, name, v, None);
     row.icon = Some(if g { "openai" } else { "minimax" }.into());
@@ -219,6 +227,7 @@ fn contains_key(config: &Value) -> Option<&str> {
         "/auth/OPENAI_API_KEY",
         "/env/ANTHROPIC_AUTH_TOKEN",
         "/options/apiKey",
+        "/apiKey",
     ]
     .iter()
     .find_map(|p| config.pointer(p)?.as_str())
@@ -265,7 +274,7 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
     let prefix = tag(uid);
     let mut jobs = vec![];
     let mut keys = vec![];
-    for app in CARD_TOOLS {
+    for app in STANDARD {
         let rows =
             s.db.get_all_providers(&app)
                 .map_err(|_| AccountError::RestoreFailed)?;
@@ -348,6 +357,11 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
             return Err(AccountError::RestoreFailed);
         }
     }
+    let extra = s.clone();
+    tokio::task::spawn_blocking(move || additive::cleanup(&extra, uid))
+        .await
+        .map_err(|_| AccountError::RestoreFailed)?
+        .map_err(|_| AccountError::RestoreFailed)?;
     for (a, ids, _) in jobs {
         let state = s.clone();
         tokio::task::spawn_blocking(move || -> AccountResult<()> {
@@ -406,6 +420,10 @@ async fn store_card(
         let id = row.id.clone();
         let mut stage = "write";
         let result = (|| {
+            if additive::APPS.contains(&app) {
+                additive::manual(&state, &app, row).map_err(|_| AccountError::CardWriteFailed)?;
+                return Ok(());
+            }
             save(&state, app.clone(), row).map_err(|_| AccountError::CardWriteFailed)?;
             stage = "readback";
             if !ProviderService::list(&state, app.clone())

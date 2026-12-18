@@ -229,6 +229,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     await Promise.all([
       cache.invalidateQueries({ queryKey: ["providers"] }),
       cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
+      cache.invalidateQueries({ queryKey: ["zcode", "liveProviderIds"] }),
     ]);
   }, [cache]);
 
