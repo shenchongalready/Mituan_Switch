@@ -1,3 +1,4 @@
+import { extractErrorMessage } from "@/utils/errorUtils";
 import type { QuotaTone } from "@/components/quota/quotaRules";
 import type { CardChip } from "@/components/providers/presentation";
 import type { Pool } from "./types";
@@ -150,6 +151,23 @@ const accountErrors = {
     detail: "请等待本次退出完成。",
   },
 } satisfies Record<string, FriendlyError>;
+
+// A running task can lose access between two IPC calls. Do not stringify its rejection.
+export function backgroundTaskError(error: unknown): string {
+  if (error && typeof error === "object" && "code" in error) {
+    const code = error.code;
+    if (
+      typeof code === "string" &&
+      Object.prototype.hasOwnProperty.call(accountErrors, code)
+    ) {
+      return accountErrors[code as keyof typeof accountErrors].title;
+    }
+  }
+  const message = extractErrorMessage(error).trim();
+  return message && !message.includes("[object Object]")
+    ? message
+    : "暂时无法完成，请稍后重试";
+}
 
 export function formatMituanError(
   raw: unknown,

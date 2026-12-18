@@ -7,7 +7,7 @@ import {
   DEFAULT_MODEL_CATALOG_SOURCE,
   type ModelCatalogSource,
 } from "@/types/usage";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import { backgroundTaskError } from "@/mituan/errors"; // MITUAN
 
 /**
  * CC Switch 自己在后台发的请求（检查更新、同步模型定价）失败时，告诉用户是哪个请求、
@@ -43,7 +43,7 @@ const NETWORK_FAILURE =
   /error sending request|connect|tunnel|dns error|timed out|timeout/i;
 
 function detailOf(error: unknown): string {
-  const text = (extractErrorMessage(error) || String(error)).trim();
+  const text = backgroundTaskError(error); // MITUAN
   if (NETWORK_FAILURE.test(text)) {
     return i18n.t("backgroundTask.networkError");
   }
