@@ -412,7 +412,7 @@ impl Card {
     fn changed(&self) -> bool {
         self.reset_model
             || self.old.as_ref().is_none_or(|p| {
-                p.settings_config != self.row.settings_config
+                !additive::settings_match(&self.app, p, &self.row)
                     || p.name != self.row.name
                     || p.notes != self.row.notes
                     || p.icon != self.row.icon

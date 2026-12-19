@@ -102,6 +102,52 @@ pub(super) fn config(
     }
 }
 
+// Upstream expands these cards on read. Remove only exact, derivable copies
+// for comparison; the ownership check still fingerprints the unmodified file.
+pub(super) fn settings_match(app: &AppType, old: &Provider, new: &Provider) -> bool {
+    let expected = &new.settings_config;
+    if old.settings_config == *expected {
+        return true;
+    }
+    if !matches!(app, AppType::Dsh | AppType::ZCode) {
+        return false;
+    }
+
+    fn omit(fields: &mut serde_json::Map<String, Value>, key: &str, derived: &Value) {
+        if fields.get(key) == Some(derived) {
+            fields.remove(key);
+        }
+    }
+
+    let mut read = old.settings_config.clone();
+    let Some(fields) = read.as_object_mut() else {
+        return false;
+    };
+    if *app == AppType::Dsh {
+        fields.entry("enabled").or_insert(json!(true));
+        fields.entry("kind").or_insert(json!("custom"));
+        omit(fields, "displayName", &expected["name"]);
+        omit(fields, "baseURL", &expected["options"]["baseURL"]);
+        omit(fields, "apiKeyEnv", &json!(native::dsh_ref(&new.id)));
+    }
+    let empty = json!({});
+    if let Some(options) = fields.get_mut("options").and_then(Value::as_object_mut) {
+        omit(options, "headers", &empty);
+    }
+    if let Some(models) = fields.get_mut("models").and_then(Value::as_object_mut) {
+        for (id, model) in models {
+            let Some(m) = model.as_object_mut() else {
+                return false;
+            };
+            omit(m, "limit", &empty);
+            if *app == AppType::Dsh {
+                omit(m, "id", &json!(id));
+            }
+        }
+    }
+    read == *expected
+}
+
 fn path(app: &AppType) -> PathBuf {
     match app {
         AppType::Qoder => qoder::data_dir(qoder::current_edition()).join("settings.json"),

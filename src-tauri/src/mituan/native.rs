@@ -88,7 +88,7 @@ fn work_doc(bytes: &[u8]) -> Check<Value> {
     Ok(json!({"providers":providers,"entries":models,"available":d.get("availableModels")}))
 }
 
-fn dsh_ref(id: &str) -> String {
+pub(super) fn dsh_ref(id: &str) -> String {
     format!(
         "CC_SWITCH_DSH_{}",
         id.replace('-', "_").to_ascii_uppercase()

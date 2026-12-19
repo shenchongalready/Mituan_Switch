@@ -6,7 +6,7 @@ use AppType::*;
 #[test]
 fn isolated_sync() {
     let Ok(case) = std::env::var("MITUAN_SYNC_CASE") else {
-        let cases="pick listed unlisted edit-key edit-url grok-other all direct route stack failures protection partial changed change-model restore extra defer legacy race private expired";
+        let cases="pick listed unlisted edit-key edit-url grok-other all direct route stack failures protection partial changed change-model restore extra defer legacy race private expired readback readback-key readback-model readback-edit-key readback-edit-url readback-edit-limit";
         for case in cases.split_whitespace() {
             let home = tempfile::tempdir().unwrap();
             let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
@@ -48,11 +48,11 @@ fn isolated_sync() {
         }
         p
     };
-    let invoke = |installed: &[AppType], pools: Vec<PoolView>, key: &str| {
+    let run_cards = |run: Run, installed: &[AppType], pools: Vec<PoolView>, key: &str| {
         let mut calls = Vec::new();
-        let selected = targets(&s, |a| installed.contains(a), Run::Sync);
+        let selected = targets(&s, |a| installed.contains(a), run);
         let r = rt
-            .block_on(load(&s, Run::Sync, selected, 4, pools, |id, _, _| {
+            .block_on(load(&s, run, selected, 4, pools, |id, _, _| {
                 assert!(!calls.contains(&id));
                 calls.push(id.clone());
                 async move {
@@ -76,14 +76,18 @@ fn isolated_sync() {
         let mut v = json!({});
         r.attach(&mut v);
         assert!(!v.to_string().contains("sk-") && !v.to_string().contains("secret-example"));
-        assert!(
+        assert!(if case.starts_with("readback") {
+            s.db.get_setting(USED).unwrap().is_some() && s.db.get_setting(SEEN).unwrap().is_some()
+        } else {
             s.db.get_setting(USED).unwrap().is_none() && s.db.get_setting(SEEN).unwrap().is_none()
-        );
+        });
         if matches!(case.as_str(), "partial" | "direct" | "pick") {
             println!("response {case} {key} {v}");
         }
         (v["auto_setup"].take(), calls.len())
     };
+    let invoke =
+        |installed: &[AppType], pools, key: &str| run_cards(Run::Sync, installed, pools, key);
     let id = |a: &AppType, g: bool| make_card(a, 4, &pool(g), &Secret::new("x")).unwrap().id;
     let row = |a: &AppType, g: bool| s.db.get_provider_by_id(&id(a, g), a).unwrap();
     let selection = |a: &AppType| current::provider_for(&s.db, a, Purpose::Direct).unwrap();
@@ -217,6 +221,137 @@ fn isolated_sync() {
                     .all(|v| v["code"] == "CARD_CONFLICT"
                         && v["reason"].as_str().unwrap().contains("同步全部卡片")));
                 assert_eq!(snapshot(), before);
+            }
+        }
+        "readback"
+        | "readback-key"
+        | "readback-model"
+        | "readback-edit-key"
+        | "readback-edit-url"
+        | "readback-edit-limit" => {
+            use crate::{dsh_config as dsh, zcode_config as zcode};
+            use sha2::{Digest, Sha256};
+            let tools = [Dsh, ZCode];
+            assert!(begin_login(&s).unwrap());
+            assert_eq!(run_cards(Run::Login, &tools, dual(), "first").1, 2);
+            let read_back = || {
+                ProviderService::list(&s, Dsh).unwrap();
+                crate::services::provider::import_zcode_providers_from_live(&s).unwrap();
+            };
+            read_back();
+            for a in &tools {
+                for g in [true, false] {
+                    let p = row(a, g).unwrap();
+                    let model = &pool(g).allowed_models[0];
+                    assert_eq!(p.settings_config["models"][model]["limit"], json!({}));
+                }
+            }
+            let member_edit = case.starts_with("readback-edit-");
+            if member_edit {
+                for a in &tools {
+                    let mut p = row(a, true).unwrap();
+                    let cfg = &mut p.settings_config;
+                    match case.as_str() {
+                        "readback-edit-key" => cfg["options"]["apiKey"] = json!("sk-member"),
+                        "readback-edit-url" => {
+                            cfg["options"]["baseURL"] = json!("https://member.invalid/v1")
+                        }
+                        "readback-edit-limit" => {
+                            cfg["models"]["gpt-6.3-astra"]["limit"]["context"] = json!(32768)
+                        }
+                        _ => unreachable!(),
+                    }
+                    if *a == Dsh {
+                        dsh::set_provider(&p.id, p.settings_config).unwrap();
+                    } else {
+                        zcode::set_provider(&p.id, p.settings_config).unwrap();
+                    }
+                }
+                read_back();
+            }
+            let snapshot = || {
+                let files = dsh::target_paths()
+                    .into_iter()
+                    .chain([
+                        dsh::credentials_path(),
+                        zcode::get_zcode_provider_config_path(),
+                    ])
+                    .map(|f| {
+                        assert!(f.starts_with(&home));
+                        let state = f.exists().then(|| {
+                            (
+                                Sha256::digest(fs::read(&f).unwrap()),
+                                fs::metadata(&f).unwrap().modified().unwrap(),
+                            )
+                        });
+                        (f, state)
+                    })
+                    .collect::<Vec<_>>();
+                let writes: i64 =
+                    s.db.conn
+                        .lock()
+                        .unwrap()
+                        .query_row("SELECT total_changes()", [], |r| r.get(0))
+                        .unwrap();
+                (files, writes)
+            };
+            let before = snapshot();
+            let (pools, key) = match case.as_str() {
+                "readback-key" => (dual(), "next"),
+                "readback-model" => {
+                    let mut p = pool(true);
+                    p.allowed_models.insert(0, "gpt-new".into());
+                    (vec![p], "model")
+                }
+                _ => (dual(), "first"),
+            };
+            let (report, _) = invoke(&tools, pools, key);
+            println!("{case}: {}", report);
+            let updated = report["updated"].as_array().unwrap();
+            assert_eq!(
+                updated.len(),
+                if member_edit || key == "model" { 2 } else { 4 },
+                "{report}"
+            );
+            assert_eq!(
+                report["conflicts"].as_array().unwrap().len(),
+                if member_edit { 2 } else { 0 }
+            );
+            assert!(report["conflicts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v["code"] == "CARD_CONFLICT" && v["plan_id"] == "17"));
+            if matches!(key, "next" | "model") {
+                assert_eq!(report["restart_tools"], json!(["dsh", "zcode"]));
+                assert!(updated.iter().all(|v| v["status"] == "updated"));
+                for a in &tools {
+                    for g in [true, false] {
+                        let p = row(a, g).unwrap();
+                        let live = if *a == Dsh {
+                            dsh::get_providers().unwrap()[&p.id].clone()
+                        } else {
+                            zcode::get_providers().unwrap()[&p.id].clone()
+                        };
+                        for cfg in [&live, &p.settings_config] {
+                            let expected = format!(
+                                "sk-{}-{}",
+                                if key == "next" { "next" } else { "first" },
+                                if g { 17 } else { 27 }
+                            );
+                            assert_eq!(contains_key(cfg), Some(expected.as_str()));
+                            assert_eq!(cfg["models"].get("gpt-new").is_some(), key == "model" && g);
+                            assert!(cfg["models"].get(&pool(g).allowed_models[0]).is_some());
+                        }
+                    }
+                }
+            } else {
+                assert_eq!(report["restart_tools"], json!([]));
+                assert!(updated
+                    .iter()
+                    .all(|v| v["code"] == "UP_TO_DATE" && v["restart_required"] == false));
+                assert_eq!(snapshot(), before);
+                println!("No change in database write count, file SHA-256 or mtime");
             }
         }
         "grok-other" => {
@@ -525,5 +660,44 @@ fn isolated_sync() {
             }
         }
         _ => unreachable!(),
+    }
+}
+
+#[test]
+fn readback_aliases_must_be_exact() {
+    for app in [Dsh, ZCode] {
+        let new = make_card(&app, 4, &pool(true), &Secret::new("first")).unwrap();
+        let mut read = new.clone();
+        let cfg = &mut read.settings_config;
+        cfg["models"]["gpt-6.3-astra"]["limit"] = json!({});
+        cfg["options"]["headers"] = json!({});
+        if app == Dsh {
+            cfg["baseURL"] = cfg["options"]["baseURL"].clone();
+            cfg["displayName"] = cfg["name"].clone();
+            cfg["models"]["gpt-6.3-astra"]["id"] = json!("gpt-6.3-astra");
+        }
+        assert!(additive::settings_match(&app, &read, &new));
+        for (path, value) in [
+            ("/options/headers", json!({"X-Test":"custom"})),
+            ("/models/gpt-6.3-astra/limit", json!({"output":42})),
+            ("/options/baseURL", json!("https://example.invalid")),
+            ("/options/apiKey", json!("changed")),
+            ("/kind", json!("other")),
+            ("/models/gpt-6.3-astra/id", json!("other")),
+            ("/displayName", json!("other")),
+            ("/baseURL", json!("https://example.invalid")),
+            ("/enabled", json!(false)),
+        ] {
+            let mut edited = read.clone();
+            if let Some(v) = edited.settings_config.pointer_mut(path) {
+                *v = value;
+                assert!(
+                    !additive::settings_match(&app, &edited, &new),
+                    "{app} {path}"
+                );
+            }
+        }
+        read.settings_config["apiKeyEnv"] = json!("OTHER_REF");
+        assert!(!additive::settings_match(&app, &read, &new));
     }
 }
