@@ -15,8 +15,8 @@ pub(super) const APPS: [AppType; 6] = [
     AppType::WorkBuddy,
     AppType::Dsh,
 ];
-const UNKNOWN: &str = "无法确认本机供应商或模型，已保留原配置。";
-const CONFLICT: &str = "供应商或当前选择已变化，已保留。请先在工具中核对设置。";
+const UNKNOWN: &str = "无法读取供应商或模型。请先备份工具配置，确认工具能正常打开并列出模型，再同步。仍失败请联系管理员。";
+const CONFLICT: &str = "已保留改动。请先备份工具配置，在工具里选回自己的供应商和模型，再点「同步全部卡片」。若改过米团条目，请联系管理员。";
 pub(super) const UNDO_FAILED: &str = "恢复未完成，请保留现场并联系管理员。";
 pub(super) const WRITE: &str = "写入失败，已撤销本次追加。";
 type Check<T> = std::result::Result<T, &'static str>;
@@ -218,7 +218,7 @@ fn same(lhs: &str, rhs: &str) -> bool {
 fn check_identity(row: &Provider, id: &str, name: Option<&str>) -> Result<()> {
     if same(id, &row.id) {
         return Err(format!(
-            "供应商标识「{}」已存在。请先核对已有卡片，无法确认归属时联系管理员，勿直接删除。",
+            "供应商标识「{}」已存在。请先备份配置，给自己的同名供应商更换标识后再同步。无法确认归属时请联系管理员，不要直接删除。",
             row.id
         ));
     }

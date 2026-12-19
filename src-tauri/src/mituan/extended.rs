@@ -88,18 +88,22 @@ pub(super) fn check_saved(
 // Check only the fields that upstream replaces when restoring a direct provider.
 // Leave unrelated settings (plugins, editor preferences etc.) out of this decision.
 pub(super) fn matches_live(app: &AppType, row: &Provider) -> Result<bool> {
+    let live = ProviderService::read_live_settings(app.clone()).map_err(err)?;
+    matches_projection(app, row, &live)
+}
+
+pub(super) fn matches_projection(app: &AppType, row: &Provider, live: &Value) -> Result<bool> {
     use crate::live::project::{
         agy::AgyProjection, gemini::GeminiProjection, grok::GrokProjection,
     };
-    let live = ProviderService::read_live_settings(app.clone()).map_err(err)?;
     let config = &row.settings_config;
     Ok(match app {
         AppType::GrokBuild => {
-            GrokProjection::of(&live, false).map_err(err)?.to_value()
+            GrokProjection::of(live, false).map_err(err)?.to_value()
                 == GrokProjection::of(config, false).map_err(err)?.to_value()
         }
         AppType::Gemini => {
-            let mut current = GeminiProjection::of(&live, false);
+            let mut current = GeminiProjection::of(live, false);
             let mut expected = GeminiProjection::of(config, false);
             current.env.sort();
             expected.env.sort();
@@ -109,7 +113,7 @@ pub(super) fn matches_live(app: &AppType, row: &Provider) -> Result<bool> {
                     .and_then(Value::as_str)
                     == expected.selected_type
         }
-        AppType::Agy => AgyProjection::of(config, false).top == AgyProjection::of(&live, false).top,
+        AppType::Agy => AgyProjection::of(config, false).top == AgyProjection::of(live, false).top,
         _ => false,
     })
 }

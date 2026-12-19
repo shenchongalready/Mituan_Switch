@@ -6,7 +6,7 @@ use AppType::*;
 #[test]
 fn isolated_sync() {
     let Ok(case) = std::env::var("MITUAN_SYNC_CASE") else {
-        let cases="all direct route stack failures protection partial changed change-model restore extra defer legacy race private expired";
+        let cases="pick listed unlisted edit-key edit-url grok-other all direct route stack failures protection partial changed change-model restore extra defer legacy race private expired";
         for case in cases.split_whitespace() {
             let home = tempfile::tempdir().unwrap();
             let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
@@ -41,6 +41,13 @@ fn isolated_sync() {
     let s = AppState::new(Arc::new(crate::Database::init().unwrap()));
     s.db.init_default_official_providers().unwrap();
     let dual = || vec![pool(true), pool(false)];
+    let choices = || {
+        let mut p = pool(true);
+        if case == "listed" {
+            p.allowed_models.push("gpt-6.1-sol".into());
+        }
+        p
+    };
     let invoke = |installed: &[AppType], pools: Vec<PoolView>, key: &str| {
         let mut calls = Vec::new();
         let selected = targets(&s, |a| installed.contains(a), Run::Sync);
@@ -52,7 +59,7 @@ fn isolated_sync() {
                     if key == "failed" && id == "17" {
                         return Err(mituan_account::ApiError::Network("secret-example".into()));
                     }
-                    let mut p = pool(id == "17");
+                    let mut p = if id == "17" { choices() } else { pool(false) };
                     if key == "model" {
                         p.allowed_models.insert(0, "gpt-new".into());
                     }
@@ -72,7 +79,7 @@ fn isolated_sync() {
         assert!(
             s.db.get_setting(USED).unwrap().is_none() && s.db.get_setting(SEEN).unwrap().is_none()
         );
-        if matches!(case.as_str(), "partial" | "direct") {
+        if matches!(case.as_str(), "partial" | "direct" | "pick") {
             println!("response {case} {key} {v}");
         }
         (v["auto_setup"].take(), calls.len())
@@ -83,7 +90,157 @@ fn isolated_sync() {
     let home = crate::config::get_home_dir();
     let qoder =
         crate::qoder_config::data_dir(crate::qoder_config::current_edition()).join("settings.json");
+    let seed_originals = |tools: &[AppType]| {
+        for a in tools {
+            let mut mine = make_card(a, 4, &pool(true), &Secret::new("mine")).unwrap();
+            mine.name = "mine".into();
+            mine.id = "mine".into();
+            save(&s, a.clone(), mine).unwrap();
+            ProviderService::switch(&s, a.clone(), "mine").unwrap();
+        }
+    };
     match case.as_str() {
+        "pick" | "listed" | "unlisted" | "edit-key" | "edit-url" => {
+            let tools = [Claude, Codex, Gemini, GrokBuild, Agy];
+            seed_originals(&tools[2..]);
+            let plan = || vec![choices()];
+            invoke(&tools, plan(), "first");
+            let paths = [
+                crate::config::get_claude_settings_path(),
+                crate::codex_config::get_codex_config_path(),
+                crate::gemini_config::get_gemini_env_path(),
+                crate::grok_config::get_grok_config_path(),
+                crate::agy_config::gateway_config_path(),
+            ];
+            for a in &tools {
+                ProviderService::switch(&s, a.clone(), &id(a, true)).unwrap();
+            }
+            let pick = "gpt-6.1-sol";
+            let json_pick = |path, pointer: &str| {
+                let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                if pointer.is_empty() {
+                    value["model"] = json!(pick);
+                } else {
+                    *value.pointer_mut(pointer).unwrap() = json!(pick);
+                }
+                fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+            };
+            json_pick(paths[0].clone(), "");
+            json_pick(
+                crate::gemini_config::get_gemini_settings_path(),
+                "/model/name",
+            );
+            json_pick(paths[4].clone(), "/models/defaultModelId");
+            for (file, field) in [(&paths[1], "model"), (&paths[3], "default")] {
+                let mut doc = fs::read_to_string(file)
+                    .unwrap()
+                    .parse::<toml_edit::DocumentMut>()
+                    .unwrap();
+                if field == "model" {
+                    doc[field] = toml_edit::value(pick);
+                    doc["model_reasoning_effort"] = toml_edit::value("low");
+                } else {
+                    doc["models"][field] = toml_edit::value(pick);
+                }
+                fs::write(file, doc.to_string()).unwrap();
+            }
+            if case.starts_with("edit-") {
+                let replace = if case == "edit-key" {
+                    "sk-first-17"
+                } else {
+                    API
+                };
+                for file in &paths {
+                    let raw = fs::read_to_string(file).unwrap();
+                    assert!(raw.contains(replace));
+                    fs::write(file, raw.replace(replace, "https://member.invalid")).unwrap();
+                }
+            }
+            let snapshot = || {
+                paths
+                    .iter()
+                    .map(|p| fs::read(p).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let before = snapshot();
+            if case == "listed" {
+                let (report, _) = invoke(&tools, plan(), "first");
+                assert_eq!(report["restart_tools"], json!([]));
+                assert_eq!(report["conflicts"], json!([]));
+                assert_eq!(snapshot(), before);
+            }
+            let key = if case == "unlisted" {
+                "first"
+            } else {
+                "reissued"
+            };
+            let (report, calls) = invoke(&tools, plan(), key);
+            if !case.starts_with("edit-") {
+                assert_eq!(report["conflicts"], json!([]));
+                assert_eq!(calls, 1);
+                for (a, file) in tools.iter().zip(&paths) {
+                    let p = row(a, true).unwrap();
+                    assert_eq!(selection(a), Some(p.id.clone()));
+                    assert!(intact(a, &p), "{a:?}");
+                    let text = fs::read_to_string(file).unwrap();
+                    assert!(
+                        text.contains(&format!("sk-{key}-17"))
+                            && (key == "first" || !text.contains("sk-first-17")),
+                        "{a:?}"
+                    );
+                    assert!(report["restart_tools"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(a.as_str())));
+                    let item = report["updated"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|v| v["app"] == a.as_str())
+                        .unwrap();
+                    assert_eq!(item["reason"], "模型已恢复为 gpt-6.3-astra", "{a:?}");
+                    assert_eq!(item["model_restored"], true);
+                }
+                // Upstream clears per-model effort when restoring the default model.
+                let doc = fs::read_to_string(&paths[1])
+                    .unwrap()
+                    .parse::<toml::Table>()
+                    .unwrap();
+                assert!(doc.get("model_reasoning_effort").is_none());
+            } else {
+                assert_eq!(calls, 0);
+                assert_eq!(report["conflicts"].as_array().unwrap().len(), tools.len());
+                assert!(report["conflicts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|v| v["code"] == "CARD_CONFLICT"
+                        && v["reason"].as_str().unwrap().contains("同步全部卡片")));
+                assert_eq!(snapshot(), before);
+            }
+        }
+        "grok-other" => {
+            let a = GrokBuild;
+            let tools = std::slice::from_ref(&a);
+            seed_originals(tools);
+            invoke(tools, vec![pool(true)], "first");
+            ProviderService::switch(&s, a.clone(), &id(&a, true)).unwrap();
+            let path = crate::grok_config::get_grok_config_path();
+            let mut doc = fs::read_to_string(&path)
+                .unwrap()
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap();
+            doc["models"]["default"] = toml_edit::value("other");
+            doc["model"]["other"] = toml_edit::Item::Table(toml_edit::Table::new());
+            doc["model"]["other"]["base_url"] = toml_edit::value("https://member.invalid");
+            doc["model"]["other"]["api_key"] = toml_edit::value("member");
+            let before = doc.to_string();
+            fs::write(&path, &before).unwrap();
+            let (r, calls) = invoke(tools, vec![pool(true)], "reissued");
+            assert_eq!(calls, 0);
+            assert_eq!(r["conflicts"][0]["code"], "CARD_CONFLICT");
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        }
         "legacy" => {
             let apps = [Claude, Codex, OpenCode];
             invoke(&apps, dual(), "first");
@@ -246,13 +403,7 @@ fn isolated_sync() {
         }
         "extra" => {
             let tools = [Gemini, GrokBuild, Agy];
-            for a in &tools {
-                let mut mine = make_card(a, 4, &pool(true), &Secret::new("mine")).unwrap();
-                mine.name = "mine".into();
-                mine.id = "mine".into();
-                save(&s, a.clone(), mine).unwrap();
-                ProviderService::switch(&s, a.clone(), "mine").unwrap();
-            }
+            seed_originals(&tools);
             invoke(&tools, dual(), "first");
             for a in &tools {
                 ProviderService::switch(&s, a.clone(), &id(a, true)).unwrap();

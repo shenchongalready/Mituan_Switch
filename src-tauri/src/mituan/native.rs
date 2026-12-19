@@ -192,7 +192,7 @@ pub(super) fn check(
                 work_conflict(row, doc, &b.old).or_else(|| work_conflict(row, doc, prior))
             {
                 return Err(format!(
-                    "模型「{}」已由其他供应商使用，请先在 WorkBuddy 核对同名模型，保留原配置。",
+                    "模型「{}」已由其他供应商使用，请在 WorkBuddy 给自己的同名模型改名后再同步，无法改名时请联系管理员。",
                     model_ids(row)[i]
                 ));
             }
@@ -200,7 +200,10 @@ pub(super) fn check(
                 if e[wb::OWNER_FIELD].as_str() != Some(&row.id)
                     && e["vendor"].as_str().is_some_and(|v| same(v, &row.name))
                 {
-                    return Err(format!("供应商「{}」已存在，请先核对并改名。", row.name));
+                    return Err(format!(
+                        "供应商「{}」已存在，请在 WorkBuddy 给自己的同名供应商改名后再同步。",
+                        row.name
+                    ));
                 }
             }
         }
@@ -214,7 +217,7 @@ pub(super) fn check(
                     || (!refresh && doc["default"] == alias)
                 {
                     return Err(format!(
-                        "模型别名「{alias}」已占用，请先核对 Kimi Code 设置。"
+                        "模型别名「{alias}」已占用，请在 Kimi Code 给自己的同名别名改名，再选择原来的默认模型并同步。"
                     ));
                 }
             }

@@ -12,7 +12,7 @@ pub(super) struct Summary {
 
 type Checked<T> = std::result::Result<T, Problem>;
 type Problem = (&'static str, &'static str, bool, String);
-const CHANGED: &str = "卡片或工具配置已被修改，已保留。请先核对工具中的供应商和模型。";
+const CHANGED: &str = "已保留现有配置。请先备份工具配置，在工具页切到自己的卡片，再到米团账号点「同步全部卡片」。没有其他卡片或仍有冲突时，请联系管理员，不要发送密钥。";
 fn conflict(why: impl Into<String>) -> Problem {
     ("conflict", "CARD_CONFLICT", false, why.into())
 }
@@ -65,6 +65,8 @@ struct Card {
     old: Option<Provider>,
     row: Provider,
     restart: bool,
+    models: Vec<String>,
+    reset_model: bool,
     selection: Selection,
 }
 
@@ -134,13 +136,15 @@ impl Plan {
                     let row = make_card(&app, owner, p, &Secret::new("preview"))
                         .map_err(|_| skip("MODELS_UNAVAILABLE", "模型暂不可用，已有卡片保留。"))?;
                     let old = rows.get(&row.id).cloned();
-                    let card = Card {
+                    let mut card = Card {
                         app: app.clone(),
                         plan: p.plan_id.clone().ok_or_else(failed)?,
                         item: item.clone(),
                         old,
                         row,
                         restart: false,
+                        models: p.allowed_models.clone(),
+                        reset_model: false,
                         selection: selection(s, &app)?,
                     };
                     if additive::APPS.contains(&app) {
@@ -244,6 +248,10 @@ impl Plan {
                 v["retryable"] = json!(false);
                 v["mituan_card_name"] = json!(c.row.name);
                 v["restart_required"] = json!(c.restart);
+                if c.reset_model {
+                    v["reason"] = json!(format!("模型已恢复为 {}", c.models[0]));
+                    v["model_restored"] = json!(true);
+                }
                 if c.restart
                     && self.summary.restart_tools.last().map(String::as_str) != Some(a.as_str())
                 {
@@ -305,47 +313,116 @@ fn selection(s: &AppState, a: &AppType) -> Checked<Selection> {
     })
 }
 
-fn intact(a: &AppType, row: &Provider) -> bool {
+// Only the CLI's selected model may differ before a direct update. Always
+// verify the published configuration strictly afterwards, including the model.
+fn model_delta(a: &AppType, row: &Provider) -> Checked<Option<String>> {
     use crate::{codex_config as codex, live::project::claude::ClaudeProjection};
     let config = &row.settings_config;
-    match a {
-        AppType::Claude => ProviderService::read_live_settings(a.clone())
-            .is_ok_and(|live| ClaudeProjection::of(&live) == ClaudeProjection::of(config)),
-        AppType::Codex => codex::read_codex_live_settings().is_ok_and(|live| {
-            let text = live["config"].as_str();
-            if text.and_then(codex::codex_top_level_model)
-                != config["config"]
-                    .as_str()
-                    .and_then(codex::codex_top_level_model)
-            {
-                return false;
-            }
-            text.and_then(codex::extract_codex_base_url)
-                == config["config"]
-                    .as_str()
-                    .and_then(codex::extract_codex_base_url)
-                && text.and_then(codex::extract_codex_experimental_bearer_token) == card_key(config)
-        }),
-        AppType::OpenCode => crate::opencode_config::get_providers()
-            .is_ok_and(|map| map.get(&row.id) == Some(config)),
-        _ => extended::matches_live(a, row).unwrap_or(false),
+    let changed = || conflict(CHANGED);
+    if *a == AppType::OpenCode {
+        return crate::opencode_config::get_providers()
+            .is_ok_and(|map| map.get(&row.id) == Some(config))
+            .then_some(None)
+            .ok_or_else(changed);
     }
+    let mut live = if *a == AppType::Codex {
+        codex::read_codex_live_settings()
+    } else {
+        ProviderService::read_live_settings(a.clone())
+    }
+    .map_err(|_| changed())?;
+    let mut choice = None;
+    let matches = match a {
+        AppType::Claude => {
+            let mut current = ClaudeProjection::of(&live);
+            let expected = ClaudeProjection::of(config);
+            // Mituan defines the Claude default in env. /model adds a top-level override.
+            if let Some(model) = current.top.remove("model") {
+                choice = Some(model.as_str().ok_or_else(changed)?.to_owned());
+            }
+            current == expected
+        }
+        AppType::Codex => {
+            let text = live["config"].as_str().ok_or_else(changed)?;
+            let old = config["config"].as_str().ok_or_else(changed)?;
+            let model = codex::codex_top_level_model(text).ok_or_else(changed)?;
+            if Some(&model) != codex::codex_top_level_model(old).as_ref() {
+                choice = Some(model);
+            }
+            codex::extract_codex_base_url(text) == codex::extract_codex_base_url(old)
+                && codex::extract_codex_experimental_bearer_token(text) == card_key(config)
+        }
+        AppType::Gemini | AppType::Agy => {
+            let fields: &[&str] = if *a == AppType::Gemini {
+                &["/config/model/name", "/env/GEMINI_MODEL"]
+            } else {
+                &["/gateway/defaultModel"]
+            };
+            for field in fields {
+                if live.pointer(field) != config.pointer(field) {
+                    let slot = live.pointer_mut(field).ok_or_else(changed)?;
+                    choice = Some(slot.as_str().ok_or_else(changed)?.to_owned());
+                    *slot = config.pointer(field).ok_or_else(changed)?.clone();
+                }
+            }
+            extended::matches_projection(a, row, &live).map_err(|_| changed())?
+        }
+        AppType::GrokBuild => {
+            // /settings may point at a built-in model, even with several custom
+            // tables present. Check the entire table we own, not the new default.
+            let doc = |v: &Value| v["config"].as_str()?.parse::<toml::Table>().ok();
+            let live = doc(&live).ok_or_else(changed)?;
+            let old = doc(config).ok_or_else(changed)?;
+            let selected =
+                |v: &toml::Table| Some(v.get("models")?.get("default")?.as_str()?.to_owned());
+            let name = selected(&old).ok_or_else(changed)?;
+            let current = selected(&live).ok_or_else(changed)?;
+            let tables = live.get("model").ok_or_else(changed)?;
+            let table = old
+                .get("model")
+                .and_then(|m| m.get(&name))
+                .ok_or_else(changed)?;
+            if current != name {
+                // Selecting a different configured endpoint is a provider change.
+                if let Some(other) = tables.get(&current) {
+                    if ["base_url", "api_key", "env_key"]
+                        .iter()
+                        .any(|k| other.get(*k) != table.get(*k))
+                    {
+                        return Err(changed());
+                    }
+                }
+                choice = Some(current);
+            }
+            tables.get(&name) == Some(table)
+        }
+        _ => false,
+    };
+    if !matches || choice.as_deref().is_some_and(|m| m.trim().is_empty()) {
+        return Err(changed());
+    }
+    Ok(choice)
+}
+
+fn intact(a: &AppType, row: &Provider) -> bool {
+    matches!(model_delta(a, row), Ok(None))
 }
 
 impl Card {
     fn changed(&self) -> bool {
-        self.old.as_ref().is_none_or(|p| {
-            p.settings_config != self.row.settings_config
-                || p.name != self.row.name
-                || p.notes != self.row.notes
-                || p.icon != self.row.icon
-                || p.meta.as_ref().and_then(|m| m.api_format.as_ref())
-                    != self.row.meta.as_ref().and_then(|m| m.api_format.as_ref())
-                || p.meta.as_ref().map(|m| json!(m.stack_models))
-                    != self.row.meta.as_ref().map(|m| json!(m.stack_models))
-        })
+        self.reset_model
+            || self.old.as_ref().is_none_or(|p| {
+                p.settings_config != self.row.settings_config
+                    || p.name != self.row.name
+                    || p.notes != self.row.notes
+                    || p.icon != self.row.icon
+                    || p.meta.as_ref().and_then(|m| m.api_format.as_ref())
+                        != self.row.meta.as_ref().and_then(|m| m.api_format.as_ref())
+                    || p.meta.as_ref().map(|m| json!(m.stack_models))
+                        != self.row.meta.as_ref().map(|m| json!(m.stack_models))
+            })
     }
-    fn check(&self, s: &AppState, a: &AppType, committing: bool) -> Checked<bool> {
+    fn check(&mut self, s: &AppState, a: &AppType, committing: bool) -> Checked<bool> {
         let p = &self.row;
         let rows = s.db.get_all_providers(a).map_err(|_| failed())?;
         if rows.values().any(|r| {
@@ -354,7 +431,7 @@ impl Card {
                     || r.name.trim().eq_ignore_ascii_case(p.name.trim()))
         }) {
             return Err(conflict(format!(
-                "已有同名供应商「{}」，请先核对并重命名后再同步。",
+                "已有同名供应商「{}」，请在工具页给自己的同名卡片改名，再点「同步全部卡片」。",
                 p.name
             )));
         }
@@ -374,7 +451,7 @@ impl Card {
                 })
             {
                 return Err(conflict(format!(
-                    "请核对 OpenCode 中的「{}」及同名供应商，已有配置保留。",
+                    "已保留 OpenCode 中的「{}」。请先备份配置，给自己的同名供应商改名后再同步。若改过米团条目，请联系管理员。",
                     p.name
                 )));
             }
@@ -394,8 +471,14 @@ impl Card {
                             .is_some_and(|ids| ids.contains(&p.id))
                 },
             );
-        if used && selected.route.is_none() && !intact(a, old) {
-            return Err(conflict(CHANGED));
+        if used && selected.route.is_none() {
+            if let Some(model) = model_delta(a, old)? {
+                // A reissue republishes the upstream card, including its default.
+                // A valid local choice alone must not trigger a needless rewrite.
+                self.reset_model = committing
+                    && model != self.models[0]
+                    && (self.changed() || !self.models.contains(&model));
+            }
         }
         if committing
             && *a == AppType::Agy
