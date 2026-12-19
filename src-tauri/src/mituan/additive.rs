@@ -17,7 +17,8 @@ pub(super) const APPS: [AppType; 6] = [
 ];
 const UNKNOWN: &str = "无法确认本机供应商或模型，已保留原配置。";
 const CONFLICT: &str = "供应商或当前选择已变化，已保留。请先在工具中核对设置。";
-const WRITE: &str = "写入失败，已撤销本次追加。";
+pub(super) const UNDO_FAILED: &str = "恢复未完成，请保留现场并联系管理员。";
+pub(super) const WRITE: &str = "写入失败，已撤销本次追加。";
 type Check<T> = std::result::Result<T, &'static str>;
 
 pub(super) fn installed(app: &AppType) -> bool {
@@ -223,7 +224,7 @@ fn check_identity(row: &Provider, id: &str, name: Option<&str>) -> Result<()> {
     }
     if name.is_some_and(|n| same(n, &row.name)) {
         return Err(format!(
-            "供应商名称「{}」已存在。请先为自己的同名供应商改名，再到米团账号启用默认配置。",
+            "供应商名称「{}」已存在。请先为自己的同名供应商改名，再到米团账号同步全部卡片。",
             row.name
         ));
     }
@@ -290,6 +291,7 @@ pub(super) struct Batch {
     old: Vec<Provider>,
     stamp: Option<String>,
     receipt: Receipt,
+    sync_only: bool,
 }
 
 impl Batch {
@@ -321,6 +323,7 @@ impl Batch {
             old,
             stamp,
             receipt,
+            sync_only: false,
         })
     }
     fn verify(&self, doc: &Value, id: &str) -> Check<()> {
@@ -428,6 +431,12 @@ fn save_receipt(s: &AppState, app: &AppType, stamp: Option<&str>) -> Check<()> {
 }
 
 impl Batch {
+    pub(super) fn sync(s: &AppState, app: &AppType, rows: &[Provider]) -> Result<Self> {
+        let mut batch = Self::read(s, app)?;
+        batch.sync_only = true;
+        batch.check(rows, true)?;
+        Ok(batch)
+    }
     pub fn preflight(s: &AppState, a: &AppType, rows: &[Provider]) -> Result<Self> {
         let batch = Self::read(s, a)?;
         batch.check(rows, false)?;
@@ -483,7 +492,12 @@ impl Batch {
         }
         // MiniMax Code and ZCode own model selection; Qoder accepts an explicit
         // default only when no selection (including "auto") was present.
-        if !remove && *a == AppType::Qoder && first && self.receipt.qoder_selection.is_none() {
+        if !self.sync_only
+            && !remove
+            && *a == AppType::Qoder
+            && first
+            && self.receipt.qoder_selection.is_none()
+        {
             ProviderService::set_qoder_default(s, &rows[0].id, None).map_err(|_| WRITE)?;
         }
         if remove && *a == AppType::Dsh {
@@ -608,12 +622,13 @@ pub(super) fn commit(
             failed |= bytes.and_then(|v| b.restore(s, rows, &v)).is_err();
         }
         if failed {
-            return Err("恢复未完成，请保留现场并联系管理员。");
+            return Err(UNDO_FAILED);
         }
     }
     result
 }
 
+#[cfg(test)]
 pub(super) fn check_work_models(
     s: &AppState,
     owner: i64,

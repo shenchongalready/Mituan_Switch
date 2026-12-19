@@ -116,10 +116,10 @@ pub(super) fn matches_live(app: &AppType, row: &Provider) -> Result<bool> {
 
 // A reserved-looking id may also have arrived via a local import. A digest
 // identifies exactly the settings we wrote, without a second copy of the key.
-fn slot(id: &str) -> String {
+pub(super) fn slot(id: &str) -> String {
     format!("mituan.prepared.{id}")
 }
-fn digest(row: &Provider) -> String {
+pub(super) fn digest(row: &Provider) -> String {
     additive::fingerprint(
         std::path::Path::new(&row.id),
         &json!([row.name, row.settings_config]),
@@ -152,17 +152,8 @@ pub(super) fn persist(s: &AppState, a: AppType, p: Provider) -> Result<()> {
         if a == AppType::Agy && previous.settings_config != p.settings_config {
             clear_agy_profile(previous)?;
         }
-        ProviderService::update(s, a.clone(), None, p).map_err(err)?;
-    } else {
-        ProviderService::add_without_switching(s, a.clone(), p).map_err(err)?;
     }
-    let result = (|| -> Result<()> {
-        let row =
-            s.db.get_provider_by_id(&id, &a)
-                .map_err(err)?
-                .ok_or("新卡片未写入")?;
-        s.db.set_setting(&slot(&id), &digest(&row)).map_err(err)
-    })();
+    let result = write_row(s, &a, p, old.is_some(), false).map(|_| ());
     if result.is_err() {
         if let Some(old) = old {
             s.db.save_provider(&a, &old).map_err(err)?;

@@ -3,6 +3,16 @@ use super::*;
 use crate::{database::GROKBUILD_OFFICIAL_PROVIDER_ID, live::engine::DeviceStore, mode::state};
 use std::path::Path;
 
+#[path = "sync_cards.rs"]
+mod sync_cards;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Run {
+    Login,
+    Defaults,
+    Sync,
+}
+
 const UNKNOWN: &str = "无法确认原配置，未自动切换";
 const ROUTED: &str = "正在路由或聚合，已保留当前模式";
 type Check<T> = std::result::Result<T, &'static str>;
@@ -242,6 +252,7 @@ impl Candidate {
 
 #[derive(Default, Debug)]
 pub(super) struct Report {
+    sync: Option<sync_cards::Summary>,
     lines: Vec<String>,
     enabled: Vec<Value>,
     prepared: Vec<Value>,
@@ -293,6 +304,11 @@ impl Report {
         report
     }
     pub(super) fn attach(self, session: &mut Value) {
+        if let Some(sync) = self.sync {
+            session["auto_setup"] = json!(sync);
+            session["setup"] = json!([]);
+            return;
+        }
         if self.lines.is_empty() {
             return;
         }
@@ -462,6 +478,7 @@ fn save_staged(
 fn targets(
     s: &AppState,
     installed: impl Fn(&AppType) -> bool,
+    run: Run,
 ) -> (Vec<Target>, Vec<AppType>, Report) {
     let mut apps = vec![];
     let mut notes = Report::default();
@@ -471,13 +488,13 @@ fn targets(
             notes.blocked(
                 &app,
                 &format!(
-                    "未确认本机安装，安装后可在账号页点「添加 {}」。",
+                    "未确认本机安装，安装 {} 后可在账号页点「同步全部卡片」。",
                     tool(&app)
                 ),
             );
             continue;
         }
-        if additive::APPS.contains(&app) || extended::PASSIVE.contains(&app) {
+        if run == Run::Sync || additive::APPS.contains(&app) || extended::PASSIVE.contains(&app) {
             extras.push(app);
             continue;
         }
@@ -490,15 +507,45 @@ fn targets(
     (apps, extras, notes)
 }
 
-pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> AccountResult<Report> {
-    if !manual && !begin_login(s)? {
+pub(super) async fn setup(s: &AppState, client: &Client, run: Run) -> AccountResult<Report> {
+    if run == Run::Login && !begin_login(s)? {
         return Ok(Report::default());
     }
     let state = s.clone();
-    let (mut apps, extras, mut notes) =
-        tokio::task::spawn_blocking(move || targets(&state, additive::installed))
-            .await
-            .map_err(|_| AccountError::DatabaseUnavailable)?;
+    let selected = tokio::task::spawn_blocking(move || targets(&state, additive::installed, run))
+        .await
+        .map_err(|_| AccountError::DatabaseUnavailable)?;
+    if selected.0.is_empty() && selected.1.is_empty() && run != Run::Sync {
+        return Ok(selected.2);
+    }
+    let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
+    let pools = client.list().await?;
+    load(s, run, selected, owner, pools, |plan, device, models| async move {
+        client.provision(owner, &plan, &device, &models).await
+    }).await
+}
+
+// Both actions use the same entitlement snapshot and exactly one provision per eligible plan.
+// Sync deliberately bypasses every activation path, including Grok's implicit direct switch.
+async fn load<
+    F: std::future::Future<
+            Output = std::result::Result<(PoolView, Secret), mituan_account::ApiError>,
+        > + Send,
+>(
+    s: &AppState,
+    run: Run,
+    (mut apps, mut extras, mut notes): (Vec<Target>, Vec<AppType>, Report),
+    owner: i64,
+    pools: Vec<PoolView>,
+    mut provision: impl FnMut(String, String, Vec<String>) -> F + Send,
+) -> AccountResult<Report> {
+    let manual = run == Run::Defaults;
+    let mut sync = if run == Run::Sync {
+        let installed = std::mem::take(&mut extras);
+        Some(sync_cards::Plan::prepare(s, owner, &installed, &pools))
+    } else {
+        None
+    };
     if manual {
         apps.retain(|target| {
             if target.app != AppType::OpenCode
@@ -516,11 +563,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
             true
         });
     }
-    if apps.is_empty() && extras.is_empty() {
-        return Ok(notes);
-    }
-    let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
-    let pools = client.list().await?;
+
     let mut pending = vec![];
     let mut passive = vec![];
     for a in extras {
@@ -546,7 +589,12 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
             Err(why) => notes.blocked(&a, &why),
         }
     }
-    if apps.is_empty() && pending.is_empty() && passive.is_empty() {
+    if apps.is_empty()
+        && pending.is_empty()
+        && passive.is_empty()
+        && sync.as_ref().is_none_or(|plan| plan.empty())
+    {
+        notes.sync = sync.map(|plan| plan.summary);
         return Ok(notes);
     }
     let mut added = std::collections::HashMap::new();
@@ -555,7 +603,12 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
     let has_minimax = pools
         .iter()
         .any(|p| p.authorized && p.pool_type == "claude");
-    let source = if manual { "defaults" } else { "auto" };
+    let source = match run {
+        Run::Login => "auto",
+        Run::Defaults => "defaults",
+        Run::Sync => "sync",
+    };
+    let mut requested = std::collections::HashSet::new();
     for p in pools
         .iter()
         .filter(|p| p.authorized && !p.allowed_models.is_empty())
@@ -563,7 +616,11 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
         let Some(plan) = p.plan_id.as_deref() else {
             continue;
         };
-        if apps.is_empty()
+        if let Some(sync) = &sync {
+            if !sync.needs(plan) {
+                continue;
+            }
+        } else if apps.is_empty()
             && pending.is_empty()
             && !passive
                 .iter()
@@ -571,27 +628,35 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
         {
             continue;
         }
-        let (pool, key) = match client
-            .provision(owner, plan, &device, &p.allowed_models)
-            .await
-        {
-            Ok(pair) => pair,
-            Err(e) => {
-                log::warn!(
-                    "[MITUAN] {source} pool={} provision={}",
-                    p.pool_type,
-                    category(&e)
-                );
-                let error = AccountError::from(e);
-                if gate::lost_session(error) {
-                    return Err(error);
+        if !requested.insert(plan) {
+            continue;
+        }
+        let (pool, key) =
+            match provision(plan.to_owned(), device.clone(), p.allowed_models.clone()).await {
+                Ok(pair) => pair,
+                Err(e) => {
+                    log::warn!(
+                        "[MITUAN] {source} pool={} provision={}",
+                        p.pool_type,
+                        category(&e)
+                    );
+                    let error = AccountError::from(e);
+                    if gate::lost_session(error) {
+                        return Err(error);
+                    }
+                    if let Some(sync) = &mut sync {
+                        sync.failed(p, error);
+                    }
+                    for target in &apps {
+                        target.skip_default(&mut notes, p, has_minimax, "设备令牌申请失败。");
+                    }
+                    continue;
                 }
-                for target in &apps {
-                    target.skip_default(&mut notes, p, has_minimax, "设备令牌申请失败。");
-                }
-                continue;
-            }
-        };
+            };
+        if let Some(sync) = &mut sync {
+            sync.supply(owner, p, &pool, &key);
+            continue;
+        }
         for (a, expected) in pending
             .iter()
             .map(|(batch, rows)| (&batch.app, rows))
@@ -635,7 +700,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
                     &mut notes,
                     &pool,
                     has_minimax,
-                    "卡片写入未确认，请在账号页核对后点「更新卡片」。",
+                    "卡片写入未确认，请在账号页核对后点「同步全部卡片」。",
                 );
             } else if eligible(app, pool.pool_type, has_minimax) {
                 target.defaults.push(candidate);
@@ -644,6 +709,10 @@ pub(super) async fn setup(s: &AppState, client: &Client, manual: bool) -> Accoun
     }
     let state = s.clone();
     tokio::task::spawn_blocking(move || {
+        if let Some(sync) = sync {
+            notes.sync = Some(sync.finish(&state));
+            return Ok(notes);
+        }
         for (app, expected, prior) in passive {
             for entry in expected {
                 let Some((candidate, row)) = added.remove(&entry.id) else {
@@ -1068,10 +1137,10 @@ mod tests {
     #[test]
     fn grok_install_gate_and_direct_pool() {
         let s = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
-        let (apps, extras, report) = targets(&s, |_| false);
+        let (apps, extras, report) = targets(&s, |_| false, Run::Login);
         assert!(apps.is_empty() && extras.is_empty());
         assert!(!report.skipped["grokbuild"].1);
-        let (_, extras, report) = targets(&s, |a| *a == AppType::GrokBuild);
+        let (_, extras, report) = targets(&s, |a| *a == AppType::GrokBuild, Run::Login);
         assert_eq!(extras, [AppType::GrokBuild]);
         assert!(!report.skipped.contains_key("grokbuild"));
         assert!(eligible(&AppType::GrokBuild, "gpt", true));

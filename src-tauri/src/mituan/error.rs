@@ -28,7 +28,6 @@ pub enum AccountError {
     Keychain,
     Rejected,
     InvalidRequest,
-    UnsupportedTool,
     DatabaseUnavailable,
     CardWriteFailed,
     WorkBuddyModelConflict { index: usize },

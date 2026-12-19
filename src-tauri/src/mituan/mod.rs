@@ -244,12 +244,36 @@ fn save(s: &AppState, a: AppType, p: Provider) -> Result<()> {
     if extended::PASSIVE.contains(&a) && reserved(&p.id) {
         return extended::persist(s, a, p);
     }
-    if s.db.provider_exists(&p.id, &a).map_err(err)? {
-        ProviderService::update(s, a, None, p).map_err(err)?;
+    let exists = s.db.provider_exists(&p.id, &a).map_err(err)?;
+    write_row(s, &a, p, exists, false).map(|_| ())
+}
+
+// The same persistence/readback path is used by login and sync. Only an explicit
+// additive write may publish a new OpenCode entry, never a default selection.
+fn write_row(
+    s: &AppState,
+    a: &AppType,
+    p: Provider,
+    exists: bool,
+    publish: bool,
+) -> Result<Provider> {
+    let id = p.id.clone();
+    if exists {
+        ProviderService::update(s, a.clone(), None, p).map_err(err)?;
+    } else if publish && *a == AppType::OpenCode {
+        ProviderService::add(s, a.clone(), p, true).map_err(err)?;
     } else {
-        ProviderService::add_without_switching(s, a, p).map_err(err)?;
+        ProviderService::add_without_switching(s, a.clone(), p).map_err(err)?;
     }
-    Ok(())
+    let stored =
+        s.db.get_provider_by_id(&id, a)
+            .map_err(err)?
+            .ok_or("未找到卡片")?;
+    if reserved(&id) {
+        s.db.set_setting(&extended::slot(&id), &extended::digest(&stored))
+            .map_err(err)?;
+    }
+    Ok(stored)
 }
 fn contains_key(config: &Value) -> Option<&str> {
     [
@@ -446,9 +470,7 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
             for id in ids {
                 ProviderService::delete(&state, a.clone(), &id)
                     .map_err(|_| AccountError::RestoreFailed)?;
-                if extended::PASSIVE.contains(&a) {
-                    extended::release(&state, &id).map_err(|_| AccountError::RestoreFailed)?;
-                }
+                extended::release(&state, &id).map_err(|_| AccountError::RestoreFailed)?;
                 if state
                     .db
                     .provider_exists(&id, &a)
@@ -580,7 +602,7 @@ async fn run_account(
             let mut view = json!(session);
             if matches!(session, DesktopSession::SignedIn { .. }) {
                 log::info!("[MITUAN] {action} ok");
-                let notes = match first_login::setup(state, client, false).await {
+                let notes = match first_login::setup(state, client, first_login::Run::Login).await {
                     Ok(notes) => notes,
                     Err(error) if gate::lost_session(error) => return Err(error),
                     Err(_) => {
@@ -598,59 +620,20 @@ async fn run_account(
             auth.cancel_verification();
             Ok(Value::Null)
         }
-        "apply_defaults" => {
+        "apply_defaults" | "sync_cards" => {
+            let run = if action == "sync_cards" {
+                first_login::Run::Sync
+            } else {
+                first_login::Run::Defaults
+            };
             let mut view = json!({});
-            first_login::setup(state, client, true)
+            first_login::setup(state, client, run)
                 .await?
                 .attach(&mut view);
             Ok(view)
         }
         "pools" => Ok(json!(client.display_pools().await?)),
         "usage" => Ok(json!(client.display_usage(field("plan")?).await?)),
-        "add" => {
-            let a = CARD_TOOLS
-                .into_iter()
-                .find(|a| Some(a.as_str()) == args["app"].as_str())
-                .ok_or(AccountError::UnsupportedTool)?;
-            log::info!("[MITUAN] manual tool={} begin", a.as_str());
-            let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
-            if a == AppType::Gemini {
-                let plan = field("plan")?;
-                let list = client.list().await?;
-                if !list.iter().any(|p| {
-                    p.plan_id.as_deref() == Some(plan)
-                        && p.authorized
-                        && extended::supports(&a, p.pool_type)
-                }) {
-                    return Err(AccountError::PoolUnavailable);
-                }
-            }
-            let models: Vec<String> = serde_json::from_value(args["models"].clone())
-                .map_err(|_| AccountError::PoolUnavailable)?;
-            if a == AppType::WorkBuddy {
-                additive::check_work_models(state, owner, field("plan")?, &models)?;
-            }
-            let (pool, key) = client
-                .provision(
-                    owner,
-                    field("plan")?,
-                    &device(state).map_err(|_| AccountError::DatabaseUnavailable)?,
-                    &models,
-                )
-                .await
-                .map_err(|e| {
-                    log::warn!(
-                        "[MITUAN] manual tool={} provision={}",
-                        a.as_str(),
-                        category(&e)
-                    );
-                    AccountError::from(e)
-                })?;
-            let row =
-                make_card(&a, owner, &pool, &key).map_err(|_| AccountError::PoolUnavailable)?;
-            store_card(state, a, row, "manual", pool.pool_type).await?;
-            Ok(Value::Null)
-        }
         "logout" => {
             let owner = client.owner()?;
             if let Some(id) = owner {

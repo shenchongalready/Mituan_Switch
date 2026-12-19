@@ -55,7 +55,14 @@ fn locked_ipc_rejects_main_and_panel_before_dispatch() {
     ] {
         assert_eq!(send(&main, cmd, json!({})), denied, "{cmd}");
     }
-    for action in ["pools", "usage", "add", "apply_defaults", "invalid"] {
+    for action in [
+        "pools",
+        "usage",
+        "add",
+        "sync_cards",
+        "apply_defaults",
+        "invalid",
+    ] {
         assert_eq!(
             send(&main, "mituan_account", json!({"action":action})),
             denied
@@ -146,7 +153,7 @@ fn only_saved_or_verified_sessions_allow_local_access() {
         Some(LOCKED)
     );
     assert_eq!(
-        transition("add", &Err(AccountError::SessionChanged)),
+        transition("sync_cards", &Err(AccountError::SessionChanged)),
         Some(LOCKED)
     );
     assert_eq!(
@@ -264,7 +271,7 @@ async fn check_forwarding() {
         let local = session == "offline";
         assert_eq!(locked(), !local);
         assert_eq!(tray_allowed("prov:claude:p1"), local);
-        for action in ["add", "pools", "usage", "apply_defaults"] {
+        for action in ["sync_cards", "add", "pools", "usage", "apply_defaults"] {
             assert!(!account_allowed(action));
         }
         assert!(account_allowed("restore"));

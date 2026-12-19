@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const MANAGED: &str = "/api/subscription/self/managed";
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct PoolView {
     pub plan_id: Option<String>,
     pub pool_type: &'static str,
