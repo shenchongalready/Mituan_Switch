@@ -598,3 +598,16 @@ fn seven_tool_transports_and_aliases() {
         }
     }
 }
+
+#[test]
+fn radar_pool_lookup_can_omit_args_without_defaulting_other_actions() {
+    assert_eq!(account_args("pools", None), Ok(json!({})));
+    let args = json!({"section":"curve", "model":"test"});
+    assert_eq!(account_args("radar", Some(args.clone())), Ok(args));
+    for action in ["radar", "logout", "sync_cards", "apply_defaults", "login"] {
+        assert_eq!(
+            account_args(action, None),
+            Err(AccountError::InvalidRequest)
+        );
+    }
+}

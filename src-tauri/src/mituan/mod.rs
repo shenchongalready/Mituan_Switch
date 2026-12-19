@@ -554,18 +554,29 @@ async fn store_card(
     .map_err(|_| AccountError::CardWriteFailed)?
 }
 
+// Radar reads the pool list without an args object. Do not default missing
+// arguments for other actions, in particular logout and provisioning.
+fn account_args(action: &str, args: Option<Value>) -> AccountResult<Value> {
+    match args {
+        Some(args) => Ok(args),
+        None if action == "pools" => Ok(json!({})),
+        None => Err(AccountError::InvalidRequest),
+    }
+}
+
 #[tauri::command]
 pub async fn mituan_account(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     account: State<'_, Account>,
     action: String,
-    args: Value,
+    args: Option<Value>,
 ) -> AccountResult<Value> {
     let mut auth = account.0.lock().await;
     if !gate::account_allowed(&action) {
         return Err(AccountError::Unauthorized);
     }
+    let args = account_args(&action, args)?;
     let client = Client::new(PANEL, format!("{API}/v1"))
         .with_display_cache(account.1.clone())
         .with_trace(|stage, result, status, ms| {
