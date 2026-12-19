@@ -73,7 +73,10 @@ export function nextStep(app: MituanToolId, kind: string) {
     case "kimi":
       return "在工具内选择米团模型，无需更改默认模型。";
     case "workbuddy":
-      return "在模型列表中按名称选择米团模型。";
+      return "需先在工具里登录厂商自己的账号，再在模型列表中按名称选择米团模型。";
+    case "qoder":
+    case "zcode":
+      return "需先在工具里登录厂商自己的账号，再在工具内选择米团模型。";
     default:
       return needsModelChoice(app) || app === "opencode"
         ? "在工具内选择米团模型。"

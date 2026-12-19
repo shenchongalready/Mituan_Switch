@@ -362,7 +362,7 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
     },
   ];
 
-  it("shows OpenAI icon for GPT pools, MiniMax icon for MiniMax pools, and groups all supported tools on Account page", () => {
+  it("shows OpenAI/MiniMax pool icons in Account dual-column compact pool grid and LedgerView without rendering any tool table", () => {
     expect(poolIconName("gpt")).toBe("openai");
     expect(poolIconName("claude")).toBe("minimax");
 
@@ -372,15 +372,9 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
           username="shen"
           pools={samplePools}
           busy={false}
-          busyToolKey={null}
           error={null}
           notice=""
-          resolveConnection={() => ({
-            kind: "not_added",
-            directSupported: true,
-          })}
-          onProvision={vi.fn()}
-          onOpenTool={vi.fn()}
+          onSyncAllCards={vi.fn()}
           onApplyDefaults={vi.fn()}
           onReload={vi.fn()}
           onOpenLogout={vi.fn()}
@@ -388,41 +382,19 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
       </TooltipProvider>,
     );
 
+    expect(container.querySelector("[data-mituan-pool-grid]")).toBeTruthy();
+    expect(container.querySelectorAll("[data-mituan-pool-card]")).toHaveLength(
+      2,
+    );
     expect(container.querySelector('[data-pool-icon="openai"]')).toBeTruthy();
     expect(container.querySelector('[data-pool-icon="minimax"]')).toBeTruthy();
 
-    // 两池均按侧栏分组，Gemini 只在 GPT 池有按钮
-    expect(
-      screen.getAllByRole("button", { name: /添加 Claude Code/ }),
-    ).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: /添加 Codex/ })).toHaveLength(
-      2,
-    );
-    expect(
-      screen.getAllByRole("button", { name: /添加 OpenCode/ }),
-    ).toHaveLength(2);
-    for (const name of ["ZCode", "Qoder CLI", "MiniMax Code"]) {
-      expect(
-        screen.getAllByRole("button", { name: new RegExp("添加 " + name) }),
-      ).toHaveLength(2);
-    }
-    for (const name of [
-      "Claude Desktop",
-      "Antigravity",
-      "Grok Build",
-      "DeepSeek Harness",
-      "Kimi Code",
-      "WorkBuddy",
-    ]) {
-      expect(
-        screen.getAllByRole("button", { name: new RegExp("添加 " + name) }),
-      ).toHaveLength(2);
-    }
-    expect(screen.getAllByRole("button", { name: /添加 Gemini/ })).toHaveLength(
-      1,
-    );
-    expect(screen.getByText("网关暂不支持")).toBeTruthy();
-    expect(screen.getAllByRole("region", { name: "国模" })).toHaveLength(2);
+    // 工具表与逐工具添加按钮已彻底移除
+    expect(container.querySelector("[data-mituan-tool-table]")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: /添加 / })).toBeNull();
+    expect(screen.getByRole("button", { name: "同步全部卡片" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "启用默认配置" })).toBeTruthy();
     unmount();
 
     const ledgerRender = render(

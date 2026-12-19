@@ -248,7 +248,7 @@ export function computePoolQuota(pool: Pool): {
   const tone: QuotaTone =
     pool.status === "exhausted" || remaining <= 0 || leftPercent <= 0
       ? "danger"
-      : leftPercent < 10
+      : pool.status === "low" || leftPercent < 10
         ? "warning"
         : "normal";
   return {
@@ -266,8 +266,10 @@ export function resolvePoolStatusChip(pool: Pool): CardChip {
   switch (pool.status) {
     case "exhausted":
       return { key: "status", label: "额度已用完", tone: "danger" };
+    case "low":
+      return { key: "status", label: "快用完", tone: "warning" };
     case "paused":
-      return { key: "status", label: "已暂停", tone: "warning" };
+      return { key: "status", label: "已暂停", tone: "outline" };
     case "pending":
       return { key: "status", label: "待发放", tone: "outline" };
     case "expired":
@@ -282,7 +284,7 @@ export function resolvePoolStatusChip(pool: Pool): CardChip {
         return { key: "status", label: "额度已用完", tone: "danger" };
       }
       if (!quota.unlimited && quota.tone === "warning") {
-        return { key: "status", label: "额度偏低", tone: "warning" };
+        return { key: "status", label: "快用完", tone: "warning" };
       }
       return { key: "status", label: "可用", tone: "success" };
   }
@@ -290,7 +292,7 @@ export function resolvePoolStatusChip(pool: Pool): CardChip {
 
 export function resolvePoolUnavailableHint(pool: Pool): string {
   if (pool.status === "paused") {
-    return "该号池当前处于暂停状态，恢复后可在此添加工具卡片。";
+    return "该号池当前处于暂停状态，恢复后可同步工具卡片。";
   }
   if (pool.status === "expired" || pool.status === "cancelled") {
     return "该号池订阅已结束，当前仅保留周期额度查看。";
@@ -299,4 +301,16 @@ export function resolvePoolUnavailableHint(pool: Pool): string {
     return "管理员尚未给该号池配置可用模型，暂不能生成工具卡片。";
   }
   return "当前号池未开放桌面端工具接入，仅展示额度使用情况。";
+}
+
+export function isPoolProvisionable(pool?: Pool): pool is Pool {
+  return Boolean(
+    pool &&
+      pool.authorized &&
+      pool.status !== "paused" &&
+      pool.status !== "expired" &&
+      pool.status !== "cancelled" &&
+      Boolean(pool.plan_id) &&
+      pool.allowed_models.length > 0,
+  );
 }

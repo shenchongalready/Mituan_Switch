@@ -33,7 +33,14 @@ import { formatMituanError } from "./errors";
 import { AutoSetupResultView } from "./AutoSetupResultView";
 import { Account, AuthGate, OfflineBanner, Usage } from "./Account";
 import { resetGateReadyForTest } from "./AuthGate";
-import { canConnect, managed, matchesPoolCardId, protectCard } from "./policy";
+import {
+  canConnect,
+  managed,
+  matchesPoolCardId,
+  nextStep,
+  protectCard,
+} from "./policy";
+import { formatWorkBuddyConflictReason } from "./syncCardsPreview";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -135,14 +142,28 @@ it("preserves the original three policies and adds Gemini GPT", () => {
   ).toBe(false);
 });
 
-it("UI leaves first login setup to the host and submits the displayed plan and list on manual add", async () => {
+it("renders Scheme 1 account layout with primary card sync, demoted defaults entry, and sync result view without looping add", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_out" })
     .mockResolvedValueOnce({ state: "verification_required" })
     .mockResolvedValueOnce({ state: "signed_in", username: "test" })
-    .mockResolvedValueOnce([sample])
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce(true);
+    .mockResolvedValueOnce([
+      {
+        plan_id: "17",
+        pool_type: "gpt",
+        authorized: true,
+        title: "GPT 主力编程池",
+        status: "active",
+        total_quota: 500_000_000,
+        used_quota: 128_450_000,
+        remaining_quota: 371_550_000,
+        remaining_percent: 74,
+        allowed_models: ["gpt-5.4", "o4-mini"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+      sample,
+    ]);
   mount();
   fireEvent.change(await screen.findByLabelText("账号"), {
     target: { value: "test" },
@@ -155,75 +176,200 @@ it("UI leaves first login setup to the host and submits the displayed plan and l
     target: { value: "123456" },
   });
   fireEvent.click(screen.getByRole("button", { name: "验证" }));
-  const add = await screen.findByRole("button", { name: /添加 Codex/ });
-  expect(add.textContent).toContain("仅路由或聚合");
+
+  const syncBtn = await screen.findByRole("button", { name: "同步全部卡片" });
+  const defaultsBtn = screen.getByRole("button", { name: "启用默认配置" });
+  const logoutBtn = screen.getByRole("button", { name: "退出米团账号" });
+
+  // 账号行保留退出入口；同步突出唯一实心主按钮，默认配置降为次要入口，无逐工具表
+  expect(logoutBtn).toBeTruthy();
+  expect(syncBtn.className).toContain("bg-action");
+  expect(defaultsBtn.className).not.toContain("bg-action");
+  expect(
+    screen.getByText("只生成和更新卡片，不改当前正在用的配置。"),
+  ).toBeTruthy();
+  expect(screen.getByText(/会把符合条件的工具切到米团卡片/)).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("button", { name: /添加 / })).toBeNull();
   expect(mock).toHaveBeenCalledTimes(4);
-  fireEvent.click(add);
-  await waitFor(() =>
-    expect(mock).toHaveBeenCalledWith("mituan_account", {
-      action: "add",
-      args: { app: "codex", models: sample.allowed_models, plan: "27" },
-    }),
-  );
-  // 添加完成后切换为状态 + 跳转启用按钮 + 更新卡片按钮，不再重复显示添加按钮或重复状态文字
-  expect(await screen.findByText("已添加卡片")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /添加 Codex/ })).toBeNull();
-  expect(screen.queryByText("可前往工具页启用")).toBeNull();
-  const openCodexBtn = screen.getByRole("button", {
-    name: /前往工具页启用 Codex/,
-  });
-  expect(openCodexBtn).toBeTruthy();
-  expect(screen.getByRole("button", { name: /更新卡片 Codex/ })).toBeTruthy();
+
+  // 点击「同步全部卡片」：不循环调用 add，直接进入现成结果页列出「已更新 / 跳过及原因 / 冲突」
+  fireEvent.click(syncBtn);
+  expect(await screen.findByText("卡片同步结果")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "已更新" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "跳过及原因" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "冲突" })).toBeTruthy();
+  expect(mock).toHaveBeenCalledTimes(4);
+  expect(
+    mock.mock.calls.some(
+      (c) => (c[1] as { action?: string } | undefined)?.action === "add",
+    ),
+  ).toBe(false);
+
+  // Qoder CLI、ZCode、WorkBuddy 提示均包含「需先在工具里登录厂商自己的账号」
+  for (const app of ["qoder", "zcode", "workbuddy"] as const) {
+    expect(nextStep(app, "gpt")).toContain("需先在工具里登录厂商自己的账号");
+  }
+  const vendorNotices = screen.getAllByText(/需先在工具里登录厂商自己的账号/);
+  expect(vendorNotices.length).toBeGreaterThanOrEqual(3);
+
+  fireEvent.click(screen.getByRole("button", { name: "返回米团账号" }));
+  expect(
+    await screen.findByRole("button", { name: "同步全部卡片" }),
+  ).toBeTruthy();
 });
 
-it("renders device tool connection statuses and differentiates active vs unadded tools", async () => {
-  const client = new QueryClient();
-  const claudeCardId = "mituan-device-4-claude-claude-27";
-  const codexCardId = "mituan-device-4-codex-claude-27";
-  client.setQueryData(["providers", "claude"], {
-    providers: {
-      [claudeCardId]: { id: claudeCardId, name: "米团 · MiniMax" },
-    },
-    currentProviderId: claudeCardId,
-  });
-  client.setQueryData(["providers", "claude", "mode"], {
-    mode: "direct",
-    attached: false,
-    routeProviderId: null,
-    directProviderId: claudeCardId,
-  });
-  client.setQueryData(["providers", "codex"], {
-    providers: {
-      [codexCardId]: { id: codexCardId, name: "米团 · MiniMax" },
-    },
-    currentProviderId: "",
-  });
-  client.setQueryData(["providers", "codex", "mode"], {
-    mode: "route",
-    attached: true,
-    routeProviderId: codexCardId,
-    directProviderId: "codex-official",
-  });
-
+it("verifies dual-column compact pool grid across 2 pools and 6 pools including paused, low-quota, and unlimited states", async () => {
+  // 1) 2 个号池状态
   mock
     .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
-    .mockResolvedValueOnce([sample]);
-  mount(<Account />, client);
+    .mockResolvedValueOnce([
+      {
+        plan_id: "17",
+        pool_type: "gpt",
+        authorized: true,
+        title: "GPT 团队主力池",
+        status: "active",
+        total_quota: 500_000_000,
+        used_quota: 128_500_000,
+        remaining_quota: 371_500_000,
+        remaining_percent: 74.3,
+        allowed_models: ["gpt-5.4", "o4-mini"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+      {
+        plan_id: "27",
+        pool_type: "claude",
+        authorized: true,
+        title: "MiniMax 高速编程池",
+        status: "active",
+        total_quota: 250_000_000,
+        used_quota: 45_000_000,
+        remaining_quota: 205_000_000,
+        remaining_percent: 82,
+        allowed_models: ["MiniMax-M4"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+    ]);
 
-  expect(await screen.findByText("直连使用中")).toBeTruthy();
-  expect(screen.getByText("路由使用中")).toBeTruthy();
-  expect(screen.queryByText("当前正在使用")).toBeNull();
-  expect(screen.getByRole("meter", { name: /MiniMax 剩余额度/ })).toBeTruthy();
-  // 已激活的两个工具只展示单处徽标 + 更新卡片按钮，不显示「前往工具页启用」；未接入的 OpenCode 展示添加按钮
-  expect(screen.queryByRole("button", { name: /添加 Claude Code/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /添加 Codex/ })).toBeNull();
+  const twoPoolsView = mount();
+  expect(await screen.findByText("可用号池（2）")).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: /前往工具页启用 Claude Code/ }),
-  ).toBeNull();
+    twoPoolsView.container.querySelectorAll("[data-mituan-pool-card]"),
+  ).toHaveLength(2);
   expect(
-    screen.getByRole("button", { name: /更新卡片 Claude Code/ }),
+    screen.getByRole("meter", { name: "GPT 团队主力池 剩余额度" }),
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: /添加 OpenCode/ })).toBeTruthy();
+  expect(
+    screen.getByRole("meter", { name: "MiniMax 高速编程池 剩余额度" }),
+  ).toBeTruthy();
+  twoPoolsView.unmount();
+
+  // 2) 6 个号池状态（含可用、不限额、快用完、已暂停）
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([
+      {
+        plan_id: "17",
+        pool_type: "gpt",
+        authorized: true,
+        title: "GPT 主力编程池",
+        status: "active",
+        total_quota: 500_000_000,
+        used_quota: 128_500_000,
+        remaining_quota: 371_500_000,
+        remaining_percent: 74.3,
+        allowed_models: ["gpt-5.4", "o4-mini", "gpt-5.3-codex"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+      {
+        plan_id: "18",
+        pool_type: "gpt",
+        authorized: true,
+        title: "GPT 推理扩容池",
+        status: "active",
+        total_quota: 300_000_000,
+        used_quota: 20_000_000,
+        remaining_quota: 280_000_000,
+        remaining_percent: 93.3,
+        allowed_models: ["o4-mini"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+      {
+        plan_id: "27",
+        pool_type: "claude",
+        authorized: true,
+        title: "MiniMax 高速主力池",
+        status: "active",
+        total_quota: 250_000_000,
+        used_quota: 45_000_000,
+        remaining_quota: 205_000_000,
+        remaining_percent: 82,
+        allowed_models: ["MiniMax-M4"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+      {
+        plan_id: "28",
+        pool_type: "claude",
+        authorized: true,
+        title: "MiniMax 夜间备选池",
+        status: "active",
+        total_quota: 0,
+        used_quota: 68_000_000,
+        allowed_models: ["MiniMax-M1-80k"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+      {
+        plan_id: "19",
+        pool_type: "gpt",
+        authorized: true,
+        title: "GPT 周末冲刺池",
+        status: "low",
+        total_quota: 150_000_000,
+        used_quota: 136_500_000,
+        remaining_quota: 13_500_000,
+        remaining_percent: 9,
+        allowed_models: ["gpt-5.3-codex"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+      {
+        plan_id: "29",
+        pool_type: "claude",
+        authorized: true,
+        title: "MiniMax 团队二池",
+        status: "paused",
+        total_quota: 250_000_000,
+        used_quota: 155_000_000,
+        remaining_quota: 95_000_000,
+        remaining_percent: 38,
+        allowed_models: ["MiniMax-M4"],
+        quota_per_unit: 500_000,
+        quota_display_type: "USD",
+      },
+    ]);
+
+  const sixPoolsView = mount();
+  expect(await screen.findByText("可用号池（6）")).toBeTruthy();
+  expect(
+    sixPoolsView.container.querySelectorAll("[data-mituan-pool-card]"),
+  ).toHaveLength(6);
+  expect(screen.getByText("快用完")).toBeTruthy();
+  expect(screen.getByText("已暂停")).toBeTruthy();
+  expect(screen.getByText("不限额")).toBeTruthy();
+  expect(screen.getByText("自动跳过 1 个暂停池")).toBeTruthy();
+
+  // 确认暂停池在同步预览中被自动跳过，不会出现在「已更新」池列表里
+  fireEvent.click(screen.getByRole("button", { name: "同步全部卡片" }));
+  expect(await screen.findByText("卡片同步结果")).toBeTruthy();
+  expect(screen.queryByText("MiniMax 团队二池")).toBeNull();
+  expect(screen.getAllByText("GPT 周末冲刺池").length).toBeGreaterThan(0);
 });
 
 it("translates raw backend and runtime login failures into member-friendly notices", async () => {
@@ -594,7 +740,7 @@ it("restoration does not start provisioning", async () => {
     .mockResolvedValueOnce([sample]);
   mount();
   expect(
-    await screen.findByRole("button", { name: /添加 Claude Code/ }),
+    await screen.findByRole("button", { name: "同步全部卡片" }),
   ).toBeTruthy();
   expect(screen.queryByText(/首次自动加载/)).toBeNull();
   expect(
@@ -649,50 +795,42 @@ it("reuses the protected defaults action only on explicit request and shows skip
   ]);
 });
 
-it("navigates to the corresponding sidebar tool page when clicking enable button", async () => {
-  const onSelectCodex = vi.fn();
-  const client = new QueryClient();
-  const codexCardId = "mituan-device-4-codex-gpt-17";
-  client.setQueryData(["providers", "codex"], {
-    providers: {
-      [codexCardId]: { id: codexCardId, name: "米团 · GPT" },
-    },
-    currentProviderId: "codex-official",
-  });
-
-  mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
-    .mockResolvedValueOnce([
-      {
-        plan_id: "17",
-        pool_type: "gpt",
-        authorized: true,
-        title: "GPT",
-        status: "active",
-        total_quota: 500_000_000,
-        used_quota: 128_450_000,
-        remaining_quota: 371_550_000,
-        allowed_models: ["gpt-5.4"],
-      },
-    ]);
-
-  render(
-    <QueryClientProvider client={client}>
-      <div data-tour="apps">
-        <button type="button" onClick={onSelectCodex}>
-          <span data-app-glyph="codex" />
-          Codex
-        </button>
-      </div>
-      <Account />
-    </QueryClientProvider>,
+it("includes vendor login requirement for Qoder CLI, ZCode and WorkBuddy in auto-setup results", () => {
+  mount(
+    <AutoSetupResultView
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [
+          {
+            app: "qoder",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            model: "gpt-5.4",
+            restart_required: false,
+          },
+          {
+            app: "zcode",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            model: "gpt-5.4",
+            restart_required: false,
+          },
+        ],
+        prepared: [
+          {
+            app: "workbuddy",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            model: "MiniMax-M4",
+            restart_required: false,
+          },
+        ],
+      }}
+    />,
   );
-
-  const jumpBtn = await screen.findByRole("button", {
-    name: /前往工具页启用 Codex/,
-  });
-  fireEvent.click(jumpBtn);
-  expect(onSelectCodex).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByText(/需先在工具里登录厂商自己的账号/)).toHaveLength(3);
 });
 
 it("matches panel currency conversion across USD, CNY, TOKENS, CUSTOM and empty config fallback", async () => {
@@ -1581,21 +1719,34 @@ it("keeps prepared-only cards out of active and restart summaries", async () => 
   expect(screen.getByText(/MiniMax 不会自动启用/)).toBeTruthy();
   expect(screen.queryByText(/已直连 GPT/)).toBeNull();
 });
-it("names WorkBuddy conflicts using only an index in the displayed allowlist", async () => {
-  mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "test" })
-    .mockResolvedValueOnce([sample])
-    .mockRejectedValueOnce({
-      code: "WORK_BUDDY_MODEL_CONFLICT",
-      index: 0,
-      message: "untrusted",
-    });
-  mount();
-  fireEvent.click(
-    await screen.findByRole("button", { name: /添加 WorkBuddy/ }),
+it("names WorkBuddy conflicts using only an index in the displayed allowlist without leaking untrusted strings", () => {
+  const safeNamed = formatWorkBuddyConflictReason(["MiniMax-M4"], 0);
+  expect(safeNamed).toContain("已有同名模型「MiniMax-M4」");
+  expect(safeNamed).toContain("需先在工具里登录厂商自己的账号");
+
+  const outOfRange = formatWorkBuddyConflictReason(["MiniMax-M4"], 5);
+  expect(outOfRange).not.toContain("MiniMax-M4");
+  expect(outOfRange).toContain("需先在工具里登录厂商自己的账号");
+
+  mount(
+    <AutoSetupResultView
+      syncOnly
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [],
+        updated: [],
+        conflicts: [
+          {
+            app: "workbuddy",
+            pool_title: "MiniMax",
+            reason: safeNamed,
+          },
+        ],
+      }}
+    />,
   );
-  expect(
-    await screen.findByText("WorkBuddy 已有同名模型「MiniMax-M4」"),
-  ).toBeTruthy();
-  expect(screen.queryByText(/untrusted/)).toBeNull();
+  expect(screen.getByText(/已有同名模型「MiniMax-M4」/)).toBeTruthy();
+  expect(screen.getByText(/需先在工具里登录厂商自己的账号/)).toBeTruthy();
 });

@@ -23,7 +23,7 @@ import {
 import { LedgerView } from "./LedgerView";
 import { LoginCard } from "./LoginCard";
 import { LogoutDialog } from "./LogoutDialog";
-import { needsModelChoice, toolNames, type MituanToolId } from "./policy";
+import { buildSimulatedSyncCardsReport } from "./syncCardsPreview";
 import type {
   AutoSetupReport,
   Bill,
@@ -31,7 +31,6 @@ import type {
   Pool,
   Session,
 } from "./types";
-import { useDeviceToolConnections } from "./useDeviceToolConnections";
 
 export { AuthGate, gateReady, OfflineBanner };
 
@@ -42,20 +41,16 @@ function call<T>(action: string, args: Record<string, unknown> = {}) {
 interface AccountProps {
   billing?: boolean;
   modeSwitcher?: ReactNode;
-  onOpenTool?: (app: MituanToolId) => void;
 }
 
 interface ActiveAutoSetupState {
   manual?: boolean;
+  syncOnly?: boolean;
   report?: AutoSetupReport | null;
   fallbackLines?: string[];
 }
 
-export function Account({
-  billing = false,
-  modeSwitcher,
-  onOpenTool,
-}: AccountProps) {
+export function Account({ billing = false, modeSwitcher }: AccountProps) {
   const cache = useQueryClient();
   const auth = useMituanAuth();
   const [localSession, setLocalSession] = useState<Session | undefined>(
@@ -76,23 +71,15 @@ export function Account({
   const [busy, setBusy] = useState(() =>
     auth ? auth.session?.state === "signed_in" : true,
   );
-  const [busyToolKey, setBusyToolKey] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState<FriendlyError | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [disableTokens, setDisableTokens] = useState(true);
   const [autoSetupState, setAutoSetupState] =
     useState<ActiveAutoSetupState | null>(null);
-  const [sessionProvisioned, setSessionProvisioned] = useState<Set<string>>(
-    () => new Set(),
-  );
 
   const signed = session?.state === "signed_in";
   const isOffline = session?.state === "offline";
-  const resolveConnection = useDeviceToolConnections(
-    signed && !billing,
-    sessionProvisioned,
-  );
 
   const syncTerminalAuthError = (err: unknown) => {
     if (!auth || !err || typeof err !== "object" || !("code" in err)) return;
@@ -222,102 +209,14 @@ export function Account({
     });
   };
 
-  const handleProvision = (pool: Pool, app: MituanToolId) => {
-    if (!pool.plan_id) return;
-    const planId = pool.plan_id;
-    const rowKey = `${planId}:${app}`;
-    setBusyToolKey(rowKey);
-    void runTask("add", async () => {
-      try {
-        await call("add", {
-          plan: planId,
-          app,
-          models: pool.allowed_models,
-        });
-      } catch (error) {
-        if (
-          app === "workbuddy" &&
-          error &&
-          typeof error === "object" &&
-          "code" in error &&
-          error.code === "WORK_BUDDY_MODEL_CONFLICT" &&
-          "index" in error &&
-          typeof error.index === "number" &&
-          Number.isInteger(error.index) &&
-          pool.allowed_models[error.index]
-        ) {
-          setError({
-            title: `WorkBuddy 已有同名模型「${pool.allowed_models[error.index]}」`,
-            detail: "请先在工具内核对同名模型。原配置已保留。",
-          });
-          return;
-        }
-        throw error;
-      }
-      setSessionProvisioned((prev) => {
-        const next = new Set(prev);
-        next.add(rowKey);
-        return next;
-      });
-      await refreshCards();
-      setNotice(
-        needsModelChoice(app)
-          ? `${toolNames[app]} 卡片已写入，请重启工具并在工具中选择模型。`
-          : `${toolNames[app]} 卡片已更新，可点击「前往工具页启用」或到对应工具页切换连接模式。`,
-      );
-    }).finally(() => {
-      setBusyToolKey(null);
+  // 待后端 `sync_cards` 协议定稿后切换为 `call("sync_cards")`；现阶段直接展示模拟同步结果，不循环调用 `add`。
+  const handleSyncAllCards = () => {
+    setError(null);
+    setNotice("");
+    setAutoSetupState({
+      syncOnly: true,
+      report: buildSimulatedSyncCardsReport(pools),
     });
-  };
-
-  const handleOpenTool = (app: MituanToolId) => {
-    if (onOpenTool) {
-      onOpenTool(app);
-      return;
-    }
-    const navButton = document
-      .querySelector(`[data-tour="apps"] [data-app-glyph="${app}"]`)
-      ?.closest("button");
-    if (navButton instanceof HTMLButtonElement) {
-      navButton.click();
-      return;
-    }
-    try {
-      localStorage.setItem("cc-switch-last-app", app);
-      localStorage.setItem("cc-switch-last-view", "providers");
-    } catch {
-      // ignore storage write failures
-    }
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-      void (async () => {
-        try {
-          const current = await invoke<Record<string, unknown>>("get_settings");
-          const visible =
-            current &&
-            typeof current.visibleApps === "object" &&
-            current.visibleApps !== null
-              ? (current.visibleApps as Record<string, boolean>)
-              : {};
-          if (visible[app] === false) {
-            await invoke("save_settings", {
-              settings: {
-                ...current,
-                visibleApps: { ...visible, [app]: true },
-              },
-            });
-            await cache.invalidateQueries({ queryKey: ["settings"] });
-            requestAnimationFrame(() => {
-              document
-                .querySelector(`[data-tour="apps"] [data-app-glyph="${app}"]`)
-                ?.closest("button")
-                ?.click();
-            });
-          }
-        } catch {
-          // ignore fallback settings read failures
-        }
-      })();
-    }
   };
 
   const applyDefaults = () =>
@@ -350,7 +249,6 @@ export function Account({
     setBills({});
     setBillErrors({});
     setAutoSetupState(null);
-    setSessionProvisioned(new Set());
     setLocalSession({ state: "signed_out" });
     setConfirmOpen(false);
     setDisableTokens(true);
@@ -468,6 +366,7 @@ export function Account({
             <AutoSetupResultView
               username={session?.username}
               manual={autoSetupState.manual}
+              syncOnly={autoSetupState.syncOnly}
               report={autoSetupState.report}
               fallbackLines={autoSetupState.fallbackLines}
               busy={busy}
@@ -480,13 +379,10 @@ export function Account({
               username={session?.username}
               pools={pools}
               busy={busy}
-              busyToolKey={busyToolKey}
               error={confirmOpen ? null : error}
               notice={notice}
-              resolveConnection={resolveConnection}
+              onSyncAllCards={handleSyncAllCards}
               onApplyDefaults={() => void applyDefaults()}
-              onProvision={handleProvision}
-              onOpenTool={handleOpenTool}
               onReload={() => void reload()}
               onOpenLogout={openLogoutDialog}
             />

@@ -79,12 +79,23 @@ export interface AutoSetupSkippedItem {
   retryable?: boolean;
 }
 
+export interface AutoSetupConflictItem {
+  app: MituanToolId;
+  reason: string;
+  pool_title?: string;
+}
+
 export interface AutoSetupReport {
   /** 本次登录后已自动启用号池的工具明细 */
   enabled: AutoSetupToolItem[];
+  /** 已生成卡片但未切换当前配置的工具明细 */
   prepared?: AutoSetupToolItem[];
-  /** 未自动启用的工具及原因（可选，如未安装或仅支持路由模式） */
+  /** 同步全部卡片时已生成或更新受管卡片的工具明细（不改当前生效配置） */
+  updated?: AutoSetupToolItem[];
+  /** 跳过的工具及原因（可选，如未安装、无匹配号池或保留当前模式） */
   skipped?: AutoSetupSkippedItem[];
+  /** 因同名模型、同名供应商或外部配置异常产生冲突而未改写的工具 */
+  conflicts?: AutoSetupConflictItem[];
   /** 需要重启才能生效的工具 ID 列表（可选；省略时由 enabled[].restart_required 推导） */
   restart_tools?: MituanToolId[];
 }
@@ -107,18 +118,4 @@ export interface Session {
 
 export interface LogoutResult {
   remote: string;
-}
-
-export type ToolConnectionKind =
-  | "active_direct"
-  | "active_route"
-  | "active_stack"
-  | "active_additive"
-  | "card_ready"
-  | "not_added";
-
-export interface ToolConnectionInfo {
-  kind: ToolConnectionKind;
-  cardId?: string;
-  directSupported: boolean;
 }
