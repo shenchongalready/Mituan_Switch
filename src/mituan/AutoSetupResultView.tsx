@@ -591,11 +591,11 @@ export function AutoSetupResultView({
                             size={16}
                             badgeClassName="bg-surface"
                           />
-                          <span className="truncate text-body font-medium text-fg-1">
+                          <span className="shrink-0 text-body font-medium text-fg-1">
                             {toolNames[group.app]}
                           </span>
                           {VENDOR_LOGIN_TOOLS.includes(group.app) && (
-                            <span className="hidden truncate text-caption text-fg-3 sm:inline">
+                            <span className="hidden truncate text-caption text-fg-3 md:inline">
                               · 需先在工具里登录厂商自己的账号
                             </span>
                           )}
