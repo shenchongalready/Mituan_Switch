@@ -58,6 +58,7 @@ fn locked_ipc_rejects_main_and_panel_before_dispatch() {
     for action in [
         "pools",
         "usage",
+        "radar",
         "add",
         "sync_cards",
         "apply_defaults",
@@ -271,7 +272,14 @@ async fn check_forwarding() {
         let local = session == "offline";
         assert_eq!(locked(), !local);
         assert_eq!(tray_allowed("prov:claude:p1"), local);
-        for action in ["sync_cards", "add", "pools", "usage", "apply_defaults"] {
+        for action in [
+            "sync_cards",
+            "add",
+            "pools",
+            "usage",
+            "radar",
+            "apply_defaults",
+        ] {
             assert!(!account_allowed(action));
         }
         assert!(account_allowed("restore"));

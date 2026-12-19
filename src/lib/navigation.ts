@@ -17,6 +17,7 @@ export type AppPage =
 export type GlobalPage =
   | "usage"
   | "auth"
+  | "radar" // MITUAN
   | "mcp"
   | "skills"
   | "skillsDiscovery"
@@ -54,6 +55,7 @@ const APP_PAGES: AppPage[] = [
 const GLOBAL_PAGES: GlobalPage[] = [
   "usage",
   "auth",
+  "radar", // MITUAN
   "mcp",
   "skills",
   "skillsDiscovery",

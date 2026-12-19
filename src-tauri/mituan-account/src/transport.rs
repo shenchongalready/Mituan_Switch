@@ -5,8 +5,9 @@ use serde_json::Value;
 
 use crate::{ApiError, Client, Result};
 
-// AI 选定的保护上限：面板响应最多 1 MiB，不是服务器的额度或限流设置。
+// Ordinary panel responses are capped at 1 MiB. Radar includes score history.
 const MAX_RESPONSE: usize = 1024 * 1024;
+const MAX_RADAR_RESPONSE: usize = 6 * 1024 * 1024;
 
 pub(crate) struct Response {
     pub status: u16,
@@ -157,6 +158,18 @@ impl Client {
             let step = self.replies.lock().unwrap().pop_front();
             if let Some((path, data)) = step {
                 assert_eq!(path, endpoint);
+                if endpoint.starts_with(crate::radar::PREFIX) {
+                    assert_eq!(method, Method::GET);
+                    assert_eq!(headers["authorization"], "Bearer fake");
+                    assert!(body.is_none());
+                }
+                if let Some(status) = data["mock_status"].as_u64() {
+                    return Ok(Response {
+                        status: status as u16,
+                        headers: HeaderMap::new(),
+                        body: data["mock_body"].clone(),
+                    });
+                }
                 if endpoint == "/api/token/?status_only=true" {
                     assert_eq!(method, Method::PUT);
                     assert_eq!(body, Some(serde_json::json!({"id":data["id"],"status":2})));
@@ -189,6 +202,7 @@ impl Client {
             "/api/subscription/self/managed" => "pools",
             "/api/user/auth/logout" => "logout",
             "/api/subscription/self/usage" => "usage",
+            path if path.starts_with(crate::radar::PREFIX) => "radar",
             "/api/user/self" => "identity",
             "/api/token/" if method == Method::PUT => "retire",
             "/api/token/" if method == Method::POST => "issue",
@@ -213,9 +227,14 @@ impl Client {
         })?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
+        let limit = if endpoint.starts_with(crate::radar::PREFIX) {
+            MAX_RADAR_RESPONSE
+        } else {
+            MAX_RESPONSE
+        };
         if response
             .content_length()
-            .is_some_and(|size| size > MAX_RESPONSE as u64)
+            .is_some_and(|size| size > limit as u64)
         {
             trace("oversize", status);
             return Err(incompatible(endpoint, "响应大小"));
@@ -225,7 +244,7 @@ impl Client {
             trace("read_failed", status);
             network_error(e)
         })? {
-            if bytes.len() + chunk.len() > MAX_RESPONSE {
+            if bytes.len() + chunk.len() > limit {
                 trace("oversize", status);
                 return Err(incompatible(endpoint, "响应大小"));
             }

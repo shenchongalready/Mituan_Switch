@@ -11,6 +11,8 @@ pub use display::{DisplayCache, DisplayView};
 mod health;
 mod password;
 mod pools;
+mod radar;
+pub use radar::RadarRequest;
 mod session_store;
 mod tokens;
 mod transport;

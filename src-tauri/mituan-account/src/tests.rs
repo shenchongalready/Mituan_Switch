@@ -485,3 +485,163 @@ async fn offline_requires_a_saved_session_and_never_revives_an_expired_one() {
     ));
     assert_eq!(auth.restore(&c).await.unwrap(), DesktopSession::Expired);
 }
+
+#[tokio::test]
+async fn radar_returns_each_snapshot_with_stale_flag_and_opaque_payload() {
+    for (name, data) in [
+        ("iq", json!({"round":{"id":"r1"},"trend":[]})),
+        ("speed", json!({"items":[{"tok_s":null}]})),
+        ("effort", json!({"models":[{"efforts":[]}]})),
+        ("mode", json!({"rows":[{"ratio":null}]})),
+        ("curve", json!({"points":[{"at":99,"tok_s":1.5}]})),
+        ("reset", json!({"alert":null,"history":{"times":[12,45]}})),
+    ] {
+        let mut path = format!("/api/subscription/self/radar/{name}");
+        let mut args = json!({"section":name});
+        if name == "curve" {
+            args["model"] = json!("a/b +&?=%#");
+            path.push_str("?model=a%2Fb+%2B%26%3F%3D%25%23");
+        }
+        let snapshot = json!({"data":data,"fetched_at":1234,"stale":name=="reset"});
+        let mut reply = snapshot.clone();
+        reply["unrelated"] = json!("ignore");
+        let c = client(&[
+            ("/api/status", status()),
+            (LOGIN, session()),
+            (&path, reply),
+        ]);
+        login(&c).await;
+        assert_eq!(c.replies.lock().unwrap().len(), 1);
+        let got = c.radar(RadarRequest::parse(&args).unwrap()).await.unwrap();
+        assert_eq!(got, snapshot);
+        assert!(c.replies.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn radar_rejects_invalid_route_and_missing_or_expired_session() {
+    for bad in [
+        json!({}),
+        json!({"section":"../usage"}),
+        json!({"section":"unknown"}),
+        json!({"section":"curve"}),
+        json!({"section":"curve","model":"  "}),
+    ] {
+        assert!(RadarRequest::parse(&bad).is_none());
+    }
+    let args = json!({"section":"speed"});
+    let query = || RadarRequest::parse(&args).unwrap();
+    let c = client(&[
+        ("/api/status", status()),
+        (LOGIN, session()),
+        (
+            "/api/subscription/self/radar/speed",
+            json!({"mock_status":401}),
+        ),
+        ("/api/user/auth/refresh", json!({"mock_status":401})),
+    ]);
+    assert!(matches!(
+        c.radar(query()).await,
+        Err(ApiError::Unauthorized)
+    ));
+    login(&c).await;
+    assert!(matches!(
+        c.radar(query()).await,
+        Err(ApiError::Unauthorized)
+    ));
+    assert!(c.load_session(c.store.as_ref()).unwrap().is_none());
+    assert!(c.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn radar_never_turns_a_panel_error_into_empty_data() {
+    let args = json!({"section":"reset"});
+    for (response, code) in [
+        (json!({"mock_status":503}), "network"),
+        (json!({"mock_status":429}), "rate"),
+        (
+            json!({"mock_status":200,"mock_body":{"success":false,"message":"private detail"}}),
+            "rejected",
+        ),
+        (
+            json!({"data":null,"stale":false,"fetched_at":1}),
+            "protocol",
+        ),
+        (json!({"data":{},"stale":false}), "protocol"),
+        (json!({"data":{},"fetched_at":1}), "protocol"),
+    ] {
+        let c = client(&[
+            ("/api/status", status()),
+            (LOGIN, session()),
+            ("/api/subscription/self/radar/reset", response),
+        ]);
+        login(&c).await;
+        let err = c
+            .radar(RadarRequest::parse(&args).unwrap())
+            .await
+            .unwrap_err();
+        assert!(!err.to_string().contains("private detail"));
+        assert!(matches!(
+            (err, code),
+            (ApiError::Network(_), "network")
+                | (ApiError::RateLimited, "rate")
+                | (ApiError::Rejected(_), "rejected")
+                | (ApiError::Incompatible { .. }, "protocol")
+        ));
+        assert!(c.load_session(c.store.as_ref()).unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+async fn radar_body_limits_and_json_are_enforced_on_loopback() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let mut c = Client::new("https://panel.invalid", "https://api.invalid/v1");
+    c.http = reqwest::Client::builder().no_proxy().build();
+    let path = "/api/subscription/self/radar/iq";
+    const MIB: usize = 1024 * 1024;
+    for (endpoint, size, length, valid_json, expected_error) in [
+        (path, 2 * MIB, true, true, None),
+        (path, 6 * MIB + 1, true, true, Some("响应大小")),
+        (path, 6 * MIB + 1, false, true, Some("响应大小")),
+        (path, 64, true, false, Some("JSON 响应")),
+        (MANAGED, MIB + 1, true, true, Some("响应大小")),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}{endpoint}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            let len = if length {
+                format!("Content-Length: {size}\r\n")
+            } else {
+                String::new()
+            };
+            write!(stream, "HTTP/1.1 200 OK\r\n{len}Connection: close\r\n\r\n").unwrap();
+            if length && expected_error == Some("响应大小") {
+                return;
+            }
+            let mut body = vec![b' '; size];
+            body[..2].copy_from_slice(if valid_json { b"{}" } else { b"{?" });
+            let _ = stream.write_all(&body);
+        });
+        let result = c
+            .send_to_url(
+                reqwest::Method::GET,
+                url.parse().unwrap(),
+                endpoint,
+                Default::default(),
+                None,
+            )
+            .await;
+        server.join().unwrap();
+        match (result, expected_error) {
+            (Ok(response), None) => assert_eq!(response.body, json!({})),
+            (Err(ApiError::Incompatible { field, .. }), Some(expected)) => {
+                assert_eq!(field, expected)
+            }
+            _ => panic!("unexpected size/JSON outcome for {endpoint}, {size} bytes"),
+        }
+    }
+}

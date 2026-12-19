@@ -19,6 +19,7 @@ import {
   Layers,
   LayoutGrid,
   Puzzle,
+  Radar, // MITUAN
   Route,
   Server,
   Settings,
@@ -287,6 +288,7 @@ function MainDirectory({
       icon: KeyRound,
       alert: upstreamExtras && authNeedsAttention ? t("nav.authNeedsReauth") : undefined,
     },
+    { page: "radar", label: "雷达", icon: Radar }, // MITUAN
     {
       page: "usage",
       label: t("nav.usage"),

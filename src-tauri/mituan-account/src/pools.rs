@@ -130,7 +130,7 @@ pub(crate) fn token_name(device: &str, user: i64, tool: Tool, plan: i64, bundle:
 }
 
 impl Client {
-    fn desktop_session(&self) -> Result<Session> {
+    pub(crate) fn desktop_session(&self) -> Result<Session> {
         self.load_session(self.store.as_ref())?
             .ok_or(ApiError::Unauthorized)
     }

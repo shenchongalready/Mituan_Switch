@@ -632,6 +632,11 @@ async fn run_account(
                 .attach(&mut view);
             Ok(view)
         }
+        "radar" => {
+            let request =
+                mituan_account::RadarRequest::parse(&args).ok_or(AccountError::InvalidRequest)?;
+            Ok(client.radar(request).await?)
+        }
         "pools" => Ok(json!(client.display_pools().await?)),
         "usage" => Ok(json!(client.display_usage(field("plan")?).await?)),
         "logout" => {

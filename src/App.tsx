@@ -1,4 +1,5 @@
 import { upstreamExtras } from "@/mituan/policy"; // MITUAN
+import { RadarSlot } from "@/mituan/RadarSlot"; // MITUAN
 import { Account, AuthGate, OfflineBanner, Usage } from "@/mituan/Account"; // MITUAN
 import {
   lazy,
@@ -1846,6 +1847,8 @@ function App() {
 
   const renderGlobalPage = () => {
     switch (currentView) {
+      case "radar": // MITUAN
+        return <RadarSlot />;
       case "usage":
         return (
           <Usage><UsagePage
