@@ -134,7 +134,7 @@ export function AccountSignedInView({
                 )}
               </span>
             }
-            description="只生成和更新卡片，不改当前正在用的配置。"
+            description="生成和更新米团卡片，不切换你当前的卡片和模式。"
             control={
               <Button
                 type="button"

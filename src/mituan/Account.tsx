@@ -23,7 +23,6 @@ import {
 import { LedgerView } from "./LedgerView";
 import { LoginCard } from "./LoginCard";
 import { LogoutDialog } from "./LogoutDialog";
-import { buildSimulatedSyncCardsReport } from "./syncCardsPreview";
 import type {
   AutoSetupReport,
   Bill,
@@ -209,15 +208,20 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
     });
   };
 
-  // 待后端 `sync_cards` 协议定稿后切换为 `call("sync_cards")`；现阶段直接展示模拟同步结果，不循环调用 `add`。
-  const handleSyncAllCards = () => {
-    setError(null);
-    setNotice("");
-    setAutoSetupState({
-      syncOnly: true,
-      report: buildSimulatedSyncCardsReport(pools),
+  const syncAllCards = () =>
+    runTask("add", async () => {
+      const next =
+        await call<Pick<Session, "auto_setup" | "setup">>("sync_cards");
+      if (!next || typeof next !== "object" || !next.auto_setup) {
+        throw { code: "PROTOCOL" };
+      }
+      setAutoSetupState({
+        syncOnly: true,
+        report: next.auto_setup,
+      });
+      await refreshCards();
+      await refresh();
     });
-  };
 
   const applyDefaults = () =>
     runTask("add", async () => {
@@ -370,7 +374,11 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
               report={autoSetupState.report}
               fallbackLines={autoSetupState.fallbackLines}
               busy={busy}
-              onRetry={() => void applyDefaults()}
+              onRetry={() =>
+                void (autoSetupState.syncOnly
+                  ? syncAllCards()
+                  : applyDefaults())
+              }
               error={confirmOpen ? null : error}
               onContinue={() => setAutoSetupState(null)}
             />
@@ -381,7 +389,7 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
               busy={busy}
               error={confirmOpen ? null : error}
               notice={notice}
-              onSyncAllCards={handleSyncAllCards}
+              onSyncAllCards={() => void syncAllCards()}
               onApplyDefaults={() => void applyDefaults()}
               onReload={() => void reload()}
               onOpenLogout={openLogoutDialog}

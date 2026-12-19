@@ -53,14 +53,14 @@ export interface Bill extends QuotaDisplay {
 export interface AutoSetupToolItem {
   /** 工具标识，与后端 AppType::as_str() 一致 */
   app: MituanToolId;
-  /** 启用的号池名称（如 "GPT"、"MiniMax"） */
+  /** 号池名称（如 "GPT"、"MiniMax"） */
   pool_title: string;
   /** 号池类型 ("gpt" | "claude") */
   pool_type?: string;
   /** 计划编号 */
-  plan_id?: string;
+  plan_id?: string | null;
   /** 默认生效模型 */
-  model?: string;
+  model?: string | null;
   /** 接入模式，默认 "direct" */
   mode?: "direct" | "route" | "stack";
   /** 生成的米团卡片名称（如 "米团 · GPT"） */
@@ -69,13 +69,26 @@ export interface AutoSetupToolItem {
   original_card_name?: string | null;
   /** 原有配置卡片 ID */
   original_card_id?: string | null;
-  /** 该工具是否需要重启后才生效 */
+  /** 该工具是否需要重开后才生效 */
   restart_required: boolean;
+  /** sync_cards 逐池明细状态 */
+  status?: "created" | "updated" | "unchanged";
+  /** sync_cards 状态代号（CARD_CREATED / CARD_UPDATED / UP_TO_DATE） */
+  code?: string;
+  /** 是否可重试 */
+  retryable?: boolean;
 }
 
 export interface AutoSetupSkippedItem {
   app: MituanToolId;
   reason: string;
+  pool_title?: string;
+  pool_type?: string;
+  plan_id?: string | null;
+  model?: string | null;
+  status?: "skipped" | "deferred" | "failed";
+  code?: string;
+  cause?: string;
   retryable?: boolean;
 }
 
@@ -83,6 +96,12 @@ export interface AutoSetupConflictItem {
   app: MituanToolId;
   reason: string;
   pool_title?: string;
+  pool_type?: string;
+  plan_id?: string | null;
+  model?: string | null;
+  status?: "conflict";
+  code?: string;
+  retryable?: boolean;
 }
 
 export interface AutoSetupReport {

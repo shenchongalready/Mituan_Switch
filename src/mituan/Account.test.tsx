@@ -40,7 +40,7 @@ import {
   nextStep,
   protectCard,
 } from "./policy";
-import { formatWorkBuddyConflictReason } from "./syncCardsPreview";
+import type { AutoSetupReport } from "./types";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -142,29 +142,140 @@ it("preserves the original three policies and adds Gemini GPT", () => {
   ).toBe(false);
 });
 
-it("renders Scheme 1 account layout with primary card sync, demoted defaults entry, and sync result view without looping add", async () => {
+const sampleSyncCardsReport: AutoSetupReport = {
+  enabled: [],
+  updated: [
+    {
+      app: "codex",
+      pool_title: "GPT 主力编程池",
+      pool_type: "gpt",
+      plan_id: "17",
+      model: "gpt-5.4",
+      mituan_card_name: "米团 · GPT 主力编程池",
+      status: "updated",
+      code: "CARD_UPDATED",
+      retryable: false,
+      restart_required: true,
+    },
+    {
+      app: "codex",
+      pool_title: "MiniMax",
+      pool_type: "claude",
+      plan_id: "27",
+      model: "MiniMax-M4",
+      mituan_card_name: "米团 · MiniMax",
+      status: "unchanged",
+      code: "UP_TO_DATE",
+      retryable: false,
+      restart_required: false,
+    },
+    {
+      app: "claude",
+      pool_title: "GPT 主力编程池",
+      pool_type: "gpt",
+      plan_id: "17",
+      model: "gpt-5.4",
+      mituan_card_name: "米团 · GPT 主力编程池",
+      status: "unchanged",
+      code: "UP_TO_DATE",
+      retryable: false,
+      restart_required: false,
+    },
+    {
+      app: "zcode",
+      pool_title: "GPT 主力编程池",
+      pool_type: "gpt",
+      plan_id: "17",
+      model: "gpt-5.4",
+      mituan_card_name: "米团 · GPT 主力编程池",
+      status: "created",
+      code: "CARD_CREATED",
+      retryable: false,
+      restart_required: true,
+    },
+    {
+      app: "qoder",
+      pool_title: "GPT 主力编程池",
+      pool_type: "gpt",
+      plan_id: "17",
+      model: "gpt-5.4",
+      mituan_card_name: "米团 · GPT 主力编程池",
+      status: "updated",
+      code: "CARD_UPDATED",
+      retryable: false,
+      restart_required: true,
+    },
+  ],
+  skipped: [
+    {
+      app: "mcode",
+      status: "skipped",
+      code: "NOT_INSTALLED",
+      retryable: false,
+      reason: "未检测到安装，安装后再同步。",
+    },
+    {
+      app: "gemini",
+      pool_title: "MiniMax",
+      pool_type: "claude",
+      plan_id: "27",
+      status: "skipped",
+      code: "UNSUPPORTED_POOL",
+      retryable: false,
+      reason: "该工具暂不支持此号池。",
+    },
+  ],
+  conflicts: [
+    {
+      app: "workbuddy",
+      pool_title: "GPT 主力编程池",
+      pool_type: "gpt",
+      plan_id: "17",
+      model: "gpt-5.4",
+      status: "conflict",
+      code: "CARD_CONFLICT",
+      retryable: false,
+      reason: "已有同名模型「gpt-5.4」，请先在工具内核对并重命名后再同步。",
+    },
+  ],
+  restart_tools: ["codex", "zcode", "qoder"],
+};
+
+it("invokes real sync_cards action, renders compact ordered sync results with collapsible tool rows, and never fakes success when backend rejects", async () => {
+  const twoPools = [
+    {
+      plan_id: "17",
+      pool_type: "gpt",
+      authorized: true,
+      title: "GPT 主力编程池",
+      status: "active",
+      total_quota: 500_000_000,
+      used_quota: 128_450_000,
+      remaining_quota: 371_550_000,
+      remaining_percent: 74,
+      allowed_models: ["gpt-5.4", "o4-mini"],
+      quota_per_unit: 500_000,
+      quota_display_type: "USD",
+    },
+    sample,
+  ];
+
   mock
     .mockResolvedValueOnce({ state: "signed_out" })
     .mockResolvedValueOnce({ state: "verification_required" })
     .mockResolvedValueOnce({ state: "signed_in", username: "test" })
-    .mockResolvedValueOnce([
-      {
-        plan_id: "17",
-        pool_type: "gpt",
-        authorized: true,
-        title: "GPT 主力编程池",
-        status: "active",
-        total_quota: 500_000_000,
-        used_quota: 128_450_000,
-        remaining_quota: 371_550_000,
-        remaining_percent: 74,
-        allowed_models: ["gpt-5.4", "o4-mini"],
-        quota_per_unit: 500_000,
-        quota_display_type: "USD",
-      },
-      sample,
-    ]);
-  mount();
+    .mockResolvedValueOnce(twoPools)
+    // 第 1 次点同步：后端未接好或报错时，不得展示伪造成功结果
+    .mockRejectedValueOnce({ code: "INVALID_REQUEST" })
+    // 第 2 次点同步：真实后端返回 sync_cards Summary
+    .mockResolvedValueOnce({
+      auto_setup: sampleSyncCardsReport,
+      setup: [],
+    })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(twoPools);
+
+  const view = mount();
   fireEvent.change(await screen.findByLabelText("账号"), {
     target: { value: "test" },
   });
@@ -181,39 +292,77 @@ it("renders Scheme 1 account layout with primary card sync, demoted defaults ent
   const defaultsBtn = screen.getByRole("button", { name: "启用默认配置" });
   const logoutBtn = screen.getByRole("button", { name: "退出米团账号" });
 
-  // 账号行保留退出入口；同步突出唯一实心主按钮，默认配置降为次要入口，无逐工具表
+  // 账号页新说明文案与主次按钮层级
   expect(logoutBtn).toBeTruthy();
   expect(syncBtn.className).toContain("bg-action");
   expect(defaultsBtn.className).not.toContain("bg-action");
   expect(
-    screen.getByText("只生成和更新卡片，不改当前正在用的配置。"),
+    screen.getByText("生成和更新米团卡片，不切换你当前的卡片和模式。"),
   ).toBeTruthy();
   expect(screen.getByText(/会把符合条件的工具切到米团卡片/)).toBeTruthy();
   expect(screen.queryByRole("table")).toBeNull();
-  expect(screen.queryByRole("button", { name: /添加 / })).toBeNull();
-  expect(mock).toHaveBeenCalledTimes(4);
 
-  // 点击「同步全部卡片」：不循环调用 add，直接进入现成结果页列出「已更新 / 跳过及原因 / 冲突」
+  // 1) 后端未接通/报错时：显示报错提示，绝不展示伪造的同步成功结果页
   fireEvent.click(syncBtn);
-  expect(await screen.findByText("卡片同步结果")).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "已更新" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "跳过及原因" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "冲突" })).toBeTruthy();
-  expect(mock).toHaveBeenCalledTimes(4);
+  expect(await screen.findByRole("alert")).toHaveTextContent("请求参数不完整");
+  expect(screen.queryByRole("button", { name: "返回米团账号" })).toBeNull();
+  expect(mock).toHaveBeenCalledWith("mituan_account", {
+    action: "sync_cards",
+    args: {},
+  });
+
+  // 2) 真实 sync_cards 返回后：顶部一句汇总 + 顶部返回按钮 + 需要重开的工具行 + 冲突与跳过在前展开 + 成功工具默认折叠
+  fireEvent.click(screen.getByRole("button", { name: "同步全部卡片" }));
+  const backBtn = await screen.findByRole("button", { name: "返回米团账号" });
+  expect(backBtn).toBeTruthy();
   expect(
-    mock.mock.calls.some(
-      (c) => (c[1] as { action?: string } | undefined)?.action === "add",
+    screen.getByText(
+      /已同步 4 款工具（3 张已更新，2 张已是最新） · 冲突 1 · 跳过 2/,
     ),
-  ).toBe(false);
+  ).toBeTruthy();
+
+  // 正在使用的米团卡片被更新时，单独一行提示需要重开对应工具
+  const restartRow = view.container.querySelector("[data-sync-restart-row]");
+  expect(restartRow).toHaveTextContent("需要重开的工具：");
+  expect(restartRow).toHaveTextContent("Codex、ZCode、Qoder CLI");
+
+  // 顺序断言：冲突 -> 跳过及原因 -> 已同步的工具
+  const headings = screen
+    .getAllByRole("heading", { level: 2 })
+    .map((h) => h.textContent);
+  expect(headings).toEqual([
+    "冲突（1）",
+    "跳过及原因（2）",
+    "已同步的工具（4）",
+  ]);
+
+  // 成功的每个工具默认折叠（open 为 false），单行显示「N 张已更新 / 已是最新」
+  const codexDetails = view.container.querySelector(
+    'details[data-sync-tool-row="codex"]',
+  ) as HTMLDetailsElement;
+  const claudeDetails = view.container.querySelector(
+    'details[data-sync-tool-row="claude"]',
+  ) as HTMLDetailsElement;
+  expect(codexDetails.open).toBe(false);
+  expect(claudeDetails.open).toBe(false);
+  expect(codexDetails.querySelector("summary")).toHaveTextContent("1 张已更新");
+  expect(codexDetails.querySelector("summary")).toHaveTextContent(
+    "/ 1 张已是最新",
+  );
+  expect(claudeDetails.querySelector("summary")).toHaveTextContent("已是最新");
 
   // Qoder CLI、ZCode、WorkBuddy 提示均包含「需先在工具里登录厂商自己的账号」
   for (const app of ["qoder", "zcode", "workbuddy"] as const) {
     expect(nextStep(app, "gpt")).toContain("需先在工具里登录厂商自己的账号");
   }
-  const vendorNotices = screen.getAllByText(/需先在工具里登录厂商自己的账号/);
-  expect(vendorNotices.length).toBeGreaterThanOrEqual(3);
+  expect(
+    screen.getAllByText(/需先在工具里登录厂商自己的账号/).length,
+  ).toBeGreaterThanOrEqual(3);
 
-  fireEvent.click(screen.getByRole("button", { name: "返回米团账号" }));
+  // retryable 全为 false 时不显示重试按钮
+  expect(screen.queryByRole("button", { name: "重新同步" })).toBeNull();
+
+  fireEvent.click(backBtn);
   expect(
     await screen.findByRole("button", { name: "同步全部卡片" }),
   ).toBeTruthy();
@@ -364,12 +513,6 @@ it("verifies dual-column compact pool grid across 2 pools and 6 pools including 
   expect(screen.getByText("已暂停")).toBeTruthy();
   expect(screen.getByText("不限额")).toBeTruthy();
   expect(screen.getByText("自动跳过 1 个暂停池")).toBeTruthy();
-
-  // 确认暂停池在同步预览中被自动跳过，不会出现在「已更新」池列表里
-  fireEvent.click(screen.getByRole("button", { name: "同步全部卡片" }));
-  expect(await screen.findByText("卡片同步结果")).toBeTruthy();
-  expect(screen.queryByText("MiniMax 团队二池")).toBeNull();
-  expect(screen.getAllByText("GPT 周末冲刺池").length).toBeGreaterThan(0);
 });
 
 it("translates raw backend and runtime login failures into member-friendly notices", async () => {
@@ -1719,34 +1862,102 @@ it("keeps prepared-only cards out of active and restart summaries", async () => 
   expect(screen.getByText(/MiniMax 不会自动启用/)).toBeTruthy();
   expect(screen.queryByText(/已直连 GPT/)).toBeNull();
 });
-it("names WorkBuddy conflicts using only an index in the displayed allowlist without leaking untrusted strings", () => {
-  const safeNamed = formatWorkBuddyConflictReason(["MiniMax-M4"], 0);
-  expect(safeNamed).toContain("已有同名模型「MiniMax-M4」");
-  expect(safeNamed).toContain("需先在工具里登录厂商自己的账号");
-
-  const outOfRange = formatWorkBuddyConflictReason(["MiniMax-M4"], 5);
-  expect(outOfRange).not.toContain("MiniMax-M4");
-  expect(outOfRange).toContain("需先在工具里登录厂商自己的账号");
-
-  mount(
-    <AutoSetupResultView
-      syncOnly
-      busy={false}
-      onRetry={vi.fn()}
-      onContinue={vi.fn()}
-      report={{
+it("aggregates pool-wide skips and retries sync_cards when retryable is true", async () => {
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce([sample])
+    .mockResolvedValueOnce({
+      auto_setup: {
         enabled: [],
         updated: [],
         conflicts: [
           {
             app: "workbuddy",
             pool_title: "MiniMax",
-            reason: safeNamed,
+            status: "conflict",
+            code: "CARD_CONFLICT",
+            retryable: false,
+            reason: "已有同名模型「MiniMax-M4」，原配置已保留。",
           },
         ],
-      }}
-    />,
-  );
+        skipped: [
+          {
+            app: "claude",
+            pool_title: "GPT 暂停池",
+            pool_type: "gpt",
+            status: "skipped",
+            code: "POOL_PAUSED",
+            retryable: false,
+            reason: "号池暂停，已有卡片保留。",
+          },
+          {
+            app: "codex",
+            pool_title: "GPT 暂停池",
+            pool_type: "gpt",
+            status: "skipped",
+            code: "POOL_PAUSED",
+            retryable: false,
+            reason: "号池暂停，已有卡片保留。",
+          },
+          {
+            app: "opencode",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            status: "failed",
+            code: "PROVISION_FAILED",
+            retryable: true,
+            reason: "设备令牌未就绪，已保留该池卡片。",
+          },
+        ],
+      },
+      setup: [],
+    })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce([sample])
+    .mockResolvedValueOnce({
+      auto_setup: {
+        enabled: [],
+        updated: [
+          {
+            app: "opencode",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            model: "MiniMax-M4",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            restart_required: false,
+          },
+        ],
+        skipped: [],
+        conflicts: [],
+      },
+      setup: [],
+    })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce([sample]);
+
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "同步全部卡片" }));
+
+  // 同一暂停池跨多个工具合并为单行，且 WorkBuddy 冲突自动补齐厂商登录提示
+  expect(await screen.findByText("涉及 2 款已装工具")).toBeTruthy();
   expect(screen.getByText(/已有同名模型「MiniMax-M4」/)).toBeTruthy();
   expect(screen.getByText(/需先在工具里登录厂商自己的账号/)).toBeTruthy();
+
+  // retryable: true 时出现「重新同步」，点击调用 sync_cards 而非 apply_defaults
+  const retryBtn = screen.getByRole("button", { name: "重新同步" });
+  fireEvent.click(retryBtn);
+  await waitFor(() => {
+    const syncCalls = mock.mock.calls.filter(
+      (c) => (c[1] as { action?: string } | undefined)?.action === "sync_cards",
+    );
+    expect(syncCalls).toHaveLength(2);
+  });
+  expect(
+    mock.mock.calls.some(
+      (c) =>
+        (c[1] as { action?: string } | undefined)?.action === "apply_defaults",
+    ),
+  ).toBe(false);
 });
