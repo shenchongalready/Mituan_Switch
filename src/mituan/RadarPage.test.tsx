@@ -1,11 +1,28 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoSetupResultView } from "./AutoSetupResultView";
 import {
   computeBeijingHourlyDistribution,
+  formatBeijingHourMinute,
+  parseRadarCurve,
+  parseRadarEffort,
+  parseRadarIq,
+  parseRadarMode,
   parseRadarReset,
+  parseRadarSpeed,
+  splitClientRequests,
   summarizeResetForecast,
 } from "./radarModel";
+import { useRadarCurveQuery } from "./useRadarQueries";
 import {
   RADAR_CHART_COLORS,
   RADAR_PALETTE_STYLE_CSS,
@@ -342,6 +359,29 @@ function setupRadarMock(options: MockServerOptions = {}) {
 
 const writeTextMock = vi.fn<(text: string) => Promise<void>>();
 
+function renderRadar(ui: ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+  );
+  return {
+    ...view,
+    queryClient,
+    rerenderRadar: (nextUi: ReactElement) =>
+      view.rerender(
+        <QueryClientProvider client={queryClient}>
+          {nextUi}
+        </QueryClientProvider>,
+      ),
+  };
+}
+
 beforeEach(() => {
   invokeMock.mockReset();
   mockAuthState = { session: { state: "signed_in", username: "shen" } };
@@ -370,14 +410,16 @@ describe("RadarPage", () => {
     });
 
     // 距离 1797724800 还有 16 小时 45 分 = 60300 秒 -> now = 1797664500
-    const { container } = render(
+    const { container } = renderRadar(
       <RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />,
     );
 
     const iqRegion = await screen.findByRole("region", {
       name: "模型智商排行",
     });
-    expect(iqRegion).toHaveTextContent("gpt-6.2-sol");
+    await waitFor(() => {
+      expect(iqRegion).toHaveTextContent("gpt-6.2-sol");
+    });
     expect(iqRegion).toHaveTextContent("gpt-6.2-astra");
     expect(screen.queryByText(/gpt-6-luna/)).not.toBeInTheDocument();
     expect(screen.queryByText(/claude-opus-5-5/)).not.toBeInTheDocument();
@@ -418,7 +460,7 @@ describe("RadarPage", () => {
       pools: [makePool("GPT", ["gpt-6.2-sol"], "paused")],
     });
 
-    render(<RadarPage />);
+    renderRadar(<RadarPage />);
 
     expect(await screen.findByText("当前所在号池已暂停")).toBeInTheDocument();
     const radarCalls = invokeMock.mock.calls.filter(
@@ -435,12 +477,14 @@ describe("RadarPage", () => {
       },
     });
 
-    render(<RadarPage />);
+    renderRadar(<RadarPage />);
 
     const resetStrip = await screen.findByRole("region", {
       name: "重置预告速览",
     });
-    expect(resetStrip).toHaveTextContent("暂时无法获取重置预告");
+    await waitFor(() => {
+      expect(resetStrip).toHaveTextContent("暂时无法获取重置预告");
+    });
     expect(
       within(resetStrip).getByRole("button", { name: "重试" }),
     ).toBeInTheDocument();
@@ -448,7 +492,9 @@ describe("RadarPage", () => {
     const speedCard = await screen.findByRole("region", {
       name: "实时响应速度（近 5 分钟）",
     });
-    expect(speedCard).toHaveTextContent("旧数据");
+    await waitFor(() => {
+      expect(speedCard).toHaveTextContent("旧数据");
+    });
     expect(speedCard).toHaveTextContent("gpt-6.2-sol");
   });
 
@@ -468,7 +514,7 @@ describe("RadarPage", () => {
       },
     });
 
-    render(<RadarPage nowOverrideSeconds={1797664500} />);
+    renderRadar(<RadarPage nowOverrideSeconds={1797664500} />);
 
     const resetStrip = await screen.findByRole("region", {
       name: "重置预告速览",
@@ -493,7 +539,7 @@ describe("RadarPage", () => {
       },
     });
 
-    const { container } = render(<RadarPage initialTab="iq" />);
+    const { container } = renderRadar(<RadarPage initialTab="iq" />);
 
     const matrixPanel = await screen.findByRole("region", {
       name: "评分矩阵（模型 × 推理强度）",
@@ -570,12 +616,13 @@ describe("RadarPage", () => {
     vi.useFakeTimers();
     setupRadarMock();
 
-    render(<RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />);
+    renderRadar(
+      <RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />,
+    );
 
-    // 等待初始加载完成
+    // 等待 pools 与五个板块初始加载完成（React Query notifyManager 使用 setTimeout(0) 批处理通知）
     await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(50);
     });
 
     const initialCalls = invokeMock.mock.calls.length;
@@ -755,9 +802,13 @@ describe("RadarPage", () => {
         },
       },
     });
-    render(<RadarPage nowOverrideSeconds={1797664500} />);
+    renderRadar(<RadarPage nowOverrideSeconds={1797664500} />);
     const strip = await screen.findByRole("region", { name: "重置预告速览" });
-    expect(within(strip).getAllByText("状态待确认").length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(within(strip).getAllByText("状态待确认").length).toBeGreaterThan(
+        0,
+      );
+    });
     expect(strip).toHaveTextContent("明天下午 4 点 PST 前重置着陆");
     expect(within(strip).getByRole("link", { name: "原帖" })).toHaveAttribute(
       "href",
@@ -771,13 +822,13 @@ describe("RadarPage", () => {
     setupRadarMock();
     mockAuthState = null;
 
-    const { rerender } = render(<RadarPage />);
+    const { rerenderRadar } = renderRadar(<RadarPage />);
     expect(screen.getByText("请先登录米团账号")).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
 
     mockAuthState = { session: { state: "signed_out" } };
-    rerender(<RadarPage />);
+    rerenderRadar(<RadarPage />);
     expect(screen.getByText("请先登录米团账号")).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
   });
@@ -830,11 +881,59 @@ describe("RadarPage", () => {
       },
     });
 
-    render(<RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />);
-    await screen.findByRole("region", { name: "模型智商排行" });
+    renderRadar(
+      <RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />,
+    );
+    const iqRegion = await screen.findByRole("region", {
+      name: "模型智商排行",
+    });
+    await waitFor(() => {
+      expect(iqRegion).toHaveTextContent("gpt-6.2-sol");
+    });
 
     const matches = screen.getAllByText("5 分钟前更新");
     expect(matches).toHaveLength(1);
+  });
+
+  it("React Query 刷新失败时保留上次数据，且 Zod schema 完整校验全部六个板块", async () => {
+    expect(typeof useRadarCurveQuery).toBe("function");
+    expect(formatBeijingHourMinute(1797724800)).toBe("08:00");
+    expect(splitClientRequests(SAMPLE_SPEED.items[0])).toEqual({
+      codex: 476,
+      other: 45,
+    });
+    expect(parseRadarIq(SAMPLE_IQ)).not.toBeNull();
+    expect(parseRadarSpeed(SAMPLE_SPEED)).not.toBeNull();
+    expect(
+      parseRadarCurve({
+        model: "gpt-6.2-sol",
+        bucket_seconds: 300,
+        points: [
+          { at: 1795410000, tok_s: 42.3 },
+          { at: 1795410300, tok_s: null },
+        ],
+      }),
+    ).not.toBeNull();
+    expect(parseRadarEffort(SAMPLE_EFFORT)).not.toBeNull();
+    expect(parseRadarMode(SAMPLE_MODE)).not.toBeNull();
+    expect(parseRadarReset(SAMPLE_RESET)).not.toBeNull();
+    expect(parseRadarIq({ invalid: true })).toBeNull();
+
+    setupRadarMock();
+    renderRadar(<RadarPage initialTab="iq" nowOverrideSeconds={1795414200} />);
+    const matrixPanel = await screen.findByRole("region", {
+      name: "评分矩阵（模型 × 推理强度）",
+    });
+    expect(matrixPanel).toHaveTextContent("gpt-6.2-sol");
+
+    // 后续刷新失败时，React Query 保留已加载的矩阵数据，不会清空为报错空白态
+    setupRadarMock({ sections: { iq: "error" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /分钟前更新|刷新/ }));
+    });
+    expect(
+      screen.getByRole("region", { name: "评分矩阵（模型 × 推理强度）" }),
+    ).toHaveTextContent("gpt-6.2-sol");
   });
 
   it("重置预告统计口径：近期样本对比、统计起点北京时间与少于 10 次不画小时分布图", () => {

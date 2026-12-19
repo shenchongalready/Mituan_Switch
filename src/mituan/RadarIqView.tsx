@@ -9,6 +9,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
+import { RadarCardShell } from "./RadarCardShell";
+import {
+  RadarLineChart,
+  type RadarLineDataPoint,
+  type RadarLineSeriesConfig,
+} from "./RadarLineChart";
 import {
   beijingDayKey,
   buildCodexEffortConfig,
@@ -26,8 +32,6 @@ import {
   getIqMetricValue,
   IQ_METRICS,
   pickBestEffortRow,
-  RADAR_SITE_NAME,
-  RADAR_SITE_URL,
   rankModelsByBestIq,
   type IqMetric,
   type ParetoAxis,
@@ -38,13 +42,6 @@ import {
   DEFAULT_VISIBLE_SERIES_COUNT,
   resolveRadarSeriesVisual,
 } from "./radarPalette";
-import {
-  RadarExternalLink,
-  RadarFreshnessTag,
-  RadarPanel,
-  RadarSectionError,
-  RadarSectionLoading,
-} from "./RadarShared";
 import type { SectionQueryState } from "./useRadarQueries";
 
 interface RadarIqViewProps {
@@ -108,43 +105,7 @@ function buildRoundStatus(data: RadarIqData): {
   };
 }
 
-/** 与 UsageTooltipCard 同款的悬浮详情卡 */
-function RadarFloatCard({
-  heading,
-  rows,
-}: {
-  heading: string;
-  rows: { label: string; value: string; color?: string }[];
-}) {
-  return (
-    <div className="pointer-events-none min-w-[188px] rounded-[10px] border border-border bg-surface px-3.5 py-2.5 text-caption shadow-v7-lg">
-      <p className="m-0 mb-1.5 whitespace-nowrap font-mono font-semibold text-fg-1">
-        {heading}
-      </p>
-      <div className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1">
-        {rows.map((row) => (
-          <div key={row.label} className="contents">
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-fg-2">
-              {row.color && (
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 rounded-[2px]"
-                  style={{ backgroundColor: row.color }}
-                />
-              )}
-              {row.label}
-            </span>
-            <span className="whitespace-nowrap text-end font-medium tabular-nums text-fg-1">
-              {row.value}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ── 历史轮次趋势图（对齐 UsageTrendChart 视觉语言）──────────────────────────
+// ── 历史轮次趋势面板（复用共用 Recharts 组件 RadarLineChart）───────────────────
 
 function IqTrendPanel({
   data,
@@ -154,9 +115,7 @@ function IqTrendPanel({
   models: string[];
 }) {
   const { trend } = data;
-  const box = useMeasuredWidth(720, 320);
   const [hiddenModels, setHiddenModels] = useState<Set<string> | null>(null);
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   const defaultHidden = useMemo(
     () => new Set(models.slice(DEFAULT_VISIBLE_SERIES_COUNT)),
@@ -176,54 +135,78 @@ function IqTrendPanel({
       .filter((s) => s.points.some((p) => p != null));
   }, [models, trend]);
 
-  const visibleSeries = seriesList.filter((s) => !hidden.has(s.model));
-
-  const HEIGHT = 184;
-  const PAD = { left: 36, right: 16, top: 14, bottom: 26 };
-  const W = box.width;
-
-  const allScores = visibleSeries.flatMap((s) =>
-    s.points.flatMap((p) => (p ? [p.score] : [])),
+  const visibleSeries = useMemo<RadarLineSeriesConfig[]>(
+    () =>
+      seriesList
+        .filter((s) => !hidden.has(s.model))
+        .map((s) => ({
+          key: s.model,
+          label: s.model,
+          color: s.visual.color,
+          strokeDasharray: s.visual.strokeDasharray,
+          hollowMarker: s.visual.hollowMarker,
+        })),
+    [seriesList, hidden],
   );
-  const rawMin = allScores.length > 0 ? Math.min(...allScores) : 0;
-  const rawMax = allScores.length > 0 ? Math.max(...allScores) : data.score_max;
-  const low = Math.max(0, Math.floor((rawMin - 4) / 10) * 10);
-  const high = Math.max(low + 10, Math.ceil((rawMax + 4) / 10) * 10);
 
-  const xOf = (idx: number) =>
-    PAD.left +
-    (trend.length > 1
-      ? (idx * (W - PAD.left - PAD.right)) / (trend.length - 1)
-      : (W - PAD.left - PAD.right) / 2);
-  const yOf = (score: number) =>
-    PAD.top +
-    ((high - score) / (high - low || 1)) * (HEIGHT - PAD.top - PAD.bottom);
-
-  const yTicks = [0, 1, 2, 3].map((step) => low + ((high - low) * step) / 3);
-  const ruleChanged = (idx: number) =>
-    idx > 0 && trend[idx].key !== trend[idx - 1].key;
-
-  // 按北京时间自然日去重横轴日期标签，同一天多轮只标第一轮
-  const datedIndices = useMemo(() => {
-    const maxLabels = Math.max(2, Math.floor((W - PAD.left - PAD.right) / 56));
+  const { chartData, xTicks, yDomain } = useMemo(() => {
+    const points: RadarLineDataPoint[] = [];
+    const tickKeys: string[] = [];
+    const maxLabels = 12;
     const step = Math.max(1, Math.ceil(trend.length / maxLabels));
-    const indices = new Set<number>();
     let prevDay: string | null = null;
+
     trend.forEach((batch, idx) => {
+      const changed = idx > 0 && batch.key !== trend[idx - 1].key;
+      if (changed) {
+        points.push({
+          xKey: `__break_${idx}`,
+          label: "",
+          isBreak: true,
+          values: {},
+        });
+      }
+      const xKey = `round_${idx}_${batch.id}`;
       const day = beijingDayKey(batch.started_at);
-      if (day === prevDay) return;
-      if (idx % step === 0 || indices.size === 0) {
-        indices.add(idx);
+      if (day !== prevDay && (idx % step === 0 || tickKeys.length === 0)) {
+        tickKeys.push(xKey);
         prevDay = day;
       }
+      const values: Record<string, number | null> = {};
+      const meta: Record<string, string> = {};
+      for (const s of seriesList) {
+        const pt = s.points[idx];
+        values[s.model] = pt ? pt.score : null;
+        if (pt) meta[s.model] = pt.effort;
+      }
+      points.push({
+        xKey,
+        label: formatBeijingMonthDay(batch.started_at),
+        tooltipHeading: `${batch.id} · 北京时间 ${formatBeijingStamp(batch.started_at)}`,
+        hollowPoint: changed,
+        meta,
+        values,
+      });
     });
-    return indices;
-  }, [trend, W, PAD.left, PAD.right]);
 
-  const hoveredBatch = hoverIndex != null ? trend[hoverIndex] : null;
+    const allScores = seriesList
+      .filter((s) => !hidden.has(s.model))
+      .flatMap((s) => s.points.flatMap((p) => (p ? [p.score] : [])));
+    const rawMin = allScores.length > 0 ? Math.min(...allScores) : 0;
+    const rawMax =
+      allScores.length > 0 ? Math.max(...allScores) : data.score_max;
+    const low = Math.max(0, Math.floor((rawMin - 4) / 10) * 10);
+    const high = Math.max(low + 10, Math.ceil((rawMax + 4) / 10) * 10);
+
+    return {
+      chartData: points,
+      xTicks: tickKeys,
+      yDomain: [low, high] as [number, number],
+    };
+  }, [trend, seriesList, hidden, data.score_max]);
 
   return (
-    <RadarPanel
+    <RadarCardShell
       titleId="radar-iq-trend-title"
       title="历史轮次趋势（近 15 天）"
       subtitle={
@@ -231,14 +214,7 @@ function IqTrendPanel({
           ? `共 ${trend.length} 轮评测，按轮次等距排列；默认显示前 ${Math.min(DEFAULT_VISIBLE_SERIES_COUNT, seriesList.length)} 个模型（可点选切换），空心点代表评分规则变更`
           : "近 15 天各轮评测最高分走势"
       }
-      footerLeft={
-        <span>
-          数据来源：
-          <RadarExternalLink href={RADAR_SITE_URL}>
-            {RADAR_SITE_NAME}
-          </RadarExternalLink>
-        </span>
-      }
+      source="radar"
       bodyClassName="px-4 py-3.5"
     >
       {trend.length === 0 || seriesList.length === 0 ? (
@@ -315,166 +291,19 @@ function IqTrendPanel({
             )}
           </div>
 
-          <div
-            ref={box.ref}
-            className="relative w-full"
-            onMouseLeave={() => setHoverIndex(null)}
-          >
-            <svg
-              viewBox={`0 0 ${W} ${HEIGHT}`}
-              role="img"
-              aria-label="各模型近 15 天最高分趋势"
-              className="h-[184px] w-full overflow-visible"
-            >
-              {yTicks.map((tick) => (
-                <g key={tick}>
-                  <line
-                    x1={PAD.left}
-                    x2={W - PAD.right}
-                    y1={yOf(tick)}
-                    y2={yOf(tick)}
-                    stroke="var(--chart-grid)"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={0}
-                    y={yOf(tick) + 3.5}
-                    fontSize={11}
-                    fill="var(--text-3)"
-                  >
-                    {Math.round(tick)}
-                  </text>
-                </g>
-              ))}
-
-              {hoverIndex != null && trend[hoverIndex] && (
-                <line
-                  x1={xOf(hoverIndex)}
-                  x2={xOf(hoverIndex)}
-                  y1={PAD.top}
-                  y2={HEIGHT - PAD.bottom}
-                  stroke="var(--text-3)"
-                  strokeDasharray="3 3"
-                  strokeWidth={1}
-                />
-              )}
-
-              {trend.map(
-                (batch, idx) =>
-                  datedIndices.has(idx) && (
-                    <text
-                      key={batch.id}
-                      x={xOf(idx)}
-                      y={HEIGHT - 6}
-                      textAnchor="middle"
-                      fontSize={11}
-                      fill="var(--text-3)"
-                    >
-                      {formatBeijingMonthDay(batch.started_at)}
-                    </text>
-                  ),
-              )}
-
-              {visibleSeries.map((series) => (
-                <g key={series.model}>
-                  {series.points.map((pt, idx) => {
-                    const next = series.points[idx + 1];
-                    if (!pt || !next || ruleChanged(idx + 1)) return null;
-                    return (
-                      <line
-                        key={`${series.model}-${trend[idx].id}`}
-                        x1={xOf(idx)}
-                        y1={yOf(pt.score)}
-                        x2={xOf(idx + 1)}
-                        y2={yOf(next.score)}
-                        stroke={series.visual.color}
-                        strokeDasharray={series.visual.strokeDasharray}
-                        strokeWidth={2}
-                        strokeLinecap="round"
-                      />
-                    );
-                  })}
-                  {series.points.map(
-                    (pt, idx) =>
-                      pt && (
-                        <circle
-                          key={`${series.model}-pt-${trend[idx].id}`}
-                          cx={xOf(idx)}
-                          cy={yOf(pt.score)}
-                          r={
-                            hoverIndex === idx
-                              ? 4.4
-                              : ruleChanged(idx) || series.visual.hollowMarker
-                                ? 3.5
-                                : 2.8
-                          }
-                          fill={
-                            ruleChanged(idx) || series.visual.hollowMarker
-                              ? "var(--bg-card)"
-                              : series.visual.color
-                          }
-                          stroke={series.visual.color}
-                          strokeWidth={1.8}
-                        />
-                      ),
-                  )}
-                </g>
-              ))}
-
-              {/* 隐形悬停热区：鼠标移到任意轮次上方时弹出 UsageTooltipCard 风格浮层 */}
-              {trend.map((batch, idx) => {
-                const colW =
-                  trend.length > 1
-                    ? (W - PAD.left - PAD.right) / (trend.length - 1)
-                    : W - PAD.left - PAD.right;
-                return (
-                  <rect
-                    key={`hit-${batch.id}`}
-                    x={Math.max(PAD.left, xOf(idx) - colW / 2)}
-                    y={PAD.top}
-                    width={colW}
-                    height={HEIGHT - PAD.top - PAD.bottom}
-                    fill="transparent"
-                    onMouseEnter={() => setHoverIndex(idx)}
-                  />
-                );
-              })}
-            </svg>
-
-            {hoveredBatch && hoverIndex != null && (
-              <div
-                className="pointer-events-none absolute top-2 z-20"
-                style={{
-                  left:
-                    xOf(hoverIndex) > W * 0.62
-                      ? undefined
-                      : `${Math.round(xOf(hoverIndex) + 12)}px`,
-                  right:
-                    xOf(hoverIndex) > W * 0.62
-                      ? `${Math.round(W - xOf(hoverIndex) + 12)}px`
-                      : undefined,
-                }}
-              >
-                <RadarFloatCard
-                  heading={`${hoveredBatch.id} · 北京时间 ${formatBeijingStamp(hoveredBatch.started_at)}`}
-                  rows={visibleSeries.flatMap((s) => {
-                    const pt = s.points[hoverIndex];
-                    if (!pt) return [];
-                    return [
-                      {
-                        label: `${s.model} (${pt.effort})`,
-                        value: pt.score.toFixed(1),
-                        color: s.visual.color,
-                      },
-                    ];
-                  })}
-                />
-              </div>
-            )}
-          </div>
+          <RadarLineChart
+            ariaLabel="各模型近 15 天最高分趋势"
+            data={chartData}
+            series={visibleSeries}
+            height={184}
+            curveType="linear"
+            showDots
+            xTicks={xTicks}
+            yDomain={yDomain}
+          />
         </div>
       )}
-    </RadarPanel>
+    </RadarCardShell>
   );
 }
 
@@ -516,6 +345,20 @@ function IqParetoPanel({
     [rows, axis],
   );
   const frontierSet = useMemo(() => new Set(frontier), [frontier]);
+
+  const modelBestSet = useMemo(() => {
+    const set = new Set<RadarIqRow>();
+    for (const m of models) {
+      const b = pickBestEffortRow(rows, m, "total");
+      if (b) set.add(b);
+    }
+    return set;
+  }, [rows, models]);
+
+  const scopedRows = useMemo(() => {
+    if (rows.length <= 10 || tableScope === "all") return rows;
+    return rows.filter((r) => frontierSet.has(r) || modelBestSet.has(r));
+  }, [rows, tableScope, frontierSet, modelBestSet]);
 
   const logs = rows.map((r) =>
     Math.log10(Math.max(computeParetoX(r, axis), 1e-6)),
@@ -565,26 +408,9 @@ function IqParetoPanel({
     setSort((prev) =>
       prev.key === key
         ? { key, dir: prev.dir === "asc" ? "desc" : "asc" }
-        : {
-            key,
-            dir: key === "total" ? "desc" : "asc",
-          },
+        : { key, dir: key === "total" ? "desc" : "asc" },
     );
   };
-
-  const modelBestSet = useMemo(() => {
-    const set = new Set<RadarIqRow>();
-    for (const m of models) {
-      const b = pickBestEffortRow(rows, m, "total");
-      if (b) set.add(b);
-    }
-    return set;
-  }, [rows, models]);
-
-  const scopedRows = useMemo(() => {
-    if (rows.length <= 10 || tableScope === "all") return rows;
-    return rows.filter((r) => frontierSet.has(r) || modelBestSet.has(r));
-  }, [rows, tableScope, frontierSet, modelBestSet]);
 
   const sortedRows = useMemo(() => {
     const collator = new Intl.Collator("zh-CN", {
@@ -601,9 +427,7 @@ function IqParetoPanel({
               EFFORT_LEVELS.indexOf(b.effort as any))
         );
       }
-      if (sort.key === "total") {
-        return factor * (a.total - b.total);
-      }
+      if (sort.key === "total") return factor * (a.total - b.total);
       return (
         factor * (computeParetoX(a, sort.key) - computeParetoX(b, sort.key))
       );
@@ -644,11 +468,11 @@ function IqParetoPanel({
   };
 
   return (
-    <RadarPanel
+    <RadarCardShell
       titleId="radar-iq-pareto-title"
       title="性价比对比（帕累托前沿）"
       subtitle="越靠左上性价比越高。综合成本 = 每题费用 × (每题分钟 ÷ 10)²；费用按公开标准 API 价格估算，非米团实际扣费"
-      headerRight={
+      headerActions={
         <>
           {rows.length > 10 && (
             <SegmentedControl<"highlights" | "all">
@@ -675,14 +499,7 @@ function IqParetoPanel({
           />
         </>
       }
-      footerLeft={
-        <span>
-          数据来源：
-          <RadarExternalLink href={RADAR_SITE_URL}>
-            {RADAR_SITE_NAME}
-          </RadarExternalLink>
-        </span>
-      }
+      source="radar"
     >
       <div className="px-4 py-3.5">
         <div
@@ -804,27 +621,29 @@ function IqParetoPanel({
               {(() => {
                 const each = computePerTask(hoveredRow);
                 return (
-                  <RadarFloatCard
-                    heading={`${hoveredRow.model} · ${hoveredRow.effort}`}
-                    rows={[
-                      {
-                        label: "总分",
-                        value: `${hoveredRow.total.toFixed(1)} / ${scoreMax}`,
-                      },
-                      {
-                        label: "每题耗时",
-                        value: `${each.minutes.toFixed(1)} 分钟`,
-                      },
-                      {
-                        label: "每题费用",
-                        value: `$${formatUsdEstimate(each.costUsd)}`,
-                      },
-                      {
-                        label: "综合成本",
-                        value: computeParetoX(hoveredRow, "index").toFixed(3),
-                      },
-                    ]}
-                  />
+                  <div className="rounded-[8px] border border-border bg-surface px-3 py-2 text-caption text-fg-1 shadow-v7-md">
+                    <p className="m-0 mb-1 font-mono font-semibold">
+                      {hoveredRow.model} · {hoveredRow.effort}
+                    </p>
+                    <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 tabular-nums">
+                      <span className="text-fg-2">总分</span>
+                      <span className="text-end font-medium">
+                        {hoveredRow.total.toFixed(1)} / {scoreMax}
+                      </span>
+                      <span className="text-fg-2">每题耗时</span>
+                      <span className="text-end font-medium">
+                        {each.minutes.toFixed(1)} 分钟
+                      </span>
+                      <span className="text-fg-2">每题费用</span>
+                      <span className="text-end font-medium">
+                        ${formatUsdEstimate(each.costUsd)}
+                      </span>
+                      <span className="text-fg-2">综合成本</span>
+                      <span className="text-end font-medium">
+                        {computeParetoX(hoveredRow, "index").toFixed(3)}
+                      </span>
+                    </div>
+                  </div>
                 );
               })()}
             </div>
@@ -832,7 +651,6 @@ function IqParetoPanel({
         </div>
       </div>
 
-      {/* 可排序明细表：与 ModelStatsTable 共用 usageTable 规范，窄窗口下横向滚动且首列不透明固定 */}
       <div
         ref={tableScrollerRef}
         role="region"
@@ -952,7 +770,7 @@ function IqParetoPanel({
           </tbody>
         </table>
       </div>
-    </RadarPanel>
+    </RadarCardShell>
   );
 }
 
@@ -993,44 +811,22 @@ export function RadarIqView({
     return { orderedModels: models, filteredRows: rows };
   }, [data, allowedModels]);
 
-  if (!data && iqState.loading) {
-    return (
-      <RadarPanel title="模型智商" subtitle="正在读取社区四题评测数据">
-        <RadarSectionLoading heightClass="h-[260px]" />
-      </RadarPanel>
-    );
-  }
-
-  if (!data && iqState.error) {
-    return (
-      <RadarPanel title="模型智商" subtitle="四道综合推理题社区评测">
-        <RadarSectionError
-          error={iqState.error}
-          loading={iqState.loading}
-          onRetry={onRetry}
-        />
-      </RadarPanel>
-    );
-  }
-
   if (!data || filteredRows.length === 0) {
     return (
-      <RadarPanel
+      <RadarCardShell
         title="模型智商"
         subtitle="四道综合推理题社区评测"
-        footerLeft={
-          <span>
-            数据来源：
-            <RadarExternalLink href={RADAR_SITE_URL}>
-              {RADAR_SITE_NAME}
-            </RadarExternalLink>
-          </span>
-        }
+        source="radar"
+        loading={iqState.loading}
+        hasData={Boolean(data)}
+        error={iqState.error}
+        onRetry={onRetry}
+        loadingHeightClass="h-[260px]"
       >
         <p className={usageTable.empty}>
           本轮社区评测尚未覆盖你当前所在号池里的模型。
         </p>
-      </RadarPanel>
+      </RadarCardShell>
     );
   }
 
@@ -1073,8 +869,7 @@ export function RadarIqView({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 1. 评分矩阵（模型 × 推理强度） */}
-      <RadarPanel
+      <RadarCardShell
         titleId="radar-iq-matrix-title"
         title="评分矩阵（模型 × 推理强度）"
         subtitle={
@@ -1092,36 +887,24 @@ export function RadarIqView({
             {completedStamp && <span>· 完成于北京时间 {completedStamp}</span>}
           </span>
         }
-        headerRight={
-          <>
-            <SegmentedControl<IqMetric>
-              size="sm"
-              aria-label="切换评分题目"
-              value={metric}
-              onValueChange={setMetric}
-              items={IQ_METRICS.map((m) => ({
-                value: m.value,
-                label: m.label,
-              }))}
-            />
-            <RadarFreshnessTag
-              fetchedAt={iqState.snapshot?.fetchedAt}
-              stale={iqState.snapshot?.stale}
-              nowSeconds={nowSeconds}
-              suppressIfRelativeEquals={sharedRelativeUpdate}
-            />
-          </>
+        headerActions={
+          <SegmentedControl<IqMetric>
+            size="sm"
+            aria-label="切换评分题目"
+            value={metric}
+            onValueChange={setMetric}
+            items={IQ_METRICS.map((m) => ({
+              value: m.value,
+              label: m.label,
+            }))}
+          />
         }
-        footerLeft={
-          <span>
-            数据来源：
-            <RadarExternalLink href={RADAR_SITE_URL}>
-              {RADAR_SITE_NAME}
-            </RadarExternalLink>
-          </span>
-        }
+        fetchedAt={iqState.snapshot?.fetchedAt}
+        stale={iqState.snapshot?.stale}
+        nowSeconds={nowSeconds}
+        suppressIfRelativeEquals={sharedRelativeUpdate}
+        source="radar"
       >
-        {/* 横向滚动容器：固定首列采用实心不透明卡片底色 bg-subtle / bg-surface，窄窗口滚动绝不透字 */}
         <div
           ref={matrixScrollerRef}
           role="region"
@@ -1264,7 +1047,6 @@ export function RadarIqView({
           </table>
         </div>
 
-        {/* 色阶图例与源站题库说明 */}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border px-4 py-2 text-caption tabular-nums text-fg-3">
           {metric !== "candy" ? (
             <div className="flex flex-wrap items-center gap-3">
@@ -1296,7 +1078,6 @@ export function RadarIqView({
           <span>源站说明：当前题库对头部模型区分度有限，新题库正在迭代</span>
         </div>
 
-        {/* 选中单元格明细栏 + 一键复制 Codex 配置 */}
         <div
           role="status"
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-subtle/40 px-4 py-2.5 text-caption"
@@ -1365,12 +1146,10 @@ export function RadarIqView({
             )}
           </Button>
         </div>
-      </RadarPanel>
+      </RadarCardShell>
 
-      {/* 2. 历史轮次趋势 */}
       <IqTrendPanel data={data} models={orderedModels} />
 
-      {/* 3. 性价比对比（帕累托前沿 + 可排序表格） */}
       <IqParetoPanel
         rows={filteredRows}
         models={orderedModels}

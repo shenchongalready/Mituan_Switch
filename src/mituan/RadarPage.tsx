@@ -23,7 +23,7 @@ import {
 } from "./radarModel";
 import { RADAR_PALETTE_STYLE_CSS } from "./radarPalette";
 import { RadarOverviewView } from "./RadarOverviewView";
-import { RadarExternalLink } from "./RadarShared";
+import { RadarExternalLink } from "./RadarCardShell";
 import { requiredSectionsForTab, useRadarQueries } from "./useRadarQueries";
 
 export interface RadarPageProps {

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { formatMituanError, type FriendlyError } from "./errors";
 import {
+  parseRadarCurve,
   parseRadarEffort,
   parseRadarIq,
   parseRadarMode,
@@ -9,9 +11,8 @@ import {
   parseRadarSpeed,
   RADAR_REFRESH_MS,
   resolveActiveRadarModels,
-  type ActivePoolScope,
+  type RadarCurveData,
   type RadarEffortData,
-  type RadarEnvelope,
   type RadarIqData,
   type RadarModeData,
   type RadarResetData,
@@ -20,6 +21,7 @@ import {
   type RadarSpeedData,
   type RadarTab,
 } from "./radarModel";
+import { radarEnvelopeSchema } from "./radarSchemas";
 import type { Pool, SessionState } from "./types";
 
 export interface SectionQueryState<T> {
@@ -40,23 +42,24 @@ type AllSectionStates = {
   [K in RadarSectionName]: SectionQueryState<RadarSectionsMap[K]>;
 };
 
-const INITIAL_SECTIONS: AllSectionStates = {
-  iq: { loading: false, snapshot: null, error: null },
-  speed: { loading: false, snapshot: null, error: null },
-  effort: { loading: false, snapshot: null, error: null },
-  mode: { loading: false, snapshot: null, error: null },
-  reset: { loading: false, snapshot: null, error: null },
-};
-
-const SECTION_LABELS: Record<RadarSectionName, string> = {
+const SECTION_LABELS: Record<RadarSectionName | "curve", string> = {
   iq: "模型智商评测",
   speed: "实时响应速度",
+  curve: "24 小时速度曲线",
   effort: "推理档位分布",
   mode: "付费模式提速",
   reset: "重置预告",
 };
 
-function parseSectionData<K extends RadarSectionName>(
+export const radarKeys = {
+  all: ["mituan", "radar"] as const,
+  pools: () => [...radarKeys.all, "pools"] as const,
+  section: (section: RadarSectionName) =>
+    [...radarKeys.all, "section", section] as const,
+  curve: (model: string) => [...radarKeys.all, "curve", model] as const,
+};
+
+function parseSectionPayload<K extends RadarSectionName>(
   section: K,
   raw: unknown,
 ): RadarSectionsMap[K] | null {
@@ -74,9 +77,9 @@ function parseSectionData<K extends RadarSectionName>(
   }
 }
 
-function formatRadarSectionError(
+export function formatRadarQueryError(
   raw: unknown,
-  section: RadarSectionName,
+  section: RadarSectionName | "curve",
 ): FriendlyError {
   const code =
     raw && typeof raw === "object" && "code" in raw ? raw.code : undefined;
@@ -100,6 +103,50 @@ function formatRadarSectionError(
   };
 }
 
+async function fetchRadarSection<K extends RadarSectionName>(
+  section: K,
+): Promise<RadarSnapshot<RadarSectionsMap[K]>> {
+  const rawEnvelope = await invoke<unknown>("mituan_account", {
+    action: "radar",
+    args: { section },
+  });
+  const envParsed = radarEnvelopeSchema.safeParse(rawEnvelope);
+  if (!envParsed.success) {
+    throw { code: "PROTOCOL" };
+  }
+  const parsed = parseSectionPayload(section, envParsed.data.data);
+  if (!parsed) {
+    throw { code: "PROTOCOL" };
+  }
+  return {
+    data: parsed,
+    fetchedAt: envParsed.data.fetched_at,
+    stale: envParsed.data.stale,
+  };
+}
+
+async function fetchRadarCurve(
+  model: string,
+): Promise<RadarSnapshot<RadarCurveData>> {
+  const rawEnvelope = await invoke<unknown>("mituan_account", {
+    action: "radar",
+    args: { section: "curve", model },
+  });
+  const envParsed = radarEnvelopeSchema.safeParse(rawEnvelope);
+  if (!envParsed.success) {
+    throw { code: "PROTOCOL" };
+  }
+  const parsed = parseRadarCurve(envParsed.data.data);
+  if (!parsed) {
+    throw { code: "PROTOCOL" };
+  }
+  return {
+    data: parsed,
+    fetchedAt: envParsed.data.fetched_at,
+    stale: envParsed.data.stale,
+  };
+}
+
 export function requiredSectionsForTab(
   tab: RadarTab,
 ): readonly RadarSectionName[] {
@@ -108,16 +155,48 @@ export function requiredSectionsForTab(
       return ["reset", "iq", "speed", "effort", "mode"];
     case "iq":
       return ["iq"];
-    default:
-      // 第二步再接入模型速度、档位选择与重置预告详情页的独立取数
-      return [];
+    case "speed":
+      return ["speed"];
+    case "effort":
+      return ["effort", "mode"];
+    case "reset":
+      return ["reset"];
   }
 }
 
-function isPageVisible(): boolean {
-  return (
-    typeof document === "undefined" || document.visibilityState !== "hidden"
+export function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(
+    () =>
+      typeof document === "undefined" || document.visibilityState !== "hidden",
   );
+  useEffect(() => {
+    const onChange = () => {
+      setVisible(document.visibilityState !== "hidden");
+    };
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
+}
+
+export function useRadarCurveQuery(model: string | null, online: boolean) {
+  const visible = useDocumentVisible();
+  const query = useQuery({
+    queryKey: radarKeys.curve(model ?? ""),
+    queryFn: () => fetchRadarCurve(model!),
+    enabled: online && visible && Boolean(model),
+    staleTime: RADAR_REFRESH_MS.curve,
+    refetchInterval: visible ? RADAR_REFRESH_MS.curve : false,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+  return {
+    loading: query.isFetching,
+    snapshot: query.data ?? null,
+    error: query.error ? formatRadarQueryError(query.error, "curve") : null,
+    refetch: query.refetch,
+  };
 }
 
 export function useRadarQueries(options: {
@@ -126,191 +205,114 @@ export function useRadarQueries(options: {
 }) {
   const { tab, sessionState } = options;
   const online = sessionState === "signed_in";
+  const visible = useDocumentVisible();
+  const queryClient = useQueryClient();
 
-  const [visible, setVisible] = useState<boolean>(() => isPageVisible());
-  const [pools, setPools] = useState<Pool[] | null>(null);
-  const [poolsLoading, setPoolsLoading] = useState<boolean>(false);
-  const [poolsError, setPoolsError] = useState<FriendlyError | null>(null);
-  const [sections, setSections] = useState<AllSectionStates>(INITIAL_SECTIONS);
-
-  const mountedRef = useRef(true);
-  const inFlightSectionsRef = useRef<Set<RadarSectionName>>(new Set());
-  const lastLoadedAtRef = useRef<Partial<Record<RadarSectionName, number>>>({});
-  const attemptedSectionsRef = useRef<Set<RadarSectionName>>(new Set());
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const onVisibilityChange = () => {
-      setVisible(isPageVisible());
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, []);
-
-  const loadPools = useCallback(async (): Promise<Pool[] | null> => {
-    if (!online || !isPageVisible()) return null;
-    setPoolsLoading(true);
-    setPoolsError(null);
-    try {
+  const poolsQuery = useQuery({
+    queryKey: radarKeys.pools(),
+    queryFn: async () => {
       const list = await invoke<Pool[]>("mituan_account", { action: "pools" });
-      if (!mountedRef.current) return null;
-      const safeList = Array.isArray(list) ? list : [];
-      setPools(safeList);
-      return safeList;
-    } catch (err) {
-      if (!mountedRef.current) return null;
-      setPoolsError(formatMituanError(err, "pools"));
-      return null;
-    } finally {
-      if (mountedRef.current) {
-        setPoolsLoading(false);
-      }
-    }
-  }, [online]);
-
-  useEffect(() => {
-    if (!online || !visible) return;
-    if (pools === null && !poolsLoading && !poolsError) {
-      void loadPools();
-    }
-  }, [online, visible, pools, poolsLoading, poolsError, loadPools]);
-
-  const scope: ActivePoolScope = useMemo(
-    () => resolveActiveRadarModels(pools ?? []),
-    [pools],
-  );
-
-  const loadSection = useCallback(
-    async <K extends RadarSectionName>(section: K) => {
-      if (!online || !isPageVisible()) return;
-      if (inFlightSectionsRef.current.has(section)) return;
-      inFlightSectionsRef.current.add(section);
-      attemptedSectionsRef.current.add(section);
-
-      setSections((prev) => ({
-        ...prev,
-        [section]: {
-          ...prev[section],
-          loading: true,
-          error: null,
-        },
-      }));
-
-      try {
-        const envelope = await invoke<RadarEnvelope>("mituan_account", {
-          action: "radar",
-          args: { section },
-        });
-        if (!mountedRef.current) return;
-        const parsed =
-          envelope &&
-          typeof envelope === "object" &&
-          typeof envelope.fetched_at === "number" &&
-          typeof envelope.stale === "boolean"
-            ? parseSectionData(section, envelope.data)
-            : null;
-        if (!parsed) {
-          setSections((prev) => ({
-            ...prev,
-            [section]: {
-              ...prev[section],
-              loading: false,
-              error: formatRadarSectionError({ code: "PROTOCOL" }, section),
-            },
-          }));
-          return;
-        }
-        lastLoadedAtRef.current[section] = Date.now();
-        setSections((prev) => ({
-          ...prev,
-          [section]: {
-            loading: false,
-            snapshot: {
-              data: parsed,
-              fetchedAt: envelope.fetched_at,
-              stale: envelope.stale,
-            },
-            error: null,
-          },
-        }));
-      } catch (err) {
-        if (!mountedRef.current) return;
-        setSections((prev) => ({
-          ...prev,
-          [section]: {
-            ...prev[section],
-            loading: false,
-            error: formatRadarSectionError(err, section),
-          },
-        }));
-      } finally {
-        inFlightSectionsRef.current.delete(section);
-      }
+      return Array.isArray(list) ? list : [];
     },
-    [online],
-  );
+    enabled: online && visible,
+    staleTime: 60_000,
+    refetchInterval: visible ? 300_000 : false,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
 
+  const pools = poolsQuery.data ?? null;
+  const scope = useMemo(() => resolveActiveRadarModels(pools ?? []), [pools]);
   const activeSections = useMemo(() => requiredSectionsForTab(tab), [tab]);
   const modelsReady = pools !== null && scope.kind === "ready";
 
-  // 进入标签或页面恢复可见时：补取尚未请求过或已超过刷新周期的板块，并启动定时刷新；隐藏或卸载时立即停止。
-  useEffect(() => {
-    if (!online || !visible || !modelsReady || activeSections.length === 0) {
-      return;
-    }
-
-    const now = Date.now();
-    for (const section of activeSections) {
-      const last = lastLoadedAtRef.current[section];
-      const attempted = attemptedSectionsRef.current.has(section);
-      const interval = RADAR_REFRESH_MS[section];
-      if (!attempted || (last != null && now - last >= interval)) {
-        void loadSection(section);
-      }
-    }
-
-    const timers = activeSections.map((section) =>
-      window.setInterval(() => {
-        if (isPageVisible()) {
-          void loadSection(section);
-        }
-      }, RADAR_REFRESH_MS[section]),
-    );
-
-    return () => {
-      for (const id of timers) {
-        window.clearInterval(id);
-      }
+  const makeSectionOptions = <K extends RadarSectionName>(section: K) => {
+    const isRequired = activeSections.includes(section);
+    return {
+      queryKey: radarKeys.section(section),
+      queryFn: () => fetchRadarSection(section),
+      enabled: online && visible && modelsReady && isRequired,
+      staleTime: RADAR_REFRESH_MS[section],
+      refetchInterval:
+        online && visible && modelsReady && isRequired
+          ? RADAR_REFRESH_MS[section]
+          : (false as const),
+      refetchIntervalInBackground: false,
+      retry: false,
     };
-  }, [online, visible, modelsReady, activeSections, loadSection]);
+  };
 
-  const refreshActive = useCallback(async () => {
+  const iqQuery = useQuery(makeSectionOptions("iq"));
+  const speedQuery = useQuery(makeSectionOptions("speed"));
+  const effortQuery = useQuery(makeSectionOptions("effort"));
+  const modeQuery = useQuery(makeSectionOptions("mode"));
+  const resetQuery = useQuery(makeSectionOptions("reset"));
+
+  const toState = <K extends RadarSectionName>(
+    section: K,
+    q: {
+      isFetching: boolean;
+      data: RadarSnapshot<RadarSectionsMap[K]> | undefined;
+      error: Error | null;
+    },
+  ): SectionQueryState<RadarSectionsMap[K]> => ({
+    loading: q.isFetching,
+    snapshot: q.data ?? null,
+    error: q.error ? formatRadarQueryError(q.error, section) : null,
+  });
+
+  const sections: AllSectionStates = {
+    iq: toState("iq", iqQuery),
+    speed: toState("speed", speedQuery),
+    effort: toState("effort", effortQuery),
+    mode: toState("mode", modeQuery),
+    reset: toState("reset", resetQuery),
+  };
+
+  const loadSection = async (section: RadarSectionName) => {
     if (!online) return;
-    const loadedPools = await loadPools();
-    const nextScope = resolveActiveRadarModels(loadedPools ?? pools ?? []);
-    if (nextScope.kind !== "ready") return;
-    await Promise.all(activeSections.map((section) => loadSection(section)));
-  }, [online, loadPools, pools, activeSections, loadSection]);
+    await queryClient.refetchQueries({
+      queryKey: radarKeys.section(section),
+      exact: true,
+    });
+  };
 
+  const refreshActive = async () => {
+    if (!online) return;
+    const res = await poolsQuery.refetch();
+    const nextScope = resolveActiveRadarModels(res.data ?? pools ?? []);
+    if (nextScope.kind !== "ready") return;
+    await Promise.all(
+      activeSections.map((sec) =>
+        queryClient.refetchQueries({
+          queryKey: radarKeys.section(sec),
+          exact: true,
+        }),
+      ),
+    );
+  };
+
+  const queryMap = {
+    iq: iqQuery,
+    speed: speedQuery,
+    effort: effortQuery,
+    mode: modeQuery,
+    reset: resetQuery,
+  };
   const anyRefreshing =
-    poolsLoading || activeSections.some((section) => sections[section].loading);
+    poolsQuery.isFetching ||
+    activeSections.some((sec) => queryMap[sec].isFetching);
 
   return {
     pools,
-    poolsLoading,
-    poolsError,
+    poolsLoading: poolsQuery.isFetching,
+    poolsError: poolsQuery.error
+      ? formatMituanError(poolsQuery.error, "pools")
+      : null,
     scope,
     sections,
     anyRefreshing,
-    loadPools,
+    loadPools: () => poolsQuery.refetch(),
     loadSection,
     refreshActive,
   };
