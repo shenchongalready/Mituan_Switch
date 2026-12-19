@@ -136,6 +136,19 @@ pub fn before_switch(s: &AppState, app: &AppType, id: &str) -> std::result::Resu
     let old = original(s, app).map_err(AppError::Message)?;
     s.db.set_setting(&restore_slot(app), &old)
 }
+
+// Upstream can change auth.json when switching to an account-bound card or
+// restoring a stashed login. A model-only fallback must do neither.
+fn safe_grok_official(row: Option<&Provider>) -> bool {
+    row.is_none_or(|p| {
+        p.has_official_category()
+            && crate::services::provider::grok_direct::bound_account(p).is_none()
+            && p.settings_config["config"]
+                .as_str()
+                .is_some_and(crate::grok_config::is_official_live_config)
+    }) && matches!(crate::grok_auth::stash_path().symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn original(s: &AppState, a: &AppType) -> Result<String> {
     let direct = current::provider_for(&s.db, a, Purpose::Direct).map_err(err)?;
     let id = match direct {
@@ -334,7 +347,17 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
                     return Err(AccountError::RestoreFailed);
                 }
             }
-            Some(original(s, &app).map_err(|_| AccountError::OriginalNotFound)?)
+            let id = original(s, &app).map_err(|_| AccountError::OriginalNotFound)?;
+            if app == AppType::GrokBuild {
+                let target = rows.get(&id).ok_or(AccountError::OriginalNotFound)?;
+                if (id == crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID
+                    || target.has_official_category())
+                    && !safe_grok_official(Some(target))
+                {
+                    return Err(AccountError::RestoreFailed);
+                }
+            }
+            Some(id)
         } else {
             None
         };

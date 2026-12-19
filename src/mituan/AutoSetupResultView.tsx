@@ -59,6 +59,12 @@ function formatOriginalCardSummary(group: GroupedToolItems): string {
   const named = group.items.find(
     (item) => item.original_card_name && item.original_card_name.trim(),
   )?.original_card_name;
+  if (
+    group.app === "grokbuild" &&
+    group.items[0].original_card_id === "grokbuild-official"
+  ) {
+    return `切回「${named?.trim() || "Grok Official"}」会移除米团模型，保留 MCP 等原设置。`;
+  }
   if (named) {
     return `保存在「${named.trim()}」卡片`;
   }
@@ -309,7 +315,10 @@ export function AutoSetupResultView({
                             {group.app === "grokbuild" &&
                             item.pool_type === "claude"
                               ? "MiniMax 不会自动启用。如需使用，请手动开启路由、选择 MiniMax 卡片并重开 Grok Build。"
-                              : nextStep(group.app, item.pool_type ?? "")}
+                              : group.app === "grokbuild" &&
+                                  item.pool_type === "gpt"
+                                ? "当前配置未切换，手动切换后请重开 Grok Build。"
+                                : nextStep(group.app, item.pool_type ?? "")}
                           </span>
                         </div>
                       ))}

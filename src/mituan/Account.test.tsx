@@ -1488,6 +1488,64 @@ it("separates Grok GPT direct activation from its route-only MiniMax card", () =
   expect(screen.queryByText(/在工具页切到 GPT/)).toBeNull();
 });
 
+it("explains how to restore Grok without implying a vendor login", () => {
+  mount(
+    <AutoSetupResultView
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [
+          {
+            app: "grokbuild",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            mode: "direct",
+            original_card_id: "grokbuild-official",
+            original_card_name: "Grok Official",
+            restart_required: true,
+          },
+        ],
+      }}
+    />,
+  );
+  expect(
+    screen.getByText(
+      "切回「Grok Official」会移除米团模型，保留 MCP 等原设置。",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("已直连 GPT，重开 Grok Build 后生效。")).toBeTruthy();
+});
+
+it.each([
+  "已在路由模式，已保留当前设置",
+  "准备期间配置被改过，未自动切换",
+  "无法确认原配置，未自动切换",
+])("shows a non-retry Grok decision and manual next step for %s", (why) => {
+  const reason = `${why}。请核对设置后到 Grok Build 页手动选择卡片。`;
+  mount(
+    <AutoSetupResultView
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [],
+        prepared: [
+          {
+            app: "grokbuild",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            restart_required: false,
+          },
+        ],
+        skipped: [{ app: "grokbuild", reason, retryable: false }],
+      }}
+    />,
+  );
+  expect(screen.getByText(reason)).toBeTruthy();
+  expect(screen.queryByText(/重试|已直连 GPT|请完全退出并重启/)).toBeNull();
+});
+
 it("keeps prepared-only cards out of active and restart summaries", async () => {
   mock
     .mockResolvedValueOnce({ state: "signed_out" })

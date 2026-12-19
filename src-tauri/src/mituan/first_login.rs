@@ -1,6 +1,6 @@
 //! MITUAN: bootstrap is a single explicit sign-in, never an effect of page load.
 use super::*;
-use crate::{live::engine::DeviceStore, mode::state};
+use crate::{database::GROKBUILD_OFFICIAL_PROVIDER_ID, live::engine::DeviceStore, mode::state};
 use std::path::Path;
 
 const UNKNOWN: &str = "无法确认原配置，未自动切换";
@@ -115,6 +115,46 @@ fn official_identity(auth: &Value) -> Option<Value> {
     Some(stable)
 }
 
+// A clean Grok profile needs no custom provider. Remember the intended return
+// target here, but don't create it until the GPT card is ready and rechecked.
+fn grok_baseline(s: &AppState) -> Check<(String, Value)> {
+    use crate::{grok_config as grok, live::project::grok::GrokProjection};
+    let app = AppType::GrokBuild;
+    let mut live = if exists(&grok::get_grok_config_path())? {
+        grok::read_grok_live_settings().map_err(|_| UNKNOWN)?
+    } else {
+        json!({"config":"","missing":true})
+    };
+    let text = live["config"].as_str().ok_or(UNKNOWN)?;
+    let id = current::provider_for(&s.db, &app, Purpose::Direct)
+        .map_err(|_| UNKNOWN)?
+        .unwrap_or_else(|| GROKBUILD_OFFICIAL_PROVIDER_ID.into());
+    let row = s.db.get_provider_by_id(&id, &app).map_err(|_| UNKNOWN)?;
+    if id == GROKBUILD_OFFICIAL_PROVIDER_ID
+        || row.as_ref().is_some_and(Provider::has_official_category)
+    {
+        if !grok::is_official_live_config(text) || !safe_grok_official(row.as_ref()) {
+            return Err(UNKNOWN);
+        }
+        if row.is_none() {
+            live["needs_seed"] = json!(true);
+        }
+    } else {
+        let row = row.ok_or(UNKNOWN)?;
+        // Projection alone would accept a dangling default with one unrelated table.
+        grok::validate_config_toml(text).map_err(|_| UNKNOWN)?;
+        let project = |v| {
+            GrokProjection::of(v, false)
+                .map(|p| p.to_value())
+                .map_err(|_| UNKNOWN)
+        };
+        if reserved(&id) || project(&live)? != project(&row.settings_config)? {
+            return Err(UNKNOWN);
+        }
+    }
+    Ok((id, live))
+}
+
 // Check both before provisioning and immediately before the upstream switch. Never
 // substitute the official seed for an unimported file or a broken routing state.
 fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
@@ -133,6 +173,9 @@ fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
         || s.proxy_service.live_has_proxy_placeholder(a)
     {
         return Err(ROUTED);
+    }
+    if *a == AppType::GrokBuild {
+        return grok_baseline(s);
     }
     let id = original(s, a).map_err(|_| UNKNOWN)?;
     let row =
@@ -158,33 +201,6 @@ fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
         {
             let v = crate::codex_config::read_codex_live_settings().map_err(|_| UNKNOWN)?;
             codex_baseline(v, &row.settings_config)?
-        }
-        AppType::GrokBuild => {
-            use crate::grok_config as grok;
-            use crate::live::project::grok::GrokProjection;
-            let live = if exists(&grok::get_grok_config_path())? {
-                grok::read_grok_live_settings().map_err(|_| UNKNOWN)?
-            } else {
-                json!({"config":""})
-            };
-            let text = live["config"].as_str().ok_or(UNKNOWN)?;
-            if row.has_official_category() {
-                if !grok::is_official_live_config(text) {
-                    return Err(UNKNOWN);
-                }
-            } else {
-                // Projection alone would accept a dangling default with one unrelated table.
-                grok::validate_config_toml(text).map_err(|_| UNKNOWN)?;
-                let project = |v| {
-                    GrokProjection::of(v, false)
-                        .map(|p| p.to_value())
-                        .map_err(|_| UNKNOWN)
-                };
-                if project(&live)? != project(&row.settings_config)? {
-                    return Err(UNKNOWN);
-                }
-            }
-            live
         }
         _ if id == format!("{}-official", a.as_str()) => Value::Null,
         _ => return Err(UNKNOWN),
@@ -310,8 +326,12 @@ impl Target {
         if self.defaults.is_empty() {
             return Err("默认号池未就绪，未自动切换");
         }
-        if &baseline(s, a)? != prior {
-            return Err("原配置刚刚发生变化，未自动切换");
+        match baseline(s, a) {
+            Ok(now) if &now == prior => {}
+            Err(ROUTED) => return Err(ROUTED),
+            Err(why) if *a != AppType::GrokBuild => return Err(why),
+            _ if *a == AppType::GrokBuild => return Err("准备期间配置被改过，未自动切换"),
+            _ => return Err("原配置刚刚发生变化，未自动切换"),
         }
         if *a == AppType::OpenCode {
             if self
@@ -350,14 +370,12 @@ impl Target {
                 .parse()
                 .map_err(|_| UNKNOWN)?;
             let name = c.model.as_deref().ok_or(UNKNOWN)?;
-            if doc.get("model").and_then(|m| m.get(name)).is_some()
-                && doc
-                    .get("models")
-                    .and_then(|m| m.get("default"))
-                    .and_then(|v| v.as_str())
-                    != Some(name)
-            {
-                return Err("已有同名模型，已保留原配置");
+            if doc.get("model").and_then(|m| m.get(name)).is_some() {
+                return Err("已有同名模型表，已保留原配置");
+            }
+            if prior.1["needs_seed"] == true {
+                s.db.ensure_official_seed_by_id(GROKBUILD_OFFICIAL_PROVIDER_ID, a.clone())
+                    .map_err(|_| UNKNOWN)?;
             }
         }
         let name = &c.name;
@@ -365,6 +383,12 @@ impl Target {
             s.db.get_provider_by_id(&prior.0, a)
                 .map_err(|_| UNKNOWN)?
                 .ok_or(UNKNOWN)?;
+        if *a == AppType::GrokBuild
+            && prior.0 == GROKBUILD_OFFICIAL_PROVIDER_ID
+            && !safe_grok_official(Some(&original))
+        {
+            return Err(UNKNOWN);
+        }
         let result = ProviderService::switch(s, a.clone(), &c.id).map_err(|_| "自动切换失败")?;
         report.enabled(a, c, Some(&original));
         let warning = if result.warnings.is_empty() {
@@ -414,7 +438,16 @@ fn save_staged(
                 notes.lines.push(format!("{}：{summary}", tool(app)));
                 return Ok(());
             }
-            Err(why) => notes.blocked(app, &format!("{why}。")),
+            Err(why) => {
+                let reason = match why {
+                    ROUTED => "已在路由模式，已保留当前设置",
+                    other => other,
+                };
+                notes.blocked(
+                    app,
+                    &format!("{reason}。请核对设置后到 Grok Build 页手动选择卡片。"),
+                );
+            }
         }
         notes.prepared(app, &target.defaults[0]);
     } else {
@@ -791,30 +824,144 @@ mod tests {
         assert!(blocked.skipped.is_empty());
     }
 
+    fn grok_official_case(s: &AppState, rt: &tokio::runtime::Runtime, case: &str) {
+        use crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID as OFFICIAL;
+        use crate::grok_config as grok;
+        let app = AppType::GrokBuild;
+        let path = grok::get_grok_config_path();
+        s.db.init_default_official_providers().unwrap();
+        assert!(!s.db.provider_exists(OFFICIAL, &app).unwrap());
+        let original_text = "# member settings\ncolor = 'blue'  # keep\n\n[mcp_servers.local]\ncommand = 'example'\nargs = ['a', 'b']\n";
+        if case == "grok-mcp" {
+            std::fs::write(&path, original_text).unwrap();
+        }
+        let auth = crate::grok_auth::auth_path();
+        if case == "grok-empty" {
+            assert!(!path.parent().unwrap().exists());
+        } else {
+            std::fs::write(&auth, b"{\"fixture\":true}\n").unwrap();
+        }
+        let auth_before = std::fs::read(&auth).ok();
+        let pool = super::super::tests::pool(true);
+        let stash = crate::grok_auth::stash_path();
+        if case == "grok-stash" {
+            std::fs::create_dir_all(stash.parent().unwrap()).unwrap();
+            std::fs::write(&stash, b"test-only").unwrap();
+        }
+        if case == "grok-incomplete" {
+            std::fs::write(&path, "[models]\ndefault='absent'\n").unwrap();
+        }
+        let prior = grok_prior(s, &app, std::slice::from_ref(&pool)).unwrap();
+        assert!(!s.db.provider_exists(OFFICIAL, &app).unwrap());
+        if case == "grok-created" {
+            // Even a newly created empty file differs from a missing one.
+            std::fs::write(&path, "").unwrap();
+        }
+        let before = std::fs::read(&path).ok();
+        let row = make_card(&app, 4, &pool, &Secret::new("grok-test")).unwrap();
+        let candidate = Candidate::new(&row, &pool);
+        let id = row.id.clone();
+        let mut report = Report::default();
+        save_staged(s, &app, row, candidate, Some(&prior), &mut report).unwrap();
+        if matches!(case, "grok-created" | "grok-stash" | "grok-incomplete") {
+            assert!(report.enabled.is_empty() && report.prepared.len() == 1);
+            let reason = &report.skipped["grokbuild"].0;
+            assert!(reason.contains(if case == "grok-created" {
+                "配置被改过"
+            } else {
+                "无法确认原配置"
+            }));
+            assert!(!s.db.provider_exists(OFFICIAL, &app).unwrap());
+            rt.block_on(cleanup(s, 4)).unwrap();
+            assert_eq!(before, std::fs::read(&path).ok());
+            if case == "grok-stash" {
+                assert_eq!(std::fs::read(&stash).unwrap(), b"test-only");
+            }
+            return;
+        }
+        assert_eq!(report.enabled.len(), 1, "{report:?}");
+        assert_eq!(report.enabled[0]["original_card_id"], OFFICIAL);
+        assert_eq!(report.enabled[0]["original_card_name"], "Grok Official");
+        assert_eq!(report.enabled[0]["mode"], "direct");
+        assert!(report.prepared.is_empty() && report.skipped.is_empty());
+        let seed = s.db.get_provider_by_id(OFFICIAL, &app).unwrap().unwrap();
+        assert!(seed.has_official_category());
+        assert_eq!(seed.settings_config, json!({"config": ""}));
+        assert!(!current::is_proxy(&app));
+        assert_eq!(original(s, &app).unwrap(), OFFICIAL);
+        let active = std::fs::read_to_string(&path).unwrap();
+        let doc = active.parse::<toml::Table>().unwrap();
+        assert_eq!(doc["models"]["default"].as_str(), Some("gpt-6.3-astra"));
+        assert_eq!(
+            doc["model"]["gpt-6.3-astra"]["api_key"].as_str(),
+            Some("sk-grok-test")
+        );
+        if case == "grok-mcp" {
+            assert!(active.contains(original_text));
+        }
+        assert_eq!(std::fs::read(&auth).ok(), auth_before);
+        if case == "grok-bound" {
+            let mut bound = seed.clone();
+            bound.meta.get_or_insert_with(Default::default).auth_binding =
+                Some(crate::provider::AuthBinding {
+                    source: crate::provider::AuthBindingSource::ManagedAccount,
+                    auth_provider: Some("xai_oauth".into()),
+                    account_id: Some("fixture".into()),
+                });
+            s.db.save_provider(&app, &bound).unwrap();
+            assert!(rt.block_on(cleanup(s, 4)).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), active);
+            assert_eq!(std::fs::read(&auth).ok(), auth_before);
+            s.db.save_provider(&app, &seed).unwrap();
+        }
+        rt.block_on(cleanup(s, 4)).unwrap();
+        assert_eq!(
+            current::provider_for(&s.db, &app, Purpose::Direct)
+                .unwrap()
+                .as_deref(),
+            Some(OFFICIAL)
+        );
+        assert!(!s.db.provider_exists(&id, &app).unwrap());
+        let restored = if path.exists() {
+            std::fs::read_to_string(&path).unwrap()
+        } else {
+            String::new()
+        };
+        assert!(grok::is_official_live_config(&restored));
+        assert!(!restored.contains("sk-grok-test"));
+        if case == "grok-mcp" {
+            assert_eq!(restored, original_text);
+        }
+        assert_eq!(std::fs::read(&auth).ok(), auth_before);
+    }
+
     fn grok_case(s: &AppState, rt: &tokio::runtime::Runtime, case: &str) {
         use super::super::tests::pool;
         let app = AppType::GrokBuild;
         let path = crate::grok_config::get_grok_config_path();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        if case == "grok-empty" {
-            s.db.init_default_official_providers().unwrap();
-            let prior = baseline(s, &app);
-            assert_eq!(prior, Err(UNKNOWN));
-            let pool = pool(true);
-            let row = make_card(&app, 4, &pool, &Secret::new("grok-test")).unwrap();
-            let candidate = Candidate::new(&row, &pool);
-            let mut report = Report::default();
-            save_staged(s, &app, row, candidate, Some(&prior), &mut report).unwrap();
-            assert_eq!(report.prepared.len(), 1);
-            assert!(report.enabled.is_empty() && !path.exists());
-            rt.block_on(cleanup(s, 4)).unwrap();
-            assert!(!path.exists());
-            return;
+        if case != "grok-empty" {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        if matches!(
+            case,
+            "grok-empty"
+                | "grok-mcp"
+                | "grok-created"
+                | "grok-stash"
+                | "grok-incomplete"
+                | "grok-bound"
+        ) {
+            return grok_official_case(s, rt, case);
         }
         let mut text = String::from("[models]\ndefault='own'\n[model.own]\nmodel='mine'\nbase_url='https://example.invalid/v1'\nname='Member'\napi_key='fixture'\napi_backend='responses'\ncontext_window=4096\n");
         let direct = matches!(case, "grok-direct" | "grok-summary");
         if case == "grok-summary" {
             text = text.replace("[models]", "[models]\nsession_summary='member-summary'");
+        }
+        if case == "grok-active-collision" {
+            text = text
+                .replace("'own'", "'gpt-6.3-astra'")
+                .replace("[model.own]", "[model.'gpt-6.3-astra']");
         }
         if case == "grok-collision" {
             text.push_str("[model.'gpt-6.3-astra']\nmodel='member-alias'\n");
@@ -877,8 +1024,19 @@ mod tests {
                 if case == "grok-mini" { 1 } else { 2 }
             );
             assert!(!report.skipped["grokbuild"].1);
-            if case == "grok-mini" {
-                assert!(report.skipped["grokbuild"].0.contains("没有 GPT 池权限"));
+            let reason = &report.skipped["grokbuild"].0;
+            assert!(
+                reason.contains(match case {
+                    "grok-mini" => "没有 GPT 池权限",
+                    "grok-edited" => "配置被改过",
+                    "grok-route" => "已在路由",
+                    "grok-collision" | "grok-active-collision" => "同名模型表",
+                    _ => "无法确认原配置",
+                }),
+                "{reason}"
+            );
+            if case != "grok-mini" {
+                assert!(reason.contains("Grok Build 页手动选择卡片"));
             }
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
@@ -933,12 +1091,18 @@ mod tests {
                 "upgrade",
                 "grok-direct",
                 "grok-empty",
+                "grok-mcp",
+                "grok-created",
+                "grok-stash",
+                "grok-incomplete",
+                "grok-bound",
                 "grok-summary",
                 "grok-mini",
                 "grok-route",
                 "grok-edited",
                 "grok-unknown",
                 "grok-collision",
+                "grok-active-collision",
             ] {
                 let home = tempfile::tempdir().unwrap();
                 let child = std::process::Command::new(std::env::current_exe().unwrap())
