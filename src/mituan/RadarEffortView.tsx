@@ -210,7 +210,9 @@ export function RadarEffortView({
           )}
         >
           <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
-            <span className="text-caption text-fg-2">最常选推理档位</span>
+            <span className="truncate text-caption text-fg-2">
+              最常选推理档位
+            </span>
             <span className="flex items-baseline gap-1.5 truncate">
               <span className="font-mono text-metric leading-7 text-fg-1">
                 {summaryStats.dominantEffort?.effort ?? "—"}
@@ -231,8 +233,8 @@ export function RadarEffortView({
           </div>
 
           <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
-            <span className="text-caption text-fg-2">
-              近 2 小时社区请求（号池内模型）
+            <span className="truncate text-caption text-fg-2">
+              近 2 小时社区请求
             </span>
             <span className="flex items-baseline gap-1.5 truncate">
               <span className="text-metric leading-7 tabular-nums text-fg-1">
@@ -246,7 +248,9 @@ export function RadarEffortView({
           </div>
 
           <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
-            <span className="text-caption text-fg-2">Fast 最高提速</span>
+            <span className="truncate text-caption text-fg-2">
+              Fast 最高提速
+            </span>
             <span className="flex items-baseline gap-1.5 overflow-hidden">
               <span className="shrink-0 text-metric leading-7 tabular-nums text-fg-1">
                 {summaryStats.topFast?.fast?.ratio != null
@@ -272,7 +276,9 @@ export function RadarEffortView({
           </div>
 
           <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
-            <span className="text-caption text-fg-2">Ultrafast 最高提速</span>
+            <span className="truncate text-caption text-fg-2">
+              Ultrafast 最高提速
+            </span>
             <span className="flex items-baseline gap-1.5 overflow-hidden">
               <span className="shrink-0 text-metric leading-7 tabular-nums text-fg-1">
                 {summaryStats.topUltra?.ultrafast?.ratio != null

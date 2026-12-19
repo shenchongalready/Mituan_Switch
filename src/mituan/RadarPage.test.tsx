@@ -487,6 +487,16 @@ describe("RadarPage", () => {
       within(resetStrip).getByRole("link", { name: "codex-reset.com" }),
     ).toHaveAttribute("href", "https://codex-reset.com/");
 
+    // 四个核心指标格：主单位（/ 150、tok/s、60%）与数字绑定在不换行容器内，次要档位/次数独立可换行
+    const heroRegion = screen.getByRole("region", { name: "雷达核心指标" });
+    expect(within(heroRegion).getByText("/ 150").parentElement).toHaveClass(
+      "whitespace-nowrap",
+    );
+    expect(within(heroRegion).getByText("tok/s").parentElement).toHaveClass(
+      "whitespace-nowrap",
+    );
+    expect(within(heroRegion).getByText("· xhigh")).toBeInTheDocument();
+
     // 雷达源站署名链接
     const radarLinks = screen.getAllByRole("link", { name: "codexradar.com" });
     expect(radarLinks.length).toBeGreaterThan(0);
@@ -1037,7 +1047,9 @@ describe("RadarPage", () => {
     expect(effortSection).not.toHaveTextContent("gpt-6-luna");
     expect(effortSection).toHaveTextContent("high");
     expect(effortSection).toHaveTextContent("60%");
-    expect(container).toHaveTextContent("近 2 小时社区请求（号池内模型）");
+    expect(container).toHaveTextContent("近 2 小时社区请求");
+    expect(container).not.toHaveTextContent("近 2 小时社区请求（号池内模型）");
+    expect(container).toHaveTextContent("覆盖 1 个号池内模型");
     expect(container).toHaveTextContent("近7天暂无可用样本");
     expect(container).not.toHaveTextContent("近 7 天暂无可用样本");
 

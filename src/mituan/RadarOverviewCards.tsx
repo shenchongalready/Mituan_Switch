@@ -249,6 +249,7 @@ function MetricCell({
   label,
   value,
   unit,
+  unitSecondary,
   detailPrimary,
   detailSecondary,
   detailMono = true,
@@ -257,6 +258,7 @@ function MetricCell({
   label: string;
   value: string;
   unit?: string;
+  unitSecondary?: string;
   detailPrimary: string;
   detailSecondary?: string;
   detailMono?: boolean;
@@ -276,12 +278,19 @@ function MetricCell({
         />
       </span>
       <span className="flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0">
-        <span className="shrink-0 text-metric leading-7 tabular-nums text-fg-1">
-          {value}
+        <span className="inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap">
+          <span className="text-metric leading-7 tabular-nums text-fg-1">
+            {value}
+          </span>
+          {unit && (
+            <span className="text-caption font-normal tabular-nums text-fg-3">
+              {unit}
+            </span>
+          )}
         </span>
-        {unit && (
-          <span className="text-caption font-normal tabular-nums text-fg-3">
-            {unit}
+        {unitSecondary && (
+          <span className="whitespace-nowrap text-caption font-normal tabular-nums text-fg-3">
+            {unitSecondary}
           </span>
         )}
       </span>
@@ -347,9 +356,10 @@ export function OverviewHeroGrid({
           }
           unit={
             topIq && iqState.snapshot
-              ? `/ ${iqState.snapshot.data.score_max} · ${topIq.bestRow.effort}`
+              ? `/ ${iqState.snapshot.data.score_max}`
               : undefined
           }
+          unitSecondary={topIq ? `· ${topIq.bestRow.effort}` : undefined}
           detailPrimary={
             topIq ? topIq.model : iqState.error ? "暂不可用" : "尚无评测成绩"
           }
@@ -365,9 +375,10 @@ export function OverviewHeroGrid({
                 ? fastestItem.tok_s.toFixed(1)
                 : "—"
           }
-          unit={
+          unit={fastestItem?.tok_s != null ? "tok/s" : undefined}
+          unitSecondary={
             fastestItem?.tok_s != null
-              ? `tok/s · ${fastestItem.requests.toLocaleString("zh-CN")} 次`
+              ? `· ${fastestItem.requests.toLocaleString("zh-CN")} 次`
               : undefined
           }
           detailPrimary={
@@ -389,9 +400,10 @@ export function OverviewHeroGrid({
                 ? topEffortSummary.effort
                 : "—"
           }
-          unit={
+          unit={topEffortSummary ? `${topEffortSummary.pct}%` : undefined}
+          unitSecondary={
             topEffortSummary
-              ? `${topEffortSummary.pct}% · ${topEffortSummary.identifiedRequests.toLocaleString("zh-CN")} 次`
+              ? `· ${topEffortSummary.identifiedRequests.toLocaleString("zh-CN")} 次`
               : undefined
           }
           detailPrimary={
@@ -413,7 +425,7 @@ export function OverviewHeroGrid({
                 ? `${topFastMode.fast.ratio.toFixed(2)}×`
                 : "—"
           }
-          unit={
+          unitSecondary={
             topFastMode?.fast?.tok_s != null
               ? `${topFastMode.fast.tok_s.toFixed(1)} tok/s`
               : undefined
