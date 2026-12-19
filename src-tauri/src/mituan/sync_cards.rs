@@ -12,7 +12,7 @@ pub(super) struct Summary {
 
 type Checked<T> = std::result::Result<T, Problem>;
 type Problem = (&'static str, &'static str, bool, String);
-const CHANGED: &str = "已保留现有配置。请先备份工具配置，在工具页切到自己的卡片，再到米团账号点「同步全部卡片」。没有其他卡片或仍有冲突时，请联系管理员，不要发送密钥。";
+const CHANGED: &str = "已保留现有配置。请先备份工具配置，在工具页切到自己的卡片，再到米团账号点「同步全部卡片」。同步成功后，请回到工具页切回米团卡片。没有其他卡片或仍有冲突时，请联系管理员，不要发送密钥。";
 fn conflict(why: impl Into<String>) -> Problem {
     ("conflict", "CARD_CONFLICT", false, why.into())
 }

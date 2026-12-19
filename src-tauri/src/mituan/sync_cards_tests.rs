@@ -219,7 +219,9 @@ fn isolated_sync() {
                     .unwrap()
                     .iter()
                     .all(|v| v["code"] == "CARD_CONFLICT"
-                        && v["reason"].as_str().unwrap().contains("同步全部卡片")));
+                        && v["reason"].as_str().unwrap().contains(
+                            "在工具页切到自己的卡片，再到米团账号点「同步全部卡片」。同步成功后，请回到工具页切回米团卡片。"
+                        )));
                 assert_eq!(snapshot(), before);
             }
         }
