@@ -208,7 +208,25 @@ const sampleSyncCardsReport: AutoSetupReport = {
   ],
   skipped: [
     {
+      app: "claude-desktop",
+      pool_title: "GPT 主力编程池",
+      pool_type: "gpt",
+      plan_id: "17",
+      status: "deferred",
+      code: "MODE_UNSETTLED",
+      retryable: false,
+      reason:
+        "无法确认当前模式或路由名单，请先在工具页检查路由和聚合状态，待操作完成后再同步。",
+    },
+    {
       app: "mcode",
+      status: "skipped",
+      code: "NOT_INSTALLED",
+      retryable: false,
+      reason: "未检测到安装，安装后再同步。",
+    },
+    {
+      app: "kimi",
       status: "skipped",
       code: "NOT_INSTALLED",
       retryable: false,
@@ -235,7 +253,8 @@ const sampleSyncCardsReport: AutoSetupReport = {
       status: "conflict",
       code: "CARD_CONFLICT",
       retryable: false,
-      reason: "已有同名模型「gpt-5.4」，请先在工具内核对并重命名后再同步。",
+      reason:
+        "已有同名模型「gpt-5.4」，模型已恢复为 default。请先在工具内核对并重命名后再同步。",
     },
   ],
   restart_tools: ["codex", "zcode", "qoder"],
@@ -311,13 +330,13 @@ it("invokes real sync_cards action, renders compact ordered sync results with co
     args: {},
   });
 
-  // 2) 真实 sync_cards 返回后：顶部一句汇总 + 顶部返回按钮 + 需要重开的工具行 + 冲突与跳过在前展开 + 成功工具默认折叠
+  // 2) 真实 sync_cards 返回后：NOT_INSTALLED 与 UNSUPPORTED_POOL 均不计入顶部跳过数（仅计 1 条 MODE_UNSETTLED）
   fireEvent.click(screen.getByRole("button", { name: "同步全部卡片" }));
   const backBtn = await screen.findByRole("button", { name: "返回米团账号" });
   expect(backBtn).toBeTruthy();
   expect(
     screen.getByText(
-      /已同步 4 款工具（3 张已更新，2 张已是最新） · 冲突 1 · 跳过 2/,
+      "已同步 4 款工具（3 张已更新，2 张已是最新） · 冲突 1 · 跳过 1",
     ),
   ).toBeTruthy();
 
@@ -326,15 +345,37 @@ it("invokes real sync_cards action, renders compact ordered sync results with co
   expect(restartRow).toHaveTextContent("需要重开的工具：");
   expect(restartRow).toHaveTextContent("Codex、ZCode、Qoder CLI");
 
-  // 顺序断言：冲突 -> 跳过及原因 -> 已同步的工具
+  // 顺序断言：冲突 -> 跳过及原因（仅含真正跳过项） -> 已同步的工具
   const headings = screen
     .getAllByRole("heading", { level: 2 })
     .map((h) => h.textContent);
   expect(headings).toEqual([
     "冲突（1）",
-    "跳过及原因（2）",
+    "跳过及原因（1）",
     "已同步的工具（4）",
   ]);
+
+  // 冲突 reason 原样完整显示（含「模型已恢复为 default」），不做字符串改写
+  expect(
+    screen.getByText(
+      "已有同名模型「gpt-5.4」，模型已恢复为 default。请先在工具内核对并重命名后再同步。",
+    ),
+  ).toBeTruthy();
+
+  // UNSUPPORTED_POOL 不单独出现在「跳过及原因」里
+  expect(screen.queryByText("该工具暂不支持此号池。")).toBeNull();
+
+  // 所有 NOT_INSTALLED 合并在页面最底部单行，默认折叠
+  const uninstalledDetails = view.container.querySelector(
+    "details[data-sync-uninstalled-row]",
+  ) as HTMLDetailsElement;
+  expect(uninstalledDetails).toBeTruthy();
+  expect(uninstalledDetails.open).toBe(false);
+  expect(uninstalledDetails.querySelector("summary")).toHaveTextContent(
+    "未安装的工具 2 款，安装后再同步",
+  );
+  expect(uninstalledDetails).toHaveTextContent("MiniMax Code");
+  expect(uninstalledDetails).toHaveTextContent("Kimi Code");
 
   // 成功的每个工具默认折叠（open 为 false），单行显示「N 张已更新 / 已是最新」
   const codexDetails = view.container.querySelector(
@@ -351,13 +392,13 @@ it("invokes real sync_cards action, renders compact ordered sync results with co
   );
   expect(claudeDetails.querySelector("summary")).toHaveTextContent("已是最新");
 
-  // Qoder CLI、ZCode、WorkBuddy 提示均包含「需先在工具里登录厂商自己的账号」
+  // Qoder CLI、ZCode、WorkBuddy 的 nextStep 提示均包含「需先在工具里登录厂商自己的账号」
   for (const app of ["qoder", "zcode", "workbuddy"] as const) {
     expect(nextStep(app, "gpt")).toContain("需先在工具里登录厂商自己的账号");
   }
   expect(
     screen.getAllByText(/需先在工具里登录厂商自己的账号/).length,
-  ).toBeGreaterThanOrEqual(3);
+  ).toBeGreaterThanOrEqual(2);
 
   // retryable 全为 false 时不显示重试按钮
   expect(screen.queryByRole("button", { name: "重新同步" })).toBeNull();
@@ -1940,10 +1981,11 @@ it("aggregates pool-wide skips and retries sync_cards when retryable is true", a
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "同步全部卡片" }));
 
-  // 同一暂停池跨多个工具合并为单行，且 WorkBuddy 冲突自动补齐厂商登录提示
+  // 同一暂停池跨多个工具合并为单行，冲突 reason 原样展示不篡改
   expect(await screen.findByText("涉及 2 款已装工具")).toBeTruthy();
-  expect(screen.getByText(/已有同名模型「MiniMax-M4」/)).toBeTruthy();
-  expect(screen.getByText(/需先在工具里登录厂商自己的账号/)).toBeTruthy();
+  expect(
+    screen.getByText("已有同名模型「MiniMax-M4」，原配置已保留。"),
+  ).toBeTruthy();
 
   // retryable: true 时出现「重新同步」，点击调用 sync_cards 而非 apply_defaults
   const retryBtn = screen.getByRole("button", { name: "重新同步" });
@@ -1960,4 +2002,307 @@ it("aggregates pool-wide skips and retries sync_cards when retryable is true", a
         (c[1] as { action?: string } | undefined)?.action === "apply_defaults",
     ),
   ).toBe(false);
+});
+
+it("handles backend example-direct, example-partial, and 3-tools-2-pools-up-to-date payloads cleanly", () => {
+  const uninstalledEleven = [
+    "claude-desktop",
+    "gemini",
+    "grokbuild",
+    "opencode",
+    "mcode",
+    "kimi",
+    "dsh",
+    "agy",
+    "workbuddy",
+    "zcode",
+    "qoder",
+  ] as const;
+
+  // 1) example-direct.json：装 2 个工具、2 个池更新 4 张卡 + 11 条 NOT_INSTALLED
+  const directView = mount(
+    <AutoSetupResultView
+      syncOnly
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [],
+        updated: [
+          {
+            app: "claude",
+            pool_title: "pool",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax · pool",
+            restart_required: false,
+          },
+          {
+            app: "claude",
+            pool_title: "pool",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · GPT · pool",
+            restart_required: true,
+          },
+          {
+            app: "codex",
+            pool_title: "pool",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax · pool",
+            restart_required: false,
+          },
+          {
+            app: "codex",
+            pool_title: "pool",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · GPT · pool",
+            restart_required: true,
+          },
+        ],
+        skipped: uninstalledEleven.map((app) => ({
+          app,
+          status: "skipped",
+          code: "NOT_INSTALLED",
+          retryable: false,
+          reason: "未检测到安装，安装后再同步。",
+        })),
+        conflicts: [],
+        restart_tools: ["claude", "codex"],
+      }}
+    />,
+  );
+  expect(screen.getByText("已为 2 款工具更新 4 张米团卡片")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: /跳过及原因/ })).toBeNull();
+  expect(screen.getByText("未安装的工具 11 款，安装后再同步")).toBeTruthy();
+  directView.unmount();
+
+  // 2) example-partial.json：10 条 NOT_INSTALLED + 1 条 Gemini UNSUPPORTED_POOL + 3 条 GPT PROVISION_FAILED
+  const uninstalledTen = [
+    "claude-desktop",
+    "codex",
+    "grokbuild",
+    "opencode",
+    "mcode",
+    "kimi",
+    "dsh",
+    "agy",
+    "workbuddy",
+    "zcode",
+  ] as const;
+  const partialView = mount(
+    <AutoSetupResultView
+      syncOnly
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [],
+        updated: [
+          {
+            app: "claude",
+            pool_title: "pool",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "created",
+            code: "CARD_CREATED",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax · pool",
+            restart_required: false,
+          },
+          {
+            app: "qoder",
+            pool_title: "pool",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "created",
+            code: "CARD_CREATED",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax · pool",
+            restart_required: true,
+          },
+        ],
+        skipped: [
+          ...uninstalledTen.map((app) => ({
+            app,
+            status: "skipped" as const,
+            code: "NOT_INSTALLED",
+            retryable: false,
+            reason: "未检测到安装，安装后再同步。",
+          })),
+          {
+            app: "gemini",
+            pool_title: "pool",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "skipped",
+            code: "UNSUPPORTED_POOL",
+            retryable: false,
+            reason: "该工具暂不支持此号池。",
+          },
+          ...(["claude", "gemini", "qoder"] as const).map((app) => ({
+            app,
+            pool_title: "pool",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            cause: "NETWORK",
+            status: "failed" as const,
+            code: "PROVISION_FAILED",
+            retryable: true,
+            reason:
+              "设备令牌未就绪，已保留该池卡片。请检查网络、授权及设备令牌状态。",
+          })),
+        ],
+        conflicts: [],
+        restart_tools: ["qoder"],
+      }}
+    />,
+  );
+  expect(
+    screen.getByText("已为 2 款工具更新 2 张米团卡片 · 跳过 1"),
+  ).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "跳过及原因（1）" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重新同步" })).toBeTruthy();
+  expect(screen.queryByText("该工具暂不支持此号池。")).toBeNull();
+  expect(screen.getByText("未安装的工具 10 款，安装后再同步")).toBeTruthy();
+  partialView.unmount();
+
+  // 3) 常见情况：装 3 个工具（Claude Code、Codex、Gemini）、2 个池、全部已是最新
+  const upToDateTen = [
+    "claude-desktop",
+    "agy",
+    "grokbuild",
+    "zcode",
+    "qoder",
+    "dsh",
+    "mcode",
+    "kimi",
+    "workbuddy",
+    "opencode",
+  ] as const;
+  const commonView = mount(
+    <AutoSetupResultView
+      syncOnly
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [],
+        updated: [
+          {
+            app: "claude",
+            pool_title: "GPT 主力池",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-5.4",
+            status: "unchanged",
+            code: "UP_TO_DATE",
+            retryable: false,
+            restart_required: false,
+          },
+          {
+            app: "claude",
+            pool_title: "MiniMax 编程池",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "unchanged",
+            code: "UP_TO_DATE",
+            retryable: false,
+            restart_required: false,
+          },
+          {
+            app: "codex",
+            pool_title: "GPT 主力池",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-5.4",
+            status: "unchanged",
+            code: "UP_TO_DATE",
+            retryable: false,
+            restart_required: false,
+          },
+          {
+            app: "codex",
+            pool_title: "MiniMax 编程池",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "unchanged",
+            code: "UP_TO_DATE",
+            retryable: false,
+            restart_required: false,
+          },
+          {
+            app: "gemini",
+            pool_title: "GPT 主力池",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-5.4",
+            status: "unchanged",
+            code: "UP_TO_DATE",
+            retryable: false,
+            restart_required: false,
+          },
+        ],
+        skipped: [
+          ...upToDateTen.map((app) => ({
+            app,
+            status: "skipped" as const,
+            code: "NOT_INSTALLED",
+            retryable: false,
+            reason: "未检测到安装，安装后再同步。",
+          })),
+          {
+            app: "gemini",
+            pool_title: "MiniMax 编程池",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "skipped",
+            code: "UNSUPPORTED_POOL",
+            retryable: false,
+            reason: "该工具暂不支持此号池。",
+          },
+        ],
+        conflicts: [],
+        restart_tools: [],
+      }}
+    />,
+  );
+  expect(screen.getByText("3 款工具的 5 张米团卡片均已是最新")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: /跳过及原因/ })).toBeNull();
+  expect(
+    commonView.container.querySelector("[data-sync-restart-row]"),
+  ).toBeNull();
+  // UNSUPPORTED_POOL 只放进 Gemini 点开后的明细 DOM 中，不单独成行
+  const geminiDetails = commonView.container.querySelector(
+    'details[data-sync-tool-row="gemini"]',
+  ) as HTMLDetailsElement;
+  expect(geminiDetails.open).toBe(false);
+  expect(geminiDetails).toHaveTextContent("该工具暂不支持此号池。");
+  expect(screen.getByText("未安装的工具 10 款，安装后再同步")).toBeTruthy();
+  commonView.unmount();
 });

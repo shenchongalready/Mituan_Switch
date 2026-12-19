@@ -74,41 +74,83 @@ function isCreatedCard(item: AutoSetupToolItem): boolean {
   return item.status === "created" || item.code === "CARD_CREATED";
 }
 
-function ensureVendorLoginNotice(app: MituanToolId, text: string): string {
-  if (
-    VENDOR_LOGIN_TOOLS.includes(app) &&
-    !text.includes("需先在工具里登录厂商自己的账号")
-  ) {
-    const trimmed = text.trim();
-    const sep = !trimmed || /[。！？.!?]$/.test(trimmed) ? "" : "。";
-    return `${trimmed}${sep}需先在工具里登录厂商自己的账号。`;
-  }
-  return text;
+interface PoolTag {
+  key: string;
+  poolTitle: string;
+  poolType?: string;
 }
 
-function combineReasonsByPool(
-  entries: ReadonlyArray<{ pool_title?: string; reason: string }>,
-): string {
-  const byReason = new Map<string, string[]>();
-  for (const entry of entries) {
-    const reason = entry.reason.trim();
-    const list = byReason.get(reason) ?? [];
-    if (entry.pool_title && !list.includes(entry.pool_title)) {
-      list.push(entry.pool_title);
+interface VerbatimReasonEntry {
+  reason: string;
+  pools: PoolTag[];
+}
+
+function groupVerbatimReasons(
+  items: ReadonlyArray<{
+    pool_title?: string;
+    pool_type?: string;
+    plan_id?: string | null;
+    reason: string;
+  }>,
+): VerbatimReasonEntry[] {
+  const byReason = new Map<string, PoolTag[]>();
+  for (const item of items) {
+    // 原样保留后端返回的 reason 字符串，不做任何截断、正则解析或拼接
+    const rawReason = item.reason;
+    const pools = byReason.get(rawReason) ?? [];
+    if (item.pool_title) {
+      const poolKey = `${item.plan_id ?? ""}::${item.pool_type ?? ""}::${item.pool_title}`;
+      if (!pools.some((p) => p.key === poolKey)) {
+        pools.push({
+          key: poolKey,
+          poolTitle: item.pool_title,
+          poolType: item.pool_type,
+        });
+      }
     }
-    byReason.set(reason, list);
+    byReason.set(rawReason, pools);
   }
-  return Array.from(byReason.entries())
-    .map(([reason, pools]) =>
-      pools.length > 0 ? `${pools.join("、")}：${reason}` : reason,
-    )
-    .join(" ");
+  return Array.from(byReason.entries()).map(([reason, pools]) => ({
+    reason,
+    pools,
+  }));
+}
+
+function VerbatimReasonBlocks({
+  entries,
+}: {
+  entries: readonly VerbatimReasonEntry[];
+}) {
+  return (
+    <div className="space-y-1">
+      {entries.map((entry, idx) => (
+        <div key={idx} className="space-y-0.5">
+          {entry.pools.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-caption text-fg-3">
+              {entry.pools.map((p) => (
+                <span
+                  key={p.key}
+                  className="inline-flex items-center gap-1 rounded-[4px] bg-subtle px-1.5 py-0.5 text-fg-2"
+                >
+                  {p.poolType && <PoolGlyph poolType={p.poolType} size={12} />}
+                  <span>{p.poolTitle}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="break-words text-caption text-fg-2">
+            {entry.reason}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 interface DisplayConflictRow {
   key: string;
   app: MituanToolId;
-  description: string;
+  entries: VerbatimReasonEntry[];
 }
 
 function groupConflictRows(
@@ -123,7 +165,7 @@ function groupConflictRows(
   return Array.from(byApp.entries()).map(([app, items]) => ({
     key: `conflict-${app}`,
     app,
-    description: ensureVendorLoginNotice(app, combineReasonsByPool(items)),
+    entries: groupVerbatimReasons(items),
   }));
 }
 
@@ -135,7 +177,7 @@ interface DisplaySkipRow {
   poolType?: string;
   toolCount?: number;
   chip: CardChip;
-  description: string;
+  entries: VerbatimReasonEntry[];
 }
 
 function resolveToolSkipChip(items: readonly AutoSetupSkippedItem[]): CardChip {
@@ -144,9 +186,6 @@ function resolveToolSkipChip(items: readonly AutoSetupSkippedItem[]): CardChip {
   }
   if (items.some((i) => i.status === "deferred")) {
     return { key: "deferred", label: "暂缓", tone: "warning" };
-  }
-  if (items.every((i) => i.code === "NOT_INSTALLED")) {
-    return { key: "uninstalled", label: "未安装", tone: "outline" };
   }
   return { key: "skipped", label: "已跳过", tone: "outline" };
 }
@@ -161,15 +200,15 @@ function resolvePoolSkipChip(item: AutoSetupSkippedItem): CardChip {
   return { key: "skipped", label: "已跳过", tone: "outline" };
 }
 
-function groupSkipRows(
-  skippedList: readonly AutoSetupSkippedItem[],
+function groupActionableSkipRows(
+  actionableSkips: readonly AutoSetupSkippedItem[],
 ): DisplaySkipRow[] {
   const poolBuckets = new Map<string, AutoSetupSkippedItem[]>();
   const remaining: AutoSetupSkippedItem[] = [];
 
-  for (const item of skippedList) {
+  for (const item of actionableSkips) {
     if (item.pool_title && item.code && POOL_WIDE_SKIP_CODES.has(item.code)) {
-      const bucketKey = `${item.pool_title}::${item.status ?? ""}::${item.code}::${item.reason}`;
+      const bucketKey = `${item.plan_id ?? ""}::${item.pool_type ?? ""}::${item.pool_title}::${item.status ?? ""}::${item.code}::${item.reason}`;
       const list = poolBuckets.get(bucketKey) ?? [];
       list.push(item);
       poolBuckets.set(bucketKey, list);
@@ -191,7 +230,7 @@ function groupSkipRows(
         poolType: first.pool_type,
         toolCount: distinctApps.size,
         chip: resolvePoolSkipChip(first),
-        description: first.reason,
+        entries: [{ reason: first.reason, pools: [] }],
       });
     } else {
       remaining.push(...items);
@@ -211,7 +250,7 @@ function groupSkipRows(
       kind: "tool",
       app,
       chip: resolveToolSkipChip(items),
-      description: combineReasonsByPool(items),
+      entries: groupVerbatimReasons(items),
     });
   }
 
@@ -314,7 +353,7 @@ function groupEnabledByTool(items: AutoSetupToolItem[]): GroupedToolItems[] {
 function buildSyncHeadline(
   syncedGroups: readonly GroupedToolItems[],
   conflictRows: readonly DisplayConflictRow[],
-  skipRows: readonly DisplaySkipRow[],
+  actionableSkipRows: readonly DisplaySkipRow[],
 ): string {
   let changedCards = 0;
   let unchangedCards = 0;
@@ -336,9 +375,11 @@ function buildSyncHeadline(
     base = "本次未生成或更新米团卡片";
   }
 
+  // NOT_INSTALLED 与 UNSUPPORTED_POOL 均不计入顶部汇总的「跳过」数字
   const extras: string[] = [];
   if (conflictRows.length > 0) extras.push(`冲突 ${conflictRows.length}`);
-  if (skipRows.length > 0) extras.push(`跳过 ${skipRows.length}`);
+  if (actionableSkipRows.length > 0)
+    extras.push(`跳过 ${actionableSkipRows.length}`);
   return extras.length > 0 ? `${base} · ${extras.join(" · ")}` : base;
 }
 
@@ -363,10 +404,29 @@ export function AutoSetupResultView({
   const conflicts = report?.conflicts ?? [];
   const skippedList = report?.skipped ?? [];
 
-  const groupedConflicts = groupConflictRows(conflicts);
-  const groupedSkips = groupSkipRows(skippedList);
+  // 拆分三类 skipped：未安装工具（沉底单行折叠）、固定不支持该池（仅展开明细附注）、真正需要关注的跳过/暂缓/失败
+  const uninstalledApps: MituanToolId[] = [];
+  const unsupportedByApp = new Map<MituanToolId, AutoSetupSkippedItem[]>();
+  const actionableSkips: AutoSetupSkippedItem[] = [];
 
-  const hasSyncFailure = skippedList.some((i) => i.status === "failed");
+  for (const item of skippedList) {
+    if (syncOnly && item.code === "NOT_INSTALLED") {
+      if (!uninstalledApps.includes(item.app)) {
+        uninstalledApps.push(item.app);
+      }
+    } else if (syncOnly && item.code === "UNSUPPORTED_POOL") {
+      const list = unsupportedByApp.get(item.app) ?? [];
+      list.push(item);
+      unsupportedByApp.set(item.app, list);
+    } else {
+      actionableSkips.push(item);
+    }
+  }
+
+  const groupedConflicts = groupConflictRows(conflicts);
+  const groupedSkips = groupActionableSkipRows(actionableSkips);
+
+  const hasSyncFailure = actionableSkips.some((i) => i.status === "failed");
   const noneEnabled = syncOnly
     ? !!report &&
       (syncedUpdated.length === 0 ||
@@ -374,7 +434,7 @@ export function AutoSetupResultView({
         hasSyncFailure)
     : !!report && groupedEnabled.length === 0;
   const canRetry = syncOnly
-    ? skippedList.some((item) => item.retryable === true) ||
+    ? actionableSkips.some((item) => item.retryable === true) ||
       conflicts.some((item) => item.retryable === true)
     : skippedList.some((item) => item.retryable !== false);
   const StatusIcon = noneEnabled ? Info : CheckCircle2;
@@ -504,7 +564,7 @@ export function AutoSetupResultView({
                         />
                       </span>
                     }
-                    description={row.description}
+                    description={<VerbatimReasonBlocks entries={row.entries} />}
                   />
                 ))}
               </SettingsCard>
@@ -548,7 +608,7 @@ export function AutoSetupResultView({
                         </span>
                       )
                     }
-                    description={row.description}
+                    description={<VerbatimReasonBlocks entries={row.entries} />}
                   />
                 ))}
               </SettingsCard>
@@ -573,6 +633,8 @@ export function AutoSetupResultView({
                   const unchangedCount = group.items.length - changedCount;
                   const needsRestart =
                     group.restartRequired || restartToolSet.has(group.app);
+                  const unsupportedPools =
+                    unsupportedByApp.get(group.app) ?? [];
 
                   return (
                     <details
@@ -659,6 +721,12 @@ export function AutoSetupResultView({
                                 className="flex flex-wrap items-center justify-between gap-2"
                               >
                                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                  {item.pool_type && (
+                                    <PoolGlyph
+                                      poolType={item.pool_type}
+                                      size={13}
+                                    />
+                                  )}
                                   <span className="font-medium text-fg-1">
                                     {item.pool_title}
                                   </span>
@@ -690,6 +758,21 @@ export function AutoSetupResultView({
                               </div>
                             );
                           })}
+
+                          {unsupportedPools.map((u, idx) => (
+                            <div
+                              key={`unsupported-${u.plan_id ?? idx}`}
+                              className="flex flex-wrap items-center justify-between gap-2 text-fg-3"
+                            >
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                {u.pool_type && (
+                                  <PoolGlyph poolType={u.pool_type} size={13} />
+                                )}
+                                <span>{u.pool_title}</span>
+                              </div>
+                              <span>{u.reason}</span>
+                            </div>
+                          ))}
                         </div>
                         <p className="m-0 pt-0.5 text-fg-2">
                           {formatSyncedToolNextStep(group, needsRestart)}
@@ -700,6 +783,31 @@ export function AutoSetupResultView({
                 })}
               </SettingsCard>
             </SettingsBlock>
+          )}
+
+          {uninstalledApps.length > 0 && (
+            <details
+              data-sync-uninstalled-row
+              className="group overflow-hidden rounded-panel border border-border bg-surface"
+            >
+              <summary className="flex cursor-pointer select-none list-none items-center gap-2 px-3.5 py-2 text-caption text-fg-2 hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                <ChevronRight
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform duration-150 group-open:rotate-90"
+                />
+                <span>
+                  未安装的工具 {uninstalledApps.length} 款，安装后再同步
+                </span>
+              </summary>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/60 bg-subtle/40 py-2.5 pe-3.5 ps-9 text-caption text-fg-2">
+                {uninstalledApps.map((app) => (
+                  <span key={app} className="inline-flex items-center gap-1.5">
+                    <AppGlyph app={app} size={14} badgeClassName="bg-surface" />
+                    <span>{toolNames[app] ?? app}</span>
+                  </span>
+                ))}
+              </div>
+            </details>
           )}
         </div>
       </SettingsBody>
@@ -931,7 +1039,9 @@ export function AutoSetupResultView({
                           />
                         </span>
                       }
-                      description={row.description}
+                      description={
+                        <VerbatimReasonBlocks entries={row.entries} />
+                      }
                     />
                   ))}
                 </SettingsCard>
