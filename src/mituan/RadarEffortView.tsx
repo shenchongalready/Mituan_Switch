@@ -2,10 +2,15 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
 import {
+  TablePagination,
+  useClientPagination,
+} from "@/components/usage/TablePagination";
+import {
   stickyCol,
   usageTable,
   useScrolledFromStart,
 } from "@/components/usage/usageTable";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { RadarCardShell } from "./RadarCardShell";
 import { StackedEffortBar } from "./RadarOverviewCards";
@@ -35,6 +40,9 @@ interface RadarEffortViewProps {
 
 type EffortSortColumn = "requests" | "tok_s" | "model";
 
+const DEFAULT_EFFORT_PAGE_SIZE = 5;
+const DEFAULT_MODE_PAGE_SIZE = 5;
+
 const MODEL_COLLATOR = new Intl.Collator("zh-CN", {
   numeric: true,
   sensitivity: "base",
@@ -57,6 +65,8 @@ export function RadarEffortView({
   const [sortDir, setSortDir] = useState<"ascending" | "descending">(
     "descending",
   );
+  const [effortExpanded, setEffortExpanded] = useState(false);
+  const [modeExpanded, setModeExpanded] = useState(false);
   const [effortScrollerRef, effortScrolled] =
     useScrolledFromStart<HTMLDivElement>();
   const [modeScrollerRef, modeScrolled] =
@@ -104,6 +114,14 @@ export function RadarEffortView({
     });
   }, [effortRows, sortCol, sortDir]);
 
+  const effortPagination = useClientPagination(
+    sortedEffortRows,
+    `${sortCol}|${sortDir}`,
+    effortExpanded
+      ? Math.max(DEFAULT_EFFORT_PAGE_SIZE, sortedEffortRows.length)
+      : DEFAULT_EFFORT_PAGE_SIZE,
+  );
+
   const modeRows = useMemo(() => {
     const data = modeState.snapshot?.data;
     if (!data) return [];
@@ -121,6 +139,14 @@ export function RadarEffortView({
           MODEL_COLLATOR.compare(a.model, b.model),
       );
   }, [modeState.snapshot, allowedModels]);
+
+  const modePagination = useClientPagination(
+    modeRows,
+    "mode",
+    modeExpanded
+      ? Math.max(DEFAULT_MODE_PAGE_SIZE, modeRows.length)
+      : DEFAULT_MODE_PAGE_SIZE,
+  );
 
   const summaryStats = useMemo(() => {
     const poolRequests = effortRows.reduce((s, r) => s + r.raw.requests, 0);
@@ -169,7 +195,7 @@ export function RadarEffortView({
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {/* 顶部概览指标 */}
       <section
         aria-label="档位与提速概览指标"
@@ -183,7 +209,7 @@ export function RadarEffortView({
               : "grid-cols-4 divide-x",
           )}
         >
-          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
+          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
             <span className="text-caption text-fg-2">最常选推理档位</span>
             <span className="flex items-baseline gap-1.5 truncate">
               <span className="font-mono text-metric leading-7 text-fg-1">
@@ -204,7 +230,7 @@ export function RadarEffortView({
             </span>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
+          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
             <span className="text-caption text-fg-2">近 2 小时号池采样</span>
             <span className="flex items-baseline gap-1.5 truncate">
               <span className="text-metric leading-7 tabular-nums text-fg-1">
@@ -217,44 +243,44 @@ export function RadarEffortView({
             </span>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
+          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
             <span className="text-caption text-fg-2">Fast 最高提速</span>
-            <span className="flex items-baseline gap-1.5 truncate">
-              <span className="text-metric leading-7 tabular-nums text-fg-1">
+            <span className="flex items-baseline gap-1.5 overflow-hidden">
+              <span className="shrink-0 text-metric leading-7 tabular-nums text-fg-1">
                 {summaryStats.topFast?.fast?.ratio != null
                   ? `${summaryStats.topFast.fast.ratio.toFixed(2)}×`
                   : "—"}
               </span>
               {summaryStats.topFast?.fast?.tok_s != null && (
-                <span className="text-caption tabular-nums text-fg-3">
+                <span className="truncate text-caption tabular-nums text-fg-3">
                   {summaryStats.topFast.fast.tok_s.toFixed(1)} tok/s
                 </span>
               )}
             </span>
             <span className="truncate font-mono text-caption text-fg-3">
               {summaryStats.topFast
-                ? `${summaryStats.topFast.model} · 相对标准模式`
+                ? `${summaryStats.topFast.model} · 相对标准`
                 : "近 7 天暂无配对样本"}
             </span>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
+          <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
             <span className="text-caption text-fg-2">Ultrafast 最高提速</span>
-            <span className="flex items-baseline gap-1.5 truncate">
-              <span className="text-metric leading-7 tabular-nums text-fg-1">
+            <span className="flex items-baseline gap-1.5 overflow-hidden">
+              <span className="shrink-0 text-metric leading-7 tabular-nums text-fg-1">
                 {summaryStats.topUltra?.ultrafast?.ratio != null
                   ? `${summaryStats.topUltra.ultrafast.ratio.toFixed(2)}×`
                   : "—"}
               </span>
               {summaryStats.topUltra?.ultrafast?.tok_s != null && (
-                <span className="text-caption tabular-nums text-fg-3">
+                <span className="truncate text-caption tabular-nums text-fg-3">
                   {summaryStats.topUltra.ultrafast.tok_s.toFixed(1)} tok/s
                 </span>
               )}
             </span>
             <span className="truncate font-mono text-caption text-fg-3">
               {summaryStats.topUltra
-                ? `${summaryStats.topUltra.model} · 相对标准模式`
+                ? `${summaryStats.topUltra.model} · 相对标准`
                 : "近 7 天暂无可用样本"}
             </span>
           </div>
@@ -267,8 +293,22 @@ export function RadarEffortView({
         title="各模型推理档位占比（近 2 小时）"
         subtitle={
           effortState.snapshot
-            ? `社区近 2 小时共采样 ${effortState.snapshot.data.requests.toLocaleString("zh-CN")} 次请求（仅按已识别档位计算各档比例）`
-            : "各模型近 2 小时推理强度选择比例与实测均速"
+            ? `社区近 2 小时共采样 ${effortState.snapshot.data.requests.toLocaleString("zh-CN")} 次请求（仅按已识别档位计算比例，速度含首字等待）`
+            : "各模型近 2 小时推理强度选择比例与实测均速（速度含首字等待）"
+        }
+        headerActions={
+          sortedEffortRows.length > DEFAULT_EFFORT_PAGE_SIZE ? (
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              onClick={() => setEffortExpanded((prev) => !prev)}
+            >
+              {effortExpanded
+                ? `分页显示（每页 ${DEFAULT_EFFORT_PAGE_SIZE} 款）`
+                : `展开全部 (${sortedEffortRows.length})`}
+            </Button>
+          ) : undefined
         }
         fetchedAt={effortState.snapshot?.fetchedAt}
         stale={effortState.snapshot?.stale}
@@ -279,9 +319,9 @@ export function RadarEffortView({
         hasData={Boolean(effortState.snapshot)}
         error={effortState.error}
         onRetry={() => onRetrySection("effort")}
-        loadingHeightClass="h-[200px]"
+        loadingHeightClass="h-[180px]"
       >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border bg-subtle px-4 py-2 text-caption text-fg-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-subtle px-4 py-1.5 text-caption text-fg-2">
           <span className="text-fg-3">推理档位图例：</span>
           {EFFORT_LEVELS.map((lvl: EffortLevel) => (
             <span key={lvl} className="inline-flex items-center gap-1.5">
@@ -301,274 +341,278 @@ export function RadarEffortView({
             近 2 小时社区暂无你所在号池模型的推理档位采样。
           </p>
         ) : (
-          <div
-            ref={effortScrollerRef}
-            role="region"
-            aria-label="推理档位占比滚动表格"
-            tabIndex={0}
-            className={usageTable.scroller}
-          >
-            <table
-              className={cn(usageTable.table, "min-w-[680px]")}
-              aria-label="各模型推理档位占比明细表"
+          <>
+            <div
+              ref={effortScrollerRef}
+              role="region"
+              aria-label="推理档位占比滚动表格"
+              tabIndex={0}
+              className={usageTable.scroller}
             >
-              <thead>
-                <tr className={usageTable.headRow}>
-                  <th
-                    scope="col"
-                    aria-sort={sortCol === "model" ? sortDir : undefined}
-                    className={cn(
-                      usageTable.th,
-                      stickyCol.start,
-                      "left-0",
-                      stickyCol.head,
-                      effortScrolled && stickyCol.startEdge,
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSort("model")}
-                      className={SORT_BTN_CLASS}
+              <table
+                className={cn(usageTable.table, "min-w-[590px]")}
+                aria-label="各模型推理档位占比明细表"
+              >
+                <thead>
+                  <tr className={usageTable.headRow}>
+                    <th
+                      scope="col"
+                      aria-sort={sortCol === "model" ? sortDir : undefined}
+                      className={cn(
+                        usageTable.th,
+                        stickyCol.start,
+                        "left-0",
+                        stickyCol.head,
+                        effortScrolled && stickyCol.startEdge,
+                      )}
                     >
-                      模型
-                      {sortCol === "model" &&
-                        (sortDir === "ascending" ? (
-                          <ArrowUp
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ) : (
-                          <ArrowDown
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ))}
-                    </button>
-                  </th>
-                  <th scope="col" className={usageTable.th}>
-                    最常用档位
-                  </th>
-                  <th
-                    scope="col"
-                    className={cn(usageTable.th, "min-w-[260px]")}
-                  >
-                    各档位占比与实测均速
-                  </th>
-                  <th
-                    scope="col"
-                    aria-sort={sortCol === "requests" ? sortDir : undefined}
-                    className={usageTable.th}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSort("requests")}
-                      className={SORT_BTN_CLASS}
-                    >
-                      采样请求
-                      {sortCol === "requests" &&
-                        (sortDir === "ascending" ? (
-                          <ArrowUp
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ) : (
-                          <ArrowDown
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ))}
-                    </button>
-                  </th>
-                  <th
-                    scope="col"
-                    aria-sort={sortCol === "tok_s" ? sortDir : undefined}
-                    className={usageTable.th}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSort("tok_s")}
-                      className={SORT_BTN_CLASS}
-                    >
-                      整体均速
-                      {sortCol === "tok_s" &&
-                        (sortDir === "ascending" ? (
-                          <ArrowUp
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ) : (
-                          <ArrowDown
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ))}
-                    </button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedEffortRows.map(
-                  ({
-                    raw,
-                    identifiedRequests,
-                    shares,
-                    topEffort,
-                    communityShare,
-                  }: {
-                    raw: RadarEffortModel;
-                    identifiedRequests: number;
-                    shares: ReturnType<
-                      typeof computeKnownEffortShares
-                    >["shares"];
-                    topEffort:
-                      | ReturnType<
-                          typeof computeKnownEffortShares
-                        >["shares"][number]
-                      | null;
-                    communityShare: number | null;
-                  }) => (
-                    <tr
-                      key={raw.model}
-                      className={cn(usageTable.row, ROW_WITH_TH_BORDER)}
-                    >
-                      <th
-                        scope="row"
-                        className={cn(
-                          usageTable.td,
-                          "align-top text-start font-medium text-fg-1",
-                          stickyCol.start,
-                          "left-0",
-                          stickyCol.body,
-                          effortScrolled && stickyCol.startEdge,
-                        )}
+                      <button
+                        type="button"
+                        onClick={() => handleSort("model")}
+                        className={SORT_BTN_CLASS}
                       >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <code className="font-mono text-caption font-medium text-fg-1">
-                            {raw.model}
-                          </code>
-                          {raw.low_sample && (
-                            <CardChipBadge
-                              chip={{
-                                key: "effort-low",
-                                label: "样本少",
-                                tone: "outline",
-                              }}
+                        模型
+                        {sortCol === "model" &&
+                          (sortDir === "ascending" ? (
+                            <ArrowUp
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
                             />
+                          ) : (
+                            <ArrowDown
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ))}
+                      </button>
+                    </th>
+                    <th scope="col" className={usageTable.th}>
+                      最常用档位
+                    </th>
+                    <th
+                      scope="col"
+                      className={cn(usageTable.th, "min-w-[210px]")}
+                    >
+                      各档位占比与实测均速
+                    </th>
+                    <th
+                      scope="col"
+                      aria-sort={sortCol === "requests" ? sortDir : undefined}
+                      className={usageTable.th}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort("requests")}
+                        className={SORT_BTN_CLASS}
+                      >
+                        采样请求
+                        {sortCol === "requests" &&
+                          (sortDir === "ascending" ? (
+                            <ArrowUp
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ) : (
+                            <ArrowDown
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ))}
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      aria-sort={sortCol === "tok_s" ? sortDir : undefined}
+                      className={usageTable.th}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort("tok_s")}
+                        className={SORT_BTN_CLASS}
+                      >
+                        整体均速
+                        {sortCol === "tok_s" &&
+                          (sortDir === "ascending" ? (
+                            <ArrowUp
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ) : (
+                            <ArrowDown
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ))}
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {effortPagination.pageRows.map(
+                    ({
+                      raw,
+                      identifiedRequests,
+                      shares,
+                      topEffort,
+                      communityShare,
+                    }: {
+                      raw: RadarEffortModel;
+                      identifiedRequests: number;
+                      shares: ReturnType<
+                        typeof computeKnownEffortShares
+                      >["shares"];
+                      topEffort:
+                        | ReturnType<
+                            typeof computeKnownEffortShares
+                          >["shares"][number]
+                        | null;
+                      communityShare: number | null;
+                    }) => (
+                      <tr
+                        key={raw.model}
+                        className={cn(usageTable.row, ROW_WITH_TH_BORDER)}
+                      >
+                        <th
+                          scope="row"
+                          className={cn(
+                            usageTable.td,
+                            "py-2 align-top text-start font-medium text-fg-1",
+                            stickyCol.start,
+                            "left-0",
+                            stickyCol.body,
+                            effortScrolled && stickyCol.startEdge,
                           )}
-                        </div>
-                      </th>
-                      <td className={cn(usageTable.td, "align-top")}>
-                        {topEffort ? (
-                          <div className="flex flex-col gap-0.5">
-                            <span className="inline-flex items-center gap-1.5">
-                              <span
-                                aria-hidden="true"
-                                className="h-2 w-2 rounded-[2px]"
-                                style={{
-                                  backgroundColor:
-                                    RADAR_EFFORT_FILLS[
-                                      topEffort.effort as EffortLevel
-                                    ] ?? "var(--chart-usage)",
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <code className="font-mono text-caption font-medium text-fg-1">
+                              {raw.model}
+                            </code>
+                            {raw.low_sample && (
+                              <CardChipBadge
+                                chip={{
+                                  key: "effort-low",
+                                  label: "样本少",
+                                  tone: "outline",
                                 }}
                               />
-                              <code className="font-mono font-semibold text-fg-1">
-                                {topEffort.effort}
-                              </code>
-                              {EFFORT_CN_LABELS[topEffort.effort] && (
-                                <span className="text-caption text-fg-3">
-                                  ({EFFORT_CN_LABELS[topEffort.effort]})
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-caption text-fg-2">
-                              占已识别请求{" "}
-                              <strong className="font-semibold text-fg-1">
-                                {Math.round(topEffort.share * 100)}%
-                              </strong>
-                            </span>
+                            )}
                           </div>
-                        ) : (
-                          <span className="text-fg-3">无已识别档位</span>
-                        )}
-                      </td>
-                      <td className={cn(usageTable.td, "align-top")}>
-                        {shares.length > 0 ? (
-                          <div className="flex min-w-[240px] flex-col gap-1.5">
-                            <StackedEffortBar shares={shares} />
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption tabular-nums text-fg-2">
-                              {shares.map((sh) => (
+                        </th>
+                        <td className={cn(usageTable.td, "py-2 align-top")}>
+                          {topEffort ? (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="inline-flex items-center gap-1.5">
                                 <span
-                                  key={sh.effort}
-                                  className="inline-flex items-center gap-1"
-                                >
-                                  <span
-                                    aria-hidden="true"
-                                    className="h-2 w-2 shrink-0 rounded-[2px]"
-                                    style={{
-                                      backgroundColor:
-                                        RADAR_EFFORT_FILLS[
-                                          sh.effort as EffortLevel
-                                        ] ?? "var(--chart-usage)",
-                                    }}
-                                  />
-                                  <span className="font-mono font-medium text-fg-1">
-                                    {sh.effort}
+                                  aria-hidden="true"
+                                  className="h-2 w-2 rounded-[2px]"
+                                  style={{
+                                    backgroundColor:
+                                      RADAR_EFFORT_FILLS[
+                                        topEffort.effort as EffortLevel
+                                      ] ?? "var(--chart-usage)",
+                                  }}
+                                />
+                                <code className="font-mono font-semibold text-fg-1">
+                                  {topEffort.effort}
+                                </code>
+                                {EFFORT_CN_LABELS[topEffort.effort] && (
+                                  <span className="text-caption text-fg-3">
+                                    ({EFFORT_CN_LABELS[topEffort.effort]})
                                   </span>
-                                  <span>{Math.round(sh.share * 100)}%</span>
-                                  {sh.tok_s != null && (
-                                    <span className="text-fg-3">
-                                      ({sh.tok_s.toFixed(1)} tok/s)
-                                    </span>
-                                  )}
-                                </span>
-                              ))}
+                                )}
+                              </span>
+                              <span className="text-caption text-fg-2">
+                                占已识别{" "}
+                                <strong className="font-semibold text-fg-1">
+                                  {Math.round(topEffort.share * 100)}%
+                                </strong>
+                              </span>
                             </div>
-                          </div>
-                        ) : (
-                          <span className="text-caption text-fg-3">
-                            请求均未上报具体推理档位
-                          </span>
-                        )}
-                      </td>
-                      <td className={cn(usageTable.td, "align-top")}>
-                        <div className="flex flex-col">
-                          <span className="font-medium text-fg-1">
-                            {raw.requests.toLocaleString("zh-CN")} 次
-                          </span>
-                          <span className="text-caption text-fg-3">
-                            已识别 {identifiedRequests.toLocaleString("zh-CN")}{" "}
-                            次
-                            {communityShare != null &&
-                              ` · 全站 ${(communityShare * 100).toFixed(1)}%`}
-                          </span>
-                        </div>
-                      </td>
-                      <td className={cn(usageTable.td, "align-top")}>
-                        {raw.tok_s != null ? (
+                          ) : (
+                            <span className="text-fg-3">—</span>
+                          )}
+                        </td>
+                        <td className={cn(usageTable.td, "py-2 align-top")}>
+                          {shares.length > 0 ? (
+                            <div className="flex min-w-[205px] flex-col gap-1">
+                              <StackedEffortBar shares={shares} />
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption tabular-nums text-fg-2">
+                                {shares.map((sh) => (
+                                  <span
+                                    key={sh.effort}
+                                    className="inline-flex items-center gap-1"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-2 w-2 shrink-0 rounded-[2px]"
+                                      style={{
+                                        backgroundColor:
+                                          RADAR_EFFORT_FILLS[
+                                            sh.effort as EffortLevel
+                                          ] ?? "var(--chart-usage)",
+                                      }}
+                                    />
+                                    <span className="font-mono font-medium text-fg-1">
+                                      {sh.effort}
+                                    </span>
+                                    <span>{Math.round(sh.share * 100)}%</span>
+                                    {sh.tok_s != null && (
+                                      <span className="text-fg-3">
+                                        ({sh.tok_s.toFixed(1)} tok/s)
+                                      </span>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-caption text-fg-3">—</span>
+                          )}
+                        </td>
+                        <td className={cn(usageTable.td, "py-2 align-top")}>
                           <div className="flex flex-col">
+                            <span className="font-medium text-fg-1">
+                              {raw.requests.toLocaleString("zh-CN")} 次
+                            </span>
+                            <span className="text-caption text-fg-3">
+                              已识别{" "}
+                              {identifiedRequests.toLocaleString("zh-CN")} 次
+                              {communityShare != null &&
+                                ` · 全站 ${(communityShare * 100).toFixed(1)}%`}
+                            </span>
+                          </div>
+                        </td>
+                        <td className={cn(usageTable.td, "py-2 align-top")}>
+                          {raw.tok_s != null ? (
                             <span className="font-semibold text-fg-1">
                               {raw.tok_s.toFixed(1)}{" "}
                               <span className="text-badge font-normal text-fg-3">
                                 tok/s
                               </span>
                             </span>
-                            <span className="text-caption text-fg-3">
-                              含首字等待
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-fg-3">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  ),
-                )}
-              </tbody>
-            </table>
-          </div>
+                          ) : (
+                            <span className="text-fg-3">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ),
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {!effortExpanded && (
+              <TablePagination
+                page={effortPagination.page}
+                totalPages={effortPagination.totalPages}
+                total={effortPagination.total}
+                onPageChange={effortPagination.setPage}
+              />
+            )}
+          </>
         )}
 
-        <details className="border-t border-border px-4 py-2.5 text-caption text-fg-3">
+        <details className="border-t border-border px-4 py-2 text-caption text-fg-3">
           <summary className="cursor-pointer select-none font-medium text-fg-2 hover:text-fg-1">
             推理档位占比统计规则
           </summary>
@@ -583,6 +627,20 @@ export function RadarEffortView({
         titleId="radar-effort-mode-title"
         title="付费模式提速对比（近 7 天）"
         subtitle="同一设备近 7 天内相对标准模式（Standard 1.00× 基准）的实测加速倍率（均速含首字等待）"
+        headerActions={
+          modeRows.length > DEFAULT_MODE_PAGE_SIZE ? (
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              onClick={() => setModeExpanded((prev) => !prev)}
+            >
+              {modeExpanded
+                ? `分页显示（每页 ${DEFAULT_MODE_PAGE_SIZE} 款）`
+                : `展开全部 (${modeRows.length})`}
+            </Button>
+          ) : undefined
+        }
         fetchedAt={modeState.snapshot?.fetchedAt}
         stale={modeState.snapshot?.stale}
         nowSeconds={nowSeconds}
@@ -592,143 +650,162 @@ export function RadarEffortView({
         hasData={Boolean(modeState.snapshot)}
         error={modeState.error}
         onRetry={() => onRetrySection("mode")}
-        loadingHeightClass="h-[180px]"
+        loadingHeightClass="h-[160px]"
       >
         {modeRows.length === 0 ? (
           <p className={usageTable.empty}>
             近 7 天暂无你所在号池模型的付费模式提速对比样本。
           </p>
         ) : (
-          <div
-            ref={modeScrollerRef}
-            role="region"
-            aria-label="付费模式提速对比滚动表格"
-            tabIndex={0}
-            className={usageTable.scroller}
-          >
-            <table
-              className={cn(usageTable.table, "min-w-[620px]")}
-              aria-label="付费模式近 7 天实测提速对比表"
+          <>
+            <div
+              ref={modeScrollerRef}
+              role="region"
+              aria-label="付费模式提速对比滚动表格"
+              tabIndex={0}
+              className={usageTable.scroller}
             >
-              <thead>
-                <tr className={usageTable.headRow}>
-                  <th
-                    scope="col"
-                    className={cn(
-                      usageTable.th,
-                      stickyCol.start,
-                      "left-0",
-                      stickyCol.head,
-                      modeScrolled && stickyCol.startEdge,
-                    )}
-                  >
-                    模型
-                  </th>
-                  <th scope="col" className={usageTable.th}>
-                    Standard（1.00× 基准）
-                  </th>
-                  <th scope="col" className={usageTable.th}>
-                    Fast 模式提速
-                  </th>
-                  <th scope="col" className={usageTable.th}>
-                    Ultrafast 模式提速
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {modeRows.map(({ model, standard, fast, ultrafast }) => (
-                  <tr
-                    key={model}
-                    className={cn(usageTable.row, ROW_WITH_TH_BORDER)}
-                  >
+              <table
+                className={cn(usageTable.table, "min-w-[600px]")}
+                aria-label="付费模式近 7 天实测提速对比表"
+              >
+                <thead>
+                  <tr className={usageTable.headRow}>
                     <th
-                      scope="row"
+                      scope="col"
                       className={cn(
-                        usageTable.td,
-                        usageTable.mono,
-                        "text-start font-medium text-fg-1",
+                        usageTable.th,
                         stickyCol.start,
                         "left-0",
-                        stickyCol.body,
+                        stickyCol.head,
                         modeScrolled && stickyCol.startEdge,
                       )}
                     >
-                      {model}
+                      模型
                     </th>
-                    <td className={usageTable.td}>
-                      {standard?.available && standard.tok_s != null ? (
-                        <div className="flex flex-col">
-                          <span className="font-medium text-fg-1">
-                            1.00×{" "}
-                            <span className="ms-1 font-normal text-fg-2">
-                              {standard.tok_s.toFixed(1)} tok/s
-                            </span>
-                          </span>
-                          <span className="text-caption text-fg-3">
-                            {standard.devices.toLocaleString("zh-CN")} 台设备
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-fg-3">暂无数据</span>
-                      )}
-                    </td>
-                    <td className={usageTable.td}>
-                      {fast?.available &&
-                      (fast.ratio != null || fast.tok_s != null) ? (
-                        <div className="flex flex-col">
-                          <span className="inline-flex items-center gap-1.5">
-                            {fast.ratio != null && (
-                              <strong className="font-semibold text-fg-1">
-                                {fast.ratio.toFixed(2)}×
-                              </strong>
-                            )}
-                            {fast.tok_s != null && (
-                              <span className="text-fg-2">
-                                {fast.tok_s.toFixed(1)} tok/s
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-caption text-fg-3">
-                            {fast.devices.toLocaleString("zh-CN")} 台设备配对
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-fg-3">暂无数据</span>
-                      )}
-                    </td>
-                    <td className={usageTable.td}>
-                      {ultrafast?.available &&
-                      (ultrafast.ratio != null || ultrafast.tok_s != null) ? (
-                        <div className="flex flex-col">
-                          <span className="inline-flex items-center gap-1.5">
-                            {ultrafast.ratio != null && (
-                              <strong className="font-semibold text-fg-1">
-                                {ultrafast.ratio.toFixed(2)}×
-                              </strong>
-                            )}
-                            {ultrafast.tok_s != null && (
-                              <span className="text-fg-2">
-                                {ultrafast.tok_s.toFixed(1)} tok/s
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-caption text-fg-3">
-                            {ultrafast.devices.toLocaleString("zh-CN")}{" "}
-                            台设备配对
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-fg-3">暂无数据</span>
-                      )}
-                    </td>
+                    <th scope="col" className={usageTable.th}>
+                      Standard（1.00× 基准）
+                    </th>
+                    <th scope="col" className={usageTable.th}>
+                      Fast 模式提速
+                    </th>
+                    <th scope="col" className={usageTable.th}>
+                      Ultrafast 模式提速
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {modePagination.pageRows.map(
+                    ({ model, standard, fast, ultrafast }) => (
+                      <tr
+                        key={model}
+                        className={cn(usageTable.row, ROW_WITH_TH_BORDER)}
+                      >
+                        <th
+                          scope="row"
+                          className={cn(
+                            usageTable.td,
+                            usageTable.mono,
+                            "text-start font-medium text-fg-1",
+                            stickyCol.start,
+                            "left-0",
+                            stickyCol.body,
+                            modeScrolled && stickyCol.startEdge,
+                          )}
+                        >
+                          {model}
+                        </th>
+                        <td className={usageTable.td}>
+                          {standard?.available && standard.tok_s != null ? (
+                            <div className="flex flex-col">
+                              <span className="font-medium text-fg-1">
+                                1.00×{" "}
+                                <span className="ms-1 font-normal text-fg-2">
+                                  {standard.tok_s.toFixed(1)} tok/s
+                                </span>
+                              </span>
+                              <span className="text-caption text-fg-3">
+                                {standard.devices != null
+                                  ? `${standard.devices.toLocaleString("zh-CN")} 台设备`
+                                  : "—"}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-fg-3">—</span>
+                          )}
+                        </td>
+                        <td className={usageTable.td}>
+                          {fast?.available &&
+                          (fast.ratio != null || fast.tok_s != null) ? (
+                            <div className="flex flex-col">
+                              <span className="inline-flex items-center gap-1.5">
+                                {fast.ratio != null && (
+                                  <strong className="font-semibold text-fg-1">
+                                    {fast.ratio.toFixed(2)}×
+                                  </strong>
+                                )}
+                                {fast.tok_s != null && (
+                                  <span className="text-fg-2">
+                                    {fast.tok_s.toFixed(1)} tok/s
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-caption text-fg-3">
+                                {fast.devices != null
+                                  ? `${fast.devices.toLocaleString("zh-CN")} 台设备配对`
+                                  : "—"}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-fg-3">—</span>
+                          )}
+                        </td>
+                        <td className={usageTable.td}>
+                          {ultrafast?.available &&
+                          (ultrafast.ratio != null ||
+                            ultrafast.tok_s != null) ? (
+                            <div className="flex flex-col">
+                              <span className="inline-flex items-center gap-1.5">
+                                {ultrafast.ratio != null && (
+                                  <strong className="font-semibold text-fg-1">
+                                    {ultrafast.ratio.toFixed(2)}×
+                                  </strong>
+                                )}
+                                {ultrafast.tok_s != null && (
+                                  <span className="text-fg-2">
+                                    {ultrafast.tok_s.toFixed(1)} tok/s
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-caption text-fg-3">
+                                {ultrafast.devices != null
+                                  ? `${ultrafast.devices.toLocaleString("zh-CN")} 台设备配对`
+                                  : "—"}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-fg-3">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ),
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {!modeExpanded && (
+              <TablePagination
+                page={modePagination.page}
+                totalPages={modePagination.totalPages}
+                total={modePagination.total}
+                onPageChange={modePagination.setPage}
+              />
+            )}
+          </>
         )}
 
-        <details className="border-t border-border px-4 py-2.5 text-caption text-fg-3">
+        <details className="border-t border-border px-4 py-2 text-caption text-fg-3">
           <summary className="cursor-pointer select-none font-medium text-fg-2 hover:text-fg-1">
             付费模式加速倍率测算说明
           </summary>

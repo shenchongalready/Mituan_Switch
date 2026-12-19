@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Activity } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp } from "lucide-react";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
+import {
+  TablePagination,
+  useClientPagination,
+} from "@/components/usage/TablePagination";
 import {
   stickyCol,
   usageTable,
@@ -16,8 +20,8 @@ import {
   type RadarLineDataPoint,
 } from "./RadarLineChart";
 import {
-  formatBeijingHourMinute,
-  formatBeijingStamp,
+  buildRecent24hCurveAxis,
+  computeMedianSpeed,
   formatRelativeUpdatedLabel,
   splitClientRequests,
   type RadarSpeedData,
@@ -37,6 +41,8 @@ interface RadarSpeedViewProps {
 }
 
 type SpeedSortColumn = "requests" | "tok_s" | "devices" | "model";
+
+const DEFAULT_SPEED_PAGE_SIZE = 5;
 
 const MODEL_COLLATOR = new Intl.Collator("zh-CN", {
   numeric: true,
@@ -59,12 +65,10 @@ function formatSourcesCaption(item: RadarSpeedItem): string {
   if (named.length > 0) {
     return named
       .slice(0, 2)
-      .map(
-        (s) => `${s.source || "客户端"} ${s.requests.toLocaleString("zh-CN")}`,
-      )
+      .map((s) => `${s.source} ${s.requests.toLocaleString("zh-CN")}`)
       .join(" · ");
   }
-  return "社区客户端上报";
+  return "—";
 }
 
 function SpeedMetricStrip({
@@ -76,13 +80,16 @@ function SpeedMetricStrip({
   items: RadarSpeedItem[];
   windowMinutes: number;
 }) {
-  const fastest = useMemo(
+  const validSpeedItems = useMemo(
     () =>
       [...items]
         .filter((i) => i.tok_s != null)
-        .sort((a, b) => (b.tok_s ?? 0) - (a.tok_s ?? 0))[0],
+        .sort((a, b) => (b.tok_s ?? 0) - (a.tok_s ?? 0)),
     [items],
   );
+  const fastest = validSpeedItems[0];
+  const slowest = validSpeedItems[validSpeedItems.length - 1];
+  const medianSpeed = useMemo(() => computeMedianSpeed(items), [items]);
   const totalRequests = useMemo(
     () => items.reduce((sum, i) => sum + i.requests, 0),
     [items],
@@ -109,7 +116,7 @@ function SpeedMetricStrip({
             : "grid-cols-4 divide-x",
         )}
       >
-        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
+        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
           <span className="text-caption text-fg-2">最快实时均速</span>
           <span className="flex items-baseline gap-1.5 truncate">
             <span className="text-metric leading-7 tabular-nums text-fg-1">
@@ -120,11 +127,28 @@ function SpeedMetricStrip({
             )}
           </span>
           <span className="truncate font-mono text-caption text-fg-3">
-            {fastest ? `${fastest.model}（含首字等待）` : "暂无有效测速"}
+            {fastest ? fastest.model : "—"}
           </span>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
+        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
+          <span className="text-caption text-fg-2">中位实时均速</span>
+          <span className="flex items-baseline gap-1.5 truncate">
+            <span className="text-metric leading-7 tabular-nums text-fg-1">
+              {medianSpeed != null ? medianSpeed.toFixed(1) : "—"}
+            </span>
+            {medianSpeed != null && (
+              <span className="text-caption tabular-nums text-fg-3">tok/s</span>
+            )}
+          </span>
+          <span className="truncate text-caption tabular-nums text-fg-3">
+            {slowest?.tok_s != null && fastest?.tok_s != null
+              ? `最慢 ${slowest.tok_s.toFixed(1)} – 最快 ${fastest.tok_s.toFixed(1)}`
+              : "—"}
+          </span>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
           <span className="text-caption text-fg-2">
             近 {windowMinutes} 分钟请求量
           </span>
@@ -139,7 +163,7 @@ function SpeedMetricStrip({
           </span>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
+        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
           <span className="text-caption text-fg-2">活跃上报设备</span>
           <span className="flex items-baseline gap-1.5 truncate">
             <span className="text-metric leading-7 tabular-nums text-fg-1">
@@ -151,18 +175,6 @@ function SpeedMetricStrip({
             {lowSampleCount > 0
               ? `其中 ${lowSampleCount} 个模型样本较少`
               : "各模型样本充足"}
-          </span>
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3.5 pt-2.5">
-          <span className="text-caption text-fg-2">首字等待统计口径</span>
-          <span className="flex items-baseline gap-1.5 truncate">
-            <span className="text-section font-semibold leading-7 text-fg-1">
-              计入总耗时
-            </span>
-          </span>
-          <span className="truncate text-caption text-fg-3">
-            输出 token ÷ 含首字等待完整耗时
           </span>
         </div>
       </div>
@@ -184,6 +196,7 @@ export function RadarSpeedView({
   const [sortDir, setSortDir] = useState<"ascending" | "descending">(
     "descending",
   );
+  const [expandedAll, setExpandedAll] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [scrollerRef, scrolled] = useScrolledFromStart<HTMLDivElement>();
 
@@ -260,6 +273,14 @@ export function RadarSpeedView({
     });
   }, [allAllowedItems, search, sortCol, sortDir]);
 
+  const pagination = useClientPagination(
+    filteredSortedItems,
+    `${search}|${sortCol}|${sortDir}`,
+    expandedAll
+      ? Math.max(DEFAULT_SPEED_PAGE_SIZE, filteredSortedItems.length)
+      : DEFAULT_SPEED_PAGE_SIZE,
+  );
+
   const handleSort = (col: SpeedSortColumn) => {
     if (sortCol === col) {
       setSortDir((prev) => (prev === "ascending" ? "descending" : "ascending"));
@@ -276,43 +297,51 @@ export function RadarSpeedView({
   const curveVisual = resolveRadarSeriesVisual(curveModelIndex);
 
   const curveChart = useMemo(() => {
-    const points = curveQuery.snapshot?.data.points ?? [];
-    if (points.length === 0 || !activeCurveModel) {
-      return { data: [] as RadarLineDataPoint[], stats: null };
+    const rawPoints = curveQuery.snapshot?.data.points ?? [];
+    if (rawPoints.length === 0 || !activeCurveModel) {
+      return {
+        data: [] as RadarLineDataPoint[],
+        xTicks: [] as string[],
+        stats: null,
+      };
     }
+    const { points, xTicks } = buildRecent24hCurveAxis(
+      rawPoints,
+      curveQuery.snapshot?.fetchedAt,
+    );
     const validVals: number[] = [];
-    const data: RadarLineDataPoint[] = points.map((pt, idx) => {
+    const data: RadarLineDataPoint[] = points.map((pt) => {
       if (pt.tok_s != null && Number.isFinite(pt.tok_s)) {
         validVals.push(pt.tok_s);
       }
       return {
-        xKey: `${pt.at}-${idx}`,
-        label: formatBeijingHourMinute(pt.at),
-        tooltipHeading: `北京时间 ${formatBeijingStamp(pt.at)}`,
+        xKey: pt.xKey,
+        label: pt.label,
+        tooltipHeading: pt.tooltipHeading,
         values: {
           [activeCurveModel]: pt.tok_s,
         },
       };
     });
     if (validVals.length === 0) {
-      return { data, stats: null };
+      return { data, xTicks, stats: null };
     }
     const min = Math.min(...validVals);
     const max = Math.max(...validVals);
     const avg = validVals.reduce((s, v) => s + v, 0) / validVals.length;
     const latest = validVals[validVals.length - 1];
+    const bucketSec = curveQuery.snapshot?.data.bucket_seconds;
     return {
       data,
+      xTicks,
       stats: {
         min,
         max,
         avg,
         latest,
         validBuckets: validVals.length,
-        bucketMinutes: Math.max(
-          1,
-          Math.round((curveQuery.snapshot?.data.bucket_seconds ?? 300) / 60),
-        ),
+        bucketMinutes:
+          bucketSec != null ? Math.max(1, Math.round(bucketSec / 60)) : null,
       },
     };
   }, [curveQuery.snapshot, activeCurveModel]);
@@ -322,7 +351,7 @@ export function RadarSpeedView({
       <RadarCardShell
         titleId="radar-speed-initial-title"
         title="模型速度"
-        subtitle="各模型实时响应均速（含首字等待）、24 小时速度曲线与采样明细"
+        subtitle="各模型实时响应均速（速度含首字等待）、最近 24 小时曲线与采样明细"
         source="radar"
         loading={speedState.loading}
         hasData={false}
@@ -333,22 +362,24 @@ export function RadarSpeedView({
     );
   }
 
+  const sparkSec = speedState.snapshot?.data.spark_seconds;
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <SpeedMetricStrip
         compact={compact}
         items={allAllowedItems}
         windowMinutes={windowMinutes}
       />
 
-      {/* 1. 24 小时速度曲线（60 秒自动刷新） */}
+      {/* 1. 最近 24 小时速度曲线（60 秒自动刷新） */}
       <RadarCardShell
         titleId="radar-speed-curve-title"
         title="24 小时速度曲线"
         subtitle={
           activeCurveModel
-            ? `${activeCurveModel} 过去 24 小时实测生成速度波动（北京时间，含首字等待，每 60 秒自动刷新）`
-            : "选择下方模型查看过去 24 小时速度波动"
+            ? `${activeCurveModel} 最近 24 小时实测速度波动（北京时间，速度含首字等待，每 60 秒刷新）`
+            : "选择模型查看最近 24 小时实测速度波动（速度含首字等待）"
         }
         fetchedAt={curveQuery.snapshot?.fetchedAt}
         stale={curveQuery.snapshot?.stale}
@@ -357,21 +388,21 @@ export function RadarSpeedView({
         source="radar"
         footerNote={
           curveChart.stats
-            ? `每 ${curveChart.stats.bucketMinutes} 分钟一格 · 有效采样 ${curveChart.stats.validBuckets} 格`
+            ? `${curveChart.stats.bucketMinutes != null ? `每 ${curveChart.stats.bucketMinutes} 分钟一格 · ` : ""}最近 24h 有效采样 ${curveChart.stats.validBuckets} 格`
             : undefined
         }
         loading={curveQuery.loading}
         hasData={Boolean(curveQuery.snapshot) || allAllowedItems.length === 0}
         error={curveQuery.error}
         onRetry={() => void curveQuery.refetch()}
-        loadingHeightClass="h-[210px]"
+        loadingHeightClass="h-[190px]"
       >
         {allAllowedItems.length === 0 ? (
           <p className={usageTable.empty}>
             近 {windowMinutes} 分钟社区暂无你所在号池模型的测速数据。
           </p>
         ) : (
-          <div className="flex flex-col gap-3 p-4">
+          <div className="flex flex-col gap-2.5 px-4 py-3">
             <div
               role="group"
               aria-label="切换 24 小时曲线模型"
@@ -416,7 +447,7 @@ export function RadarSpeedView({
 
             {curveChart.stats && activeCurveModel ? (
               <>
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-control bg-subtle px-3 py-2 text-caption tabular-nums text-fg-2">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-control bg-subtle px-3 py-1.5 text-caption tabular-nums text-fg-2">
                   <span>
                     最新采样：
                     <strong className="font-semibold text-fg-1">
@@ -436,7 +467,6 @@ export function RadarSpeedView({
                       {curveChart.stats.max.toFixed(1)} tok/s
                     </strong>
                   </span>
-                  <span className="text-fg-3">速度均计入首字等待时间</span>
                 </div>
 
                 {curveChart.stats.validBuckets >= 2 ? (
@@ -451,24 +481,25 @@ export function RadarSpeedView({
                         strokeDasharray: curveVisual.strokeDasharray,
                       },
                     ]}
-                    height={196}
+                    height={164}
                     curveType="monotone"
                     showDots={false}
+                    xTicks={curveChart.xTicks}
                     formatYTick={(val) => `${Math.round(val)}`}
                     formatTooltipValue={(val) =>
                       `${val.toFixed(1)} tok/s（含首字等待）`
                     }
                   />
                 ) : (
-                  <p className="m-0 py-8 text-center text-caption text-fg-3">
-                    该模型过去 24 小时仅 {curveChart.stats.validBuckets}{" "}
+                  <p className="m-0 py-6 text-center text-caption text-fg-3">
+                    该模型最近 24 小时仅 {curveChart.stats.validBuckets}{" "}
                     个有效采样点，暂不足以绘制连续趋势曲线。
                   </p>
                 )}
               </>
             ) : (
-              <p className="m-0 py-8 text-center text-caption text-fg-3">
-                该模型过去 24 小时暂无有效速度采样点。
+              <p className="m-0 py-6 text-center text-caption text-fg-3">
+                该模型最近 24 小时暂无有效速度采样点。
               </p>
             )}
           </div>
@@ -479,18 +510,32 @@ export function RadarSpeedView({
       <RadarCardShell
         titleId="radar-speed-table-title"
         title={`各模型实时速度明细（近 ${windowMinutes} 分钟）`}
-        subtitle="社区客户端实测流式响应均速（每 30 秒刷新，均含首字等待；样本偏少的模型已单独标注）"
+        subtitle="社区实测流式响应速度（速度均含首字等待耗时，每 30 秒刷新；样本偏少的模型已单独标注）"
         headerActions={
-          allAllowedItems.length > 0 ? (
-            <SearchField
-              value={search}
-              onValueChange={setSearch}
-              placeholder="搜索模型…"
-              clearLabel="清除模型搜索"
-              aria-label="搜索模型"
-              containerClassName="w-44"
-            />
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {filteredSortedItems.length > DEFAULT_SPEED_PAGE_SIZE && (
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                onClick={() => setExpandedAll((prev) => !prev)}
+              >
+                {expandedAll
+                  ? `分页显示（每页 ${DEFAULT_SPEED_PAGE_SIZE} 款）`
+                  : `展开全部 (${filteredSortedItems.length})`}
+              </Button>
+            )}
+            {allAllowedItems.length > 0 && (
+              <SearchField
+                value={search}
+                onValueChange={setSearch}
+                placeholder="搜索模型…"
+                clearLabel="清除模型搜索"
+                aria-label="搜索模型"
+                containerClassName="w-40"
+              />
+            )}
+          </div>
         }
         fetchedAt={speedState.snapshot?.fetchedAt}
         stale={speedState.snapshot?.stale}
@@ -498,9 +543,7 @@ export function RadarSpeedView({
         suppressIfRelativeEquals={sharedRelativeUpdate}
         source="radar"
         footerNote={
-          speedState.snapshot
-            ? `迷你走势每 ${speedState.snapshot.data.spark_seconds} 秒一格`
-            : undefined
+          sparkSec != null ? `迷你走势每 ${sparkSec} 秒一格` : undefined
         }
       >
         {filteredSortedItems.length === 0 ? (
@@ -510,239 +553,253 @@ export function RadarSpeedView({
               : `最近 ${windowMinutes} 分钟暂无你所在号池模型的测速记录。`}
           </p>
         ) : (
-          <div
-            ref={scrollerRef}
-            role="region"
-            aria-label="各模型实时速度滚动表格"
-            tabIndex={0}
-            className={usageTable.scroller}
-          >
-            <table
-              className={cn(usageTable.table, "min-w-[680px]")}
-              aria-label="各模型实时速度完整明细表"
+          <>
+            <div
+              ref={scrollerRef}
+              role="region"
+              aria-label="各模型实时速度滚动表格"
+              tabIndex={0}
+              className={usageTable.scroller}
             >
-              <thead>
-                <tr className={usageTable.headRow}>
-                  <th
-                    scope="col"
-                    aria-sort={sortCol === "model" ? sortDir : undefined}
-                    className={cn(
-                      usageTable.th,
-                      stickyCol.start,
-                      "left-0",
-                      stickyCol.head,
-                      scrolled && stickyCol.startEdge,
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSort("model")}
-                      className={SORT_BTN_CLASS}
+              <table
+                className={cn(usageTable.table, "min-w-[640px]")}
+                aria-label="各模型实时速度完整明细表"
+              >
+                <thead>
+                  <tr className={usageTable.headRow}>
+                    <th
+                      scope="col"
+                      aria-sort={sortCol === "model" ? sortDir : undefined}
+                      className={cn(
+                        usageTable.th,
+                        stickyCol.start,
+                        "left-0",
+                        stickyCol.head,
+                        scrolled && stickyCol.startEdge,
+                      )}
                     >
-                      模型
-                      {sortCol === "model" &&
-                        (sortDir === "ascending" ? (
-                          <ArrowUp
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ) : (
-                          <ArrowDown
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ))}
-                    </button>
-                  </th>
-                  <th
-                    scope="col"
-                    aria-sort={sortCol === "tok_s" ? sortDir : undefined}
-                    className={usageTable.th}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSort("tok_s")}
-                      className={SORT_BTN_CLASS}
-                    >
-                      实时均速（含首字等待）
-                      {sortCol === "tok_s" &&
-                        (sortDir === "ascending" ? (
-                          <ArrowUp
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ) : (
-                          <ArrowDown
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ))}
-                    </button>
-                  </th>
-                  <th scope="col" className={usageTable.th}>
-                    近 {windowMinutes} 分钟走势
-                  </th>
-                  <th
-                    scope="col"
-                    aria-sort={sortCol === "requests" ? sortDir : undefined}
-                    className={usageTable.th}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSort("requests")}
-                      className={SORT_BTN_CLASS}
-                    >
-                      请求数与客户端构成
-                      {sortCol === "requests" &&
-                        (sortDir === "ascending" ? (
-                          <ArrowUp
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ) : (
-                          <ArrowDown
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ))}
-                    </button>
-                  </th>
-                  <th
-                    scope="col"
-                    aria-sort={sortCol === "devices" ? sortDir : undefined}
-                    className={usageTable.th}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSort("devices")}
-                      className={SORT_BTN_CLASS}
-                    >
-                      上报设备
-                      {sortCol === "devices" &&
-                        (sortDir === "ascending" ? (
-                          <ArrowUp
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ) : (
-                          <ArrowDown
-                            aria-hidden="true"
-                            className="h-3 w-3 shrink-0"
-                          />
-                        ))}
-                    </button>
-                  </th>
-                  <th scope="col" className={cn(usageTable.th, "text-end")}>
-                    24h 曲线
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredSortedItems.map((item) => {
-                  const isSelected = item.model === activeCurveModel;
-                  const barPct =
-                    item.tok_s != null
-                      ? Math.max(
-                          4,
-                          Math.min(100, (item.tok_s / maxSpeed) * 100),
-                        )
-                      : 0;
-                  return (
-                    <tr
-                      key={item.model}
-                      className={cn(usageTable.row, ROW_WITH_TH_BORDER)}
-                    >
-                      <th
-                        scope="row"
-                        className={cn(
-                          usageTable.td,
-                          "text-start font-medium text-fg-1",
-                          stickyCol.start,
-                          "left-0",
-                          stickyCol.body,
-                          scrolled && stickyCol.startEdge,
-                        )}
+                      <button
+                        type="button"
+                        onClick={() => handleSort("model")}
+                        className={SORT_BTN_CLASS}
                       >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <code className="font-mono text-caption font-medium text-fg-1">
-                            {item.model}
-                          </code>
-                          {item.low_sample && (
-                            <CardChipBadge
-                              chip={{
-                                key: "low-sample",
-                                label: "样本少",
-                                tone: "outline",
-                              }}
+                        模型
+                        {sortCol === "model" &&
+                          (sortDir === "ascending" ? (
+                            <ArrowUp
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
                             />
+                          ) : (
+                            <ArrowDown
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ))}
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      aria-sort={sortCol === "tok_s" ? sortDir : undefined}
+                      className={usageTable.th}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort("tok_s")}
+                        className={SORT_BTN_CLASS}
+                      >
+                        实时均速
+                        {sortCol === "tok_s" &&
+                          (sortDir === "ascending" ? (
+                            <ArrowUp
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ) : (
+                            <ArrowDown
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ))}
+                      </button>
+                    </th>
+                    <th scope="col" className={usageTable.th}>
+                      近 {windowMinutes} 分钟走势
+                    </th>
+                    <th
+                      scope="col"
+                      aria-sort={sortCol === "requests" ? sortDir : undefined}
+                      className={usageTable.th}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort("requests")}
+                        className={SORT_BTN_CLASS}
+                      >
+                        请求数与客户端
+                        {sortCol === "requests" &&
+                          (sortDir === "ascending" ? (
+                            <ArrowUp
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ) : (
+                            <ArrowDown
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ))}
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      aria-sort={sortCol === "devices" ? sortDir : undefined}
+                      className={usageTable.th}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort("devices")}
+                        className={SORT_BTN_CLASS}
+                      >
+                        上报设备
+                        {sortCol === "devices" &&
+                          (sortDir === "ascending" ? (
+                            <ArrowUp
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ) : (
+                            <ArrowDown
+                              aria-hidden="true"
+                              className="h-3 w-3 shrink-0"
+                            />
+                          ))}
+                      </button>
+                    </th>
+                    <th scope="col" className={cn(usageTable.th, "text-end")}>
+                      24h 曲线
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagination.pageRows.map((item) => {
+                    const isSelected = item.model === activeCurveModel;
+                    const barPct =
+                      item.tok_s != null
+                        ? Math.max(
+                            4,
+                            Math.min(100, (item.tok_s / maxSpeed) * 100),
+                          )
+                        : 0;
+                    return (
+                      <tr
+                        key={item.model}
+                        className={cn(usageTable.row, ROW_WITH_TH_BORDER)}
+                      >
+                        <th
+                          scope="row"
+                          className={cn(
+                            usageTable.td,
+                            "text-start font-medium text-fg-1",
+                            stickyCol.start,
+                            "left-0",
+                            stickyCol.body,
+                            scrolled && stickyCol.startEdge,
                           )}
-                        </div>
-                      </th>
-                      <td className={usageTable.td}>
-                        {item.tok_s != null ? (
-                          <div className="flex min-w-[140px] flex-col gap-1">
-                            <div className="flex items-baseline gap-1.5">
-                              <strong className="font-semibold text-fg-1">
-                                {item.tok_s.toFixed(1)}
-                              </strong>
-                              <span className="text-badge text-fg-3">
-                                tok/s
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <code className="font-mono text-caption font-medium text-fg-1">
+                              {item.model}
+                            </code>
+                            {item.low_sample && (
+                              <CardChipBadge
+                                chip={{
+                                  key: "low-sample",
+                                  label: "样本少",
+                                  tone: "outline",
+                                }}
+                              />
+                            )}
+                          </div>
+                        </th>
+                        <td className={usageTable.td}>
+                          {item.tok_s != null ? (
+                            <div className="flex min-w-[124px] flex-col gap-1">
+                              <div className="flex items-baseline gap-1.5">
+                                <strong className="font-semibold text-fg-1">
+                                  {item.tok_s.toFixed(1)}
+                                </strong>
+                                <span className="text-badge text-fg-3">
+                                  tok/s
+                                </span>
+                              </div>
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-24 overflow-hidden rounded-full bg-subtle"
+                              >
+                                <span
+                                  className="block h-full rounded-full bg-chart-usage"
+                                  style={{ width: `${barPct.toFixed(1)}%` }}
+                                />
                               </span>
                             </div>
-                            <span
-                              aria-hidden="true"
-                              className="h-1.5 w-28 overflow-hidden rounded-full bg-subtle"
-                            >
-                              <span
-                                className="block h-full rounded-full bg-chart-usage"
-                                style={{ width: `${barPct.toFixed(1)}%` }}
-                              />
+                          ) : (
+                            <span className="text-fg-3">—</span>
+                          )}
+                        </td>
+                        <td className={usageTable.td}>
+                          <RadarSparkline
+                            values={item.spark ?? []}
+                            width={80}
+                          />
+                        </td>
+                        <td className={usageTable.td}>
+                          <div className="flex flex-col">
+                            <span className="font-medium text-fg-1">
+                              {item.requests.toLocaleString("zh-CN")} 次
+                            </span>
+                            <span className="text-caption text-fg-3">
+                              {formatSourcesCaption(item)}
                             </span>
                           </div>
-                        ) : (
-                          <span className="text-fg-3">暂无均速</span>
-                        )}
-                      </td>
-                      <td className={usageTable.td}>
-                        <RadarSparkline values={item.spark ?? []} width={84} />
-                      </td>
-                      <td className={usageTable.td}>
-                        <div className="flex flex-col">
-                          <span className="font-medium text-fg-1">
-                            {item.requests.toLocaleString("zh-CN")} 次
-                          </span>
-                          <span className="text-caption text-fg-3">
-                            {formatSourcesCaption(item)}
-                          </span>
-                        </div>
-                      </td>
-                      <td className={cn(usageTable.td, "text-fg-2")}>
-                        {item.devices.toLocaleString("zh-CN")} 台
-                      </td>
-                      <td className={cn(usageTable.td, "text-end")}>
-                        <Button
-                          type="button"
-                          variant="neutral"
-                          size="compact"
-                          aria-pressed={isSelected}
-                          onClick={() => setSelectedModel(item.model)}
-                        >
-                          <Activity
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5"
-                          />
-                          {isSelected ? "当前曲线" : "查看曲线"}
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className={cn(usageTable.td, "text-fg-2")}>
+                          {item.devices.toLocaleString("zh-CN")} 台
+                        </td>
+                        <td className={cn(usageTable.td, "text-end")}>
+                          <Button
+                            type="button"
+                            variant="neutral"
+                            size="compact"
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedModel(item.model)}
+                          >
+                            <Activity
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5"
+                            />
+                            {isSelected ? "当前曲线" : "查看曲线"}
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {!expandedAll && (
+              <TablePagination
+                page={pagination.page}
+                totalPages={pagination.totalPages}
+                total={pagination.total}
+                onPageChange={pagination.setPage}
+              />
+            )}
+          </>
         )}
 
-        <details className="border-t border-border px-4 py-2.5 text-caption text-fg-3">
+        <details className="border-t border-border px-4 py-2 text-caption text-fg-3">
           <summary className="cursor-pointer select-none font-medium text-fg-2 hover:text-fg-1">
             首字等待与「样本少」标记说明
           </summary>

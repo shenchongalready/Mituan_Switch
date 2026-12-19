@@ -176,11 +176,12 @@ export function RadarLineChart({
         <XAxis
           dataKey="xKey"
           ticks={xTicks}
+          interval={xTicks ? 0 : "preserveEnd"}
           axisLine={false}
           tickLine={false}
           tick={AXIS_TICK}
           tickMargin={6}
-          minTickGap={16}
+          minTickGap={xTicks ? 0 : 16}
           tickFormatter={(val) => labelByKey.get(String(val)) ?? ""}
           allowDuplicatedCategory={false}
         />

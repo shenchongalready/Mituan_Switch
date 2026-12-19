@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, Copy, Star } from "lucide-react";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
 import {
+  TablePagination,
+  useClientPagination,
+} from "@/components/usage/TablePagination";
+import {
   stickyCol,
   usageTable,
   useScrolledFromStart,
@@ -84,7 +88,7 @@ function useMeasuredWidth(fallback = 720, minWidth = 320) {
 
 function buildRoundStatus(data: RadarIqData): {
   label: string;
-  tone: "success" | "warning";
+  tone: "success" | "warning" | "outline";
 } {
   const { round } = data;
   if (round.state === "published") {
@@ -93,15 +97,21 @@ function buildRoundStatus(data: RadarIqData): {
       tone: "success",
     };
   }
-  if (round.current_id && round.current_id !== round.id) {
+  if (round.state === "running" || round.state === "in_progress") {
+    if (round.current_id && round.current_id !== round.id) {
+      return {
+        label: `新一轮正在跑题（已判 ${round.graded} / ${round.total}），下方为上一轮成绩`,
+        tone: "warning",
+      };
+    }
     return {
-      label: `新一轮正在跑题（已判 ${round.graded} / ${round.total}），下方为上一轮已发布成绩`,
+      label: `新一轮正在跑题 · 已判 ${round.graded} / ${round.total}`,
       tone: "warning",
     };
   }
   return {
-    label: `新一轮正在跑题 · 已判 ${round.graded} / ${round.total}`,
-    tone: "warning",
+    label: `轮次状态：${round.state}`,
+    tone: "outline",
   };
 }
 
@@ -295,7 +305,7 @@ function IqTrendPanel({
             ariaLabel="各模型近 15 天最高分趋势"
             data={chartData}
             series={visibleSeries}
-            height={184}
+            height={164}
             curveType="linear"
             showDots
             xTicks={xTicks}
@@ -324,6 +334,7 @@ function IqParetoPanel({
   const [tableScope, setTableScope] = useState<"highlights" | "all">(
     rows.length > 10 ? "highlights" : "all",
   );
+  const [tableExpanded, setTableExpanded] = useState(false);
   const [hoveredRow, setHoveredRow] = useState<RadarIqRow | null>(null);
   const [sort, setSort] = useState<{
     key: ParetoSortKey;
@@ -334,7 +345,7 @@ function IqParetoPanel({
 
   const box = useMeasuredWidth(720, 320);
   const W = box.width;
-  const HEIGHT = 196;
+  const HEIGHT = 172;
   const PAD = { left: 36, right: 18, top: 14, bottom: 38 };
 
   const frontier = useMemo(
@@ -434,6 +445,15 @@ function IqParetoPanel({
     });
   }, [scopedRows, sort]);
 
+  const paretoPageSize = 6;
+  const paretoPagination = useClientPagination(
+    sortedRows,
+    `${axis}|${tableScope}|${sort.key}|${sort.dir}`,
+    tableExpanded
+      ? Math.max(paretoPageSize, sortedRows.length)
+      : paretoPageSize,
+  );
+
   const renderSortTh = (
     key: ParetoSortKey,
     label: string,
@@ -474,6 +494,18 @@ function IqParetoPanel({
       subtitle="越靠左上性价比越高。综合成本 = 每题费用 × (每题分钟 ÷ 10)²；费用按公开标准 API 价格估算，非米团实际扣费"
       headerActions={
         <>
+          {sortedRows.length > paretoPageSize && (
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              onClick={() => setTableExpanded((prev) => !prev)}
+            >
+              {tableExpanded
+                ? `分页显示（每页 ${paretoPageSize} 条）`
+                : `展开全部 (${sortedRows.length})`}
+            </Button>
+          )}
           {rows.length > 10 && (
             <SegmentedControl<"highlights" | "all">
               size="sm"
@@ -511,7 +543,7 @@ function IqParetoPanel({
             viewBox={`0 0 ${W} ${HEIGHT}`}
             role="img"
             aria-label={`总分对比${axisLabels[axis]}散点图`}
-            className="h-[196px] w-full overflow-visible"
+            className="h-[172px] w-full overflow-visible"
           >
             {yTicks.map((tick) => (
               <g key={tick}>
@@ -687,7 +719,7 @@ function IqParetoPanel({
             </tr>
           </thead>
           <tbody>
-            {sortedRows.map((row) => {
+            {paretoPagination.pageRows.map((row) => {
               const each = computePerTask(row);
               const onFrontier = frontierSet.has(row);
               const colorIdx = Math.max(0, models.indexOf(row.model));
@@ -770,6 +802,14 @@ function IqParetoPanel({
           </tbody>
         </table>
       </div>
+      {!tableExpanded && (
+        <TablePagination
+          page={paretoPagination.page}
+          totalPages={paretoPagination.totalPages}
+          total={paretoPagination.total}
+          onPageChange={paretoPagination.setPage}
+        />
+      )}
     </RadarCardShell>
   );
 }
@@ -788,6 +828,7 @@ export function RadarIqView({
     model: string;
     effort: string;
   } | null>(null);
+  const [matrixExpanded, setMatrixExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [matrixScrollerRef, matrixScrolled] =
     useScrolledFromStart<HTMLDivElement>();
@@ -867,8 +908,14 @@ export function RadarIqView({
     }
   };
 
+  const DEFAULT_MATRIX_MODELS = 6;
+  const visibleMatrixModels =
+    matrixExpanded || orderedModels.length <= DEFAULT_MATRIX_MODELS
+      ? orderedModels
+      : orderedModels.slice(0, DEFAULT_MATRIX_MODELS);
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <RadarCardShell
         titleId="radar-iq-matrix-title"
         title="评分矩阵（模型 × 推理强度）"
@@ -888,16 +935,30 @@ export function RadarIqView({
           </span>
         }
         headerActions={
-          <SegmentedControl<IqMetric>
-            size="sm"
-            aria-label="切换评分题目"
-            value={metric}
-            onValueChange={setMetric}
-            items={IQ_METRICS.map((m) => ({
-              value: m.value,
-              label: m.label,
-            }))}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {orderedModels.length > DEFAULT_MATRIX_MODELS && (
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                onClick={() => setMatrixExpanded((prev) => !prev)}
+              >
+                {matrixExpanded
+                  ? `收起至前 ${DEFAULT_MATRIX_MODELS} 款`
+                  : `展开全部 (${orderedModels.length} 款)`}
+              </Button>
+            )}
+            <SegmentedControl<IqMetric>
+              size="sm"
+              aria-label="切换评分题目"
+              value={metric}
+              onValueChange={setMetric}
+              items={IQ_METRICS.map((m) => ({
+                value: m.value,
+                label: m.label,
+              }))}
+            />
+          </div>
         }
         fetchedAt={iqState.snapshot?.fetchedAt}
         stale={iqState.snapshot?.stale}
@@ -942,19 +1003,19 @@ export function RadarIqView({
               </tr>
             </thead>
             <tbody>
-              {orderedModels.map((model, rowIdx) => {
+              {visibleMatrixModels.map((model, rowIdx) => {
                 const bestForModel = pickBestEffortRow(
                   filteredRows,
                   model,
                   metric,
                 );
-                const isLastRow = rowIdx === orderedModels.length - 1;
+                const isLastRow = rowIdx === visibleMatrixModels.length - 1;
                 return (
                   <tr key={model}>
                     <th
                       scope="row"
                       className={cn(
-                        "sticky left-0 z-10 bg-surface py-1.5 pe-3 ps-4 text-start align-middle whitespace-nowrap",
+                        "sticky left-0 z-10 bg-surface py-1 pe-3 ps-4 text-start align-middle whitespace-nowrap",
                         !isLastRow && "border-b border-border",
                         matrixScrolled && stickyCol.startEdge,
                       )}
@@ -973,11 +1034,11 @@ export function RadarIqView({
                           <td
                             key={effort}
                             className={cn(
-                              "px-1 py-1.5 last:pe-4",
+                              "px-1 py-1 last:pe-4",
                               !isLastRow && "border-b border-border",
                             )}
                           >
-                            <span className="flex h-9 items-center justify-center rounded-control bg-subtle/75 text-caption text-fg-3">
+                            <span className="flex h-8 items-center justify-center rounded-control bg-subtle text-caption text-fg-3">
                               —
                             </span>
                           </td>
@@ -1005,7 +1066,7 @@ export function RadarIqView({
                         <td
                           key={effort}
                           className={cn(
-                            "px-1 py-1.5 last:pe-4",
+                            "px-1 py-1 last:pe-4",
                             !isLastRow && "border-b border-border",
                           )}
                         >
@@ -1016,7 +1077,7 @@ export function RadarIqView({
                             onClick={() => setChosenCell({ model, effort })}
                             style={cellBg}
                             className={cn(
-                              "relative flex h-9 w-full cursor-pointer items-center justify-center rounded-control border text-body font-semibold transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              "relative flex h-8 w-full cursor-pointer items-center justify-center rounded-control border text-body font-semibold transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                               metric === "candy"
                                 ? row.candy
                                   ? "border-border bg-success-soft text-success-text"

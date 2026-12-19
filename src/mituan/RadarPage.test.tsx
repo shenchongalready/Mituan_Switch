@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoSetupResultView } from "./AutoSetupResultView";
 import {
+  buildRecent24hCurveAxis,
   computeBeijingHourlyDistribution,
   formatBeijingHourMinute,
   parseRadarCurve,
@@ -461,15 +462,19 @@ describe("RadarPage", () => {
     expect(screen.queryByText(/gpt-6-luna/)).not.toBeInTheDocument();
     expect(screen.queryByText(/claude-opus-5-5/)).not.toBeInTheDocument();
 
-    // 顶部精简重置预告：北京时间 24 小时制、倒计时、概率区间、机器翻译与源站链接
+    // 顶部精简重置预告：有承诺时最醒目显示承诺概率下限，历史间隔估算降为次要信息，绝不互相矛盾
     const resetStrip = screen.getByRole("region", { name: "重置预告速览" });
     expect(resetStrip).toHaveTextContent(
       "Tibo 承诺重置 · 北京时间 12 月 20 日 08:00 前",
     );
     expect(resetStrip).toHaveTextContent("还有 16 小时 45 分");
     expect(resetStrip).toHaveTextContent(
-      "未来 24 小时重置概率 12%（区间 5%–26%）",
+      "按这次承诺，截止时间前重置的概率不低于 93%",
     );
+    expect(resetStrip).toHaveTextContent(
+      "只按历史间隔估算，不考虑这次预告：24 小时 12%，48 小时 23%",
+    );
+    expect(resetStrip).not.toHaveTextContent("未来 24 小时重置概率 12%");
     expect(resetStrip).toHaveTextContent(
       "已经等了 7.1 天，近期大约每 9.1 天重置一次",
     );
@@ -989,7 +994,9 @@ describe("RadarPage", () => {
     expect(speedTableRegion).not.toHaveTextContent("claude-opus-5-5");
     expect(speedTableRegion).toHaveTextContent("样本少");
     expect(speedTableRegion).toHaveTextContent("Codex 476 · 其他 45");
-    expect(container).toHaveTextContent("计入总耗时");
+    expect(container).toHaveTextContent("中位实时均速");
+    expect(container).toHaveTextContent("36.2");
+    expect(container).toHaveTextContent("速度均含首字等待耗时");
 
     // 表格左侧固定列为 sticky + 不透明实心背景
     const table = within(speedTableRegion).getByRole("table");
@@ -1088,7 +1095,19 @@ describe("RadarPage", () => {
     expect(screen.getByLabelText("2026 年 12 月")).toBeInTheDocument();
     expect(screen.queryByLabelText("2026 年 8 月")).not.toBeInTheDocument();
 
-    // 等待情况与米团额度说明口径
+    // 等待情况、日历图例与米团额度说明口径
+    expect(container).toHaveTextContent(
+      "按这次承诺，截止时间前重置的概率不低于 93%",
+    );
+    expect(container).toHaveTextContent(
+      "只按历史间隔估算，不考虑这次预告：24 小时 12%（区间 5%–26%），48 小时 23%（区间 12%–38%）",
+    );
+    expect(container).toHaveTextContent("7.1 天前");
+    expect(container).toHaveTextContent("9 月 29 日以来的平均间隔");
+    expect(container).not.toHaveTextContent("统计窗口平均周期");
+    expect(container).not.toHaveTextContent("略偏短或持平");
+    expect(container).toHaveTextContent("全局重置 15 次、备用重置 6 次");
+    expect(container).toHaveTextContent("高亮的是发生重置的日期");
     expect(container).toHaveTextContent("最近 4 次间隔的中位数是 7.4 天");
     expect(container).not.toHaveTextContent("和历史相比");
     expect(container).not.toHaveTextContent("历史共");
@@ -1101,7 +1120,7 @@ describe("RadarPage", () => {
 
     unmount();
 
-    // 2) 样本 >= 10 次：绘制北京时间 24 小时分布图
+    // 2) 没有承诺且样本 >= 10 次：以 24h / 48h 概率卡片为主（数字不重复出现），绘制北京时间 24 小时分布图
     const twentyOneTimes = Array.from(
       { length: 21 },
       (_, idx) => 1790707994 + idx * 310_000,
@@ -1111,6 +1130,10 @@ describe("RadarPage", () => {
         reset: {
           data: {
             ...SAMPLE_RESET,
+            probabilities: {
+              ...SAMPLE_RESET.probabilities,
+              commitment_floor_percent: null,
+            },
             history: {
               coverage_start: 1790707994,
               times: twentyOneTimes,
@@ -1129,6 +1152,201 @@ describe("RadarPage", () => {
         name: "按北京时间分小时重置次数分布，样本 21 次",
       }),
     ).toBeInTheDocument();
+    const probRegion = screen.getByRole("region", { name: "重置概率" });
+    expect(within(probRegion).getAllByText("12%")).toHaveLength(1);
+    expect(within(probRegion).getAllByText("23%")).toHaveLength(1);
+    expect(probRegion).not.toHaveTextContent("按这次承诺");
+  });
+
+  it("速度曲线只保留最近 24 小时数据点，跨北京时间自然日时在换日刻度标出日期", () => {
+    // 2026-12-20 00:00:00 北京时间 = 2026-12-19 16:00:00 UTC = 1797696000
+    const midnightBeijing = 1797696000;
+    const rawPoints = [
+      { at: midnightBeijing - 90_000, tok_s: 99.9 }, // 超过 24 小时前的旧点，应丢弃
+      { at: midnightBeijing - 7200, tok_s: 42.0 }, // 12/19 22:00
+      { at: midnightBeijing - 3600, tok_s: 43.0 }, // 12/19 23:00
+      { at: midnightBeijing + 600, tok_s: 45.5 }, // 12/20 00:10（跨日点）
+      { at: midnightBeijing + 7200, tok_s: 46.2 }, // 12/20 02:00
+    ];
+    const axis = buildRecent24hCurveAxis(rawPoints, midnightBeijing + 7200);
+    expect(axis.points).toHaveLength(4);
+    expect(axis.points.some((p) => p.tok_s === 99.9)).toBe(false);
+    const dayChangePt = axis.points.find((p) => p.isDayChange);
+    expect(dayChangePt?.label).toBe("12/20 00:10");
+    expect(axis.xTicks).toContain(dayChangePt?.xKey);
+  });
+
+  it("iq 板块缺关键字段或类型不符：单条坏记录丢弃、缺轮次状态时整个板块按取不到处理，不伪造 0 或已发布", async () => {
+    // 1) 单行缺 total 分数或传字符串分数时，丢弃坏行而不补 0
+    const partialIq = parseRadarIq({
+      ...SAMPLE_IQ,
+      rows: [
+        SAMPLE_IQ.rows[1],
+        { ...SAMPLE_IQ.rows[0], total: undefined },
+        { ...SAMPLE_IQ.rows[2], total: "130.5" },
+      ],
+    });
+    expect(partialIq?.rows).toHaveLength(1);
+    expect(partialIq?.rows[0].total).toBe(137.2);
+
+    // 2) 缺 round.state 时整个板块判为不合格，页面显示取不到，绝不显示"已发布"
+    const { state: _omitted, ...roundWithoutState } = SAMPLE_IQ.round;
+    expect(parseRadarIq({ ...SAMPLE_IQ, round: roundWithoutState })).toBeNull();
+
+    setupRadarMock({
+      sections: {
+        iq: { data: { ...SAMPLE_IQ, round: roundWithoutState } },
+      },
+    });
+    const { container } = renderRadar(<RadarPage initialTab="iq" />);
+    expect(
+      await screen.findByText("模型智商评测暂时取不到"),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toContain("已发布");
+  });
+
+  it("speed 板块缺关键字段或类型不符：坏记录丢弃、全坏时按取不到处理，tok_s 为 null 显示 — 而不补 0", async () => {
+    const partialSpeed = parseRadarSpeed({
+      ...SAMPLE_SPEED,
+      items: [
+        { ...SAMPLE_SPEED.items[0], tok_s: null },
+        { ...SAMPLE_SPEED.items[1], requests: "236" }, // 非数字类型，丢弃
+        { model: "", requests: 10, devices: 2, low_sample: false, tok_s: 20 }, // 空模型名，丢弃
+      ],
+    });
+    expect(partialSpeed?.items).toHaveLength(1);
+    expect(partialSpeed?.items[0].tok_s).toBeNull();
+
+    // 全部记录缺 requests 时整个板块显示取不到，不显示 0 次
+    setupRadarMock({
+      sections: {
+        speed: {
+          data: {
+            ...SAMPLE_SPEED,
+            items: [{ model: "gpt-6.2-sol", devices: 10, low_sample: false }],
+          },
+        },
+      },
+    });
+    renderRadar(<RadarPage initialTab="speed" />);
+    expect(
+      await screen.findByText("实时响应速度暂时取不到"),
+    ).toBeInTheDocument();
+  });
+
+  it("curve 板块缺关键字段或类型不符：丢弃坏点、缺 model 或全坏点时按取不到处理，bucket_seconds 为 null 不伪造 300 秒", async () => {
+    const noBucket = parseRadarCurve({
+      model: "gpt-6.2-sol",
+      bucket_seconds: null,
+      points: [
+        { at: 1795410000, tok_s: 42.1 },
+        { at: "1795410300", tok_s: 43.0 }, // 非数字时间戳，丢弃
+      ],
+    });
+    expect(noBucket?.bucket_seconds).toBeNull();
+    expect(noBucket?.points).toHaveLength(1);
+
+    expect(
+      parseRadarCurve({
+        bucket_seconds: 60,
+        points: [{ at: 1795410000, tok_s: 42.1 }],
+      }),
+    ).toBeNull();
+
+    setupRadarMock({
+      sections: {
+        curve: {
+          data: {
+            model: "",
+            points: [{ tok_s: 42.1 }],
+          },
+        },
+      },
+    });
+    renderRadar(<RadarPage initialTab="speed" />);
+    expect(
+      await screen.findByText("24 小时速度曲线暂时取不到"),
+    ).toBeInTheDocument();
+  });
+
+  it("effort 板块缺关键字段或类型不符：缺总请求数或模型请求数时按取不到处理，不伪造 0", async () => {
+    const { requests: _omitted, ...effortWithoutRequests } = SAMPLE_EFFORT;
+    expect(parseRadarEffort(effortWithoutRequests)).toBeNull();
+
+    const partialEffort = parseRadarEffort({
+      ...SAMPLE_EFFORT,
+      models: [
+        SAMPLE_EFFORT.models[0],
+        { model: "gpt-6-luna", low_sample: false, tok_s: 50, efforts: [] }, // 缺 requests，丢弃
+      ],
+    });
+    expect(partialEffort?.models).toHaveLength(1);
+
+    setupRadarMock({
+      sections: {
+        effort: { data: effortWithoutRequests },
+      },
+    });
+    renderRadar(<RadarPage initialTab="effort" />);
+    expect(
+      await screen.findByText("推理档位分布暂时取不到"),
+    ).toBeInTheDocument();
+  });
+
+  it("mode 板块缺关键字段或类型不符：缺 mode/available 丢弃，devices 为 null 显示 — 而不补 0", async () => {
+    const partialMode = parseRadarMode({
+      ...SAMPLE_MODE,
+      rows: [
+        { ...SAMPLE_MODE.rows[0], devices: null },
+        { model: "gpt-6.2-sol", mode: "fast", tok_s: 47.3, ratio: 1.5 }, // 缺 available，丢弃
+      ],
+    });
+    expect(partialMode?.rows).toHaveLength(1);
+    expect(partialMode?.rows[0].devices).toBeNull();
+
+    setupRadarMock({
+      sections: {
+        mode: {
+          data: {
+            from: 1794808800,
+            to: 1795413600,
+            rows: [{ model: "gpt-6.2-sol", tok_s: "31.1" }],
+          },
+        },
+      },
+    });
+    renderRadar(<RadarPage initialTab="effort" />);
+    expect(
+      await screen.findByText("付费模式提速暂时取不到"),
+    ).toBeInTheDocument();
+  });
+
+  it("reset 板块缺关键字段或类型不符：缺概率或历史次数时不自动补 0，按取不到处理", async () => {
+    expect(
+      parseRadarReset({
+        ...SAMPLE_RESET,
+        probabilities: { rounded_48h: 23 },
+      }),
+    ).toBeNull();
+    expect(
+      parseRadarReset({
+        ...SAMPLE_RESET,
+        history: { coverage_start: 1790640000, times: [] }, // 缺 global / banked，不补 0
+      }),
+    ).toBeNull();
+
+    setupRadarMock({
+      sections: {
+        reset: {
+          data: {
+            ...SAMPLE_RESET,
+            updated_at: "1797665208", // 字符串而非数字，拒绝自动 coerce
+          },
+        },
+      },
+    });
+    renderRadar(<RadarPage initialTab="reset" />);
+    expect(await screen.findByText("重置预告暂时取不到")).toBeInTheDocument();
   });
 
   it("重置预告统计口径：近期样本对比、统计起点北京时间与少于 10 次不画小时分布图", () => {

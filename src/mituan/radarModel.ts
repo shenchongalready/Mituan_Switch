@@ -7,6 +7,7 @@ import {
   parseRadarReset,
   parseRadarSpeed,
   type RadarCurveData,
+  type RadarCurvePoint,
   type RadarEffortData,
   type RadarEffortModel,
   type RadarIqData,
@@ -27,6 +28,7 @@ export {
   parseRadarReset,
   parseRadarSpeed,
   type RadarCurveData,
+  type RadarCurvePoint,
   type RadarEffortData,
   type RadarEffortModel,
   type RadarIqData,
@@ -296,6 +298,8 @@ export interface ResetStripSummary {
   badgeTone: "warning" | "success" | "outline";
   headline: string;
   countdown: string | null;
+  commitmentFloorPercent: number | null;
+  commitmentText: string | null;
   probabilityText: string;
   waitingText: string | null;
   comparisonText: string | null;
@@ -316,9 +320,9 @@ export function summarizeResetForecast(
     alert?.window?.end_at != null && alert.window.end_at > 0
       ? alert.window.end_at
       : null;
-  const hasCommitment =
-    reset.probabilities.commitment_floor_percent != null &&
-    Number.isFinite(reset.probabilities.commitment_floor_percent);
+  const rawCommitment = reset.probabilities.commitment_floor_percent;
+  const hasCommitmentValue =
+    rawCommitment != null && Number.isFinite(rawCommitment);
 
   let statusKind: ResetAlertStatusKind = "none";
   let badgeLabel = "暂无预告";
@@ -337,7 +341,7 @@ export function summarizeResetForecast(
         statusKind = "active";
         badgeLabel = "预告进行中";
         badgeTone = "warning";
-        const verb = hasCommitment ? "Tibo 承诺重置" : "Tibo 预告重置";
+        const verb = hasCommitmentValue ? "Tibo 承诺重置" : "Tibo 预告重置";
         if (endAt != null) {
           headline = `${verb} · 北京时间 ${formatBeijingHumanTime(endAt)} 前`;
           countdown = formatCountdownText(endAt, nowSeconds);
@@ -372,11 +376,26 @@ export function summarizeResetForecast(
   const r24 = formatPercentRange(reset.probabilities.range_24h);
   const p48 = Math.round(reset.probabilities.rounded_48h);
   const r48 = formatPercentRange(reset.probabilities.range_48h);
-  const part24 = r24
-    ? `未来 24 小时重置概率 ${p24}%（区间 ${r24}）`
-    : `未来 24 小时重置概率 ${p24}%`;
-  const part48 = r48 ? `48 小时 ${p48}%（区间 ${r48}）` : `48 小时 ${p48}%`;
-  const probabilityText = `${part24}，${part48}`;
+
+  const commitmentFloorPercent =
+    hasCommitmentValue && statusKind === "active"
+      ? Math.round(rawCommitment!)
+      : null;
+  const commitmentText =
+    commitmentFloorPercent != null
+      ? `按这次承诺，截止时间前重置的概率不低于 ${commitmentFloorPercent}%`
+      : null;
+
+  let probabilityText: string;
+  if (commitmentText != null) {
+    probabilityText = `只按历史间隔估算，不考虑这次预告：24 小时 ${p24}%，48 小时 ${p48}%`;
+  } else {
+    const part24 = r24
+      ? `未来 24 小时重置概率 ${p24}%（区间 ${r24}）`
+      : `未来 24 小时重置概率 ${p24}%`;
+    const part48 = r48 ? `48 小时 ${p48}%（区间 ${r48}）` : `48 小时 ${p48}%`;
+    probabilityText = `${part24}，${part48}`;
+  }
 
   let waitingText: string | null = null;
   if (
@@ -442,6 +461,8 @@ export function summarizeResetForecast(
     badgeTone,
     headline,
     countdown,
+    commitmentFloorPercent,
+    commitmentText,
     probabilityText,
     waitingText,
     comparisonText,
@@ -494,6 +515,7 @@ export interface ResetWaitDetail {
   lastResetText: string | null;
   waitingDaysText: string | null;
   paceDaysText: string | null;
+  paceScopeText: string;
   verdictLabel: "偏长" | "偏短" | "接近中位数" | null;
   comparisonSentence: string | null;
   leadSentence: string;
@@ -501,6 +523,7 @@ export interface ResetWaitDetail {
 
 export function describeResetWaitDetail(
   reset: RadarResetData,
+  referenceNowSeconds?: number,
 ): ResetWaitDetail {
   const lastResetText =
     reset.last_reset_at != null && reset.last_reset_at > 0
@@ -514,6 +537,12 @@ export function describeResetWaitDetail(
     reset.pace_days != null && Number.isFinite(reset.pace_days)
       ? `约每 ${formatDays(reset.pace_days)} 天一次`
       : null;
+
+  const coverageStart = reset.history?.coverage_start;
+  const paceScopeText =
+    coverageStart != null && coverageStart > 0
+      ? `${formatBeijingMonthDayCn(coverageStart, referenceNowSeconds)}以来的平均间隔`
+      : "近期记录的平均间隔";
 
   const cmp = reset.wait_comparison;
   let verdictLabel: ResetWaitDetail["verdictLabel"] = null;
@@ -555,7 +584,7 @@ export function describeResetWaitDetail(
         : verdictLabel === "偏短"
           ? "，和最近几次相比当前等待偏短"
           : verdictLabel === "接近中位数"
-            ? "，和最近几次相比当前等待接近中位数（略偏短或持平）"
+            ? "，和最近几次相比当前等待接近中位数"
             : "";
     comparisonSentence = `最近 ${cmp.sample} 次间隔的中位数是 ${formatDays(cmp.median_days)} 天${extraClause}${verdictClause}。`;
   }
@@ -574,18 +603,16 @@ export function describeResetWaitDetail(
     lastResetText,
     waitingDaysText,
     paceDaysText,
+    paceScopeText,
     verdictLabel,
     comparisonSentence,
     leadSentence,
   };
 }
 
-export type ResetCalendarEventKind = "global" | "banked" | "unclassified";
-
 export interface ResetCalendarEvent {
   at: number;
   timeLabel: string;
-  kind: ResetCalendarEventKind;
 }
 
 export interface ResetCalendarDay {
@@ -609,7 +636,6 @@ export function buildBeijingResetCalendar(
   referenceEndSeconds?: number,
 ): {
   months: ResetCalendarMonth[];
-  hasPerEventKind: boolean;
   coverageStartDateKey: string | null;
 } {
   const startTs =
@@ -621,45 +647,18 @@ export function buildBeijingResetCalendar(
     ? `${startParts.year}-${startParts.month}-${startParts.day}`
     : null;
 
-  const bankedSet = new Set<number>(history.banked_times ?? []);
-  const hasExplicitEvents =
-    Array.isArray(history.events) && history.events.length > 0;
-  const hasBankedList = Array.isArray(history.banked_times);
-  const hasPerEventKind = hasExplicitEvents || hasBankedList;
-
-  const rawEvents: { at: number; kind: ResetCalendarEventKind }[] =
-    hasExplicitEvents
-      ? history.events!.map((ev) => ({
-          at: ev.at,
-          kind:
-            ev.kind === "banked"
-              ? "banked"
-              : ev.kind === "global"
-                ? "global"
-                : "unclassified",
-        }))
-      : history.times.map((at) => ({
-          at,
-          kind: hasBankedList
-            ? bankedSet.has(at)
-              ? "banked"
-              : "global"
-            : "unclassified",
-        }));
-
   const eventsByDate = new Map<string, ResetCalendarEvent[]>();
   const validTimestamps: number[] = [];
-  for (const item of rawEvents) {
-    if (startTs != null && item.at < startTs) continue;
-    const parts = getBeijingParts(item.at);
+  for (const at of history.times) {
+    if (startTs != null && at < startTs) continue;
+    const parts = getBeijingParts(at);
     if (!parts) continue;
-    validTimestamps.push(item.at);
+    validTimestamps.push(at);
     const dateKey = `${parts.year}-${parts.month}-${parts.day}`;
     const list = eventsByDate.get(dateKey) ?? [];
     list.push({
-      at: item.at,
+      at,
       timeLabel: `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`,
-      kind: item.kind,
     });
     eventsByDate.set(dateKey, list);
   }
@@ -722,7 +721,7 @@ export function buildBeijingResetCalendar(
         y += 1;
       }
     }
-    return { months, hasPerEventKind, coverageStartDateKey };
+    return { months, coverageStartDateKey };
   }
 
   // 未提供统计起点时，绝不用第一条记录冒充起点，仅渲染实际含记录的月份
@@ -733,7 +732,7 @@ export function buildBeijingResetCalendar(
     const [yStr, mStr] = ym.split("-");
     return buildSingleMonth(Number(yStr), Number(mStr));
   });
-  return { months, hasPerEventKind, coverageStartDateKey: null };
+  return { months, coverageStartDateKey: null };
 }
 
 // ── 智商矩阵、帕累托与统计换算 ───────────────────────────────────────────────
@@ -974,4 +973,115 @@ export function longestConsecutiveRun(values: (number | null)[]): number {
     }
   }
   return longest;
+}
+
+export function computeMedianSpeed(
+  items: readonly RadarSpeedItem[],
+): number | null {
+  const speeds = items
+    .map((i) => i.tok_s)
+    .filter((v): v is number => v != null && Number.isFinite(v))
+    .sort((a, b) => a - b);
+  if (speeds.length === 0) return null;
+  const mid = Math.floor(speeds.length / 2);
+  return speeds.length % 2 === 1
+    ? speeds[mid]
+    : (speeds[mid - 1] + speeds[mid]) / 2;
+}
+
+export interface FormattedCurveAxisData {
+  points: {
+    xKey: string;
+    at: number;
+    tok_s: number | null;
+    label: string;
+    tooltipHeading: string;
+    isDayChange: boolean;
+  }[];
+  xTicks: string[];
+}
+
+/**
+ * 速度曲线仅保留最近 24 小时的数据点；当窗口跨北京时间自然日时，
+ * 在换日首个采样点标出 `M/D HH:mm` 并确保换日刻度进入横轴 ticks。
+ */
+export function buildRecent24hCurveAxis(
+  rawPoints: readonly RadarCurvePoint[],
+  referenceEndSeconds?: number | null,
+): FormattedCurveAxisData {
+  if (rawPoints.length === 0) {
+    return { points: [], xTicks: [] };
+  }
+  const sorted = [...rawPoints].sort((a, b) => a.at - b.at);
+  const latestPointAt = sorted[sorted.length - 1].at;
+  const anchorEnd =
+    referenceEndSeconds != null &&
+    Number.isFinite(referenceEndSeconds) &&
+    referenceEndSeconds >= latestPointAt &&
+    referenceEndSeconds - latestPointAt <= 86_400
+      ? referenceEndSeconds
+      : latestPointAt;
+  const cutoff = anchorEnd - 86_400;
+  const recent = sorted.filter((pt) => pt.at >= cutoff && pt.at <= anchorEnd);
+  if (recent.length === 0) {
+    return { points: [], xTicks: [] };
+  }
+
+  const firstDay = beijingDayKey(recent[0].at);
+  const lastDay = beijingDayKey(recent[recent.length - 1].at);
+  const spansMultipleDays = firstDay !== lastDay;
+
+  let prevDay: string | null = null;
+  const dayChangeIndices = new Set<number>();
+  const points = recent.map((pt, idx) => {
+    const day = beijingDayKey(pt.at);
+    const isDayChange = prevDay !== null && day !== prevDay;
+    if (isDayChange) {
+      dayChangeIndices.add(idx);
+    }
+    prevDay = day;
+    const hm = formatBeijingHourMinute(pt.at);
+    const md = formatBeijingMonthDay(pt.at);
+    const label =
+      isDayChange || (spansMultipleDays && idx === 0) ? `${md} ${hm}` : hm;
+    return {
+      xKey: `${pt.at}-${idx}`,
+      at: pt.at,
+      tok_s: pt.tok_s,
+      label,
+      tooltipHeading: `北京时间 ${formatBeijingStamp(pt.at)}`,
+      isDayChange,
+    };
+  });
+
+  const targetTickCount = 6;
+  const step = Math.max(1, Math.round((points.length - 1) / targetTickCount));
+  const minNeighborDist = Math.max(2, Math.floor(step * 0.72));
+  const chosenIndices = new Set<number>();
+  for (const dcIdx of dayChangeIndices) {
+    chosenIndices.add(dcIdx);
+  }
+  if (![...chosenIndices].some((idx) => idx < minNeighborDist)) {
+    chosenIndices.add(0);
+  }
+  if (
+    ![...chosenIndices].some(
+      (idx) => Math.abs(points.length - 1 - idx) < minNeighborDist,
+    )
+  ) {
+    chosenIndices.add(points.length - 1);
+  }
+  for (let idx = step; idx < points.length - 1; idx += step) {
+    const tooClose = [...chosenIndices].some(
+      (existing) => Math.abs(existing - idx) < minNeighborDist,
+    );
+    if (!tooClose) {
+      chosenIndices.add(idx);
+    }
+  }
+  const xTicks = [...chosenIndices]
+    .sort((a, b) => a - b)
+    .map((idx) => points[idx].xKey);
+
+  return { points, xTicks };
 }

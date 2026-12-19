@@ -229,7 +229,7 @@ export function RadarCardShell({
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border px-4 py-2.5">
         <div className="min-w-0">
           <h2
             id={titleId}
@@ -252,7 +252,7 @@ export function RadarCardShell({
       <div className={cn("flex-1", bodyClassName)}>{renderContent()}</div>
 
       {showFooter && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border bg-subtle/50 px-4 py-2 text-caption text-fg-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border bg-subtle/50 px-4 py-1.5 text-caption text-fg-3">
           <div className="inline-flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
             {sourceNode}
             {footerNote}

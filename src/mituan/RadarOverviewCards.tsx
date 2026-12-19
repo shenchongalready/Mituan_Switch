@@ -17,7 +17,6 @@ import {
 import { RadarSparkline } from "./RadarLineChart";
 import {
   computeKnownEffortShares,
-  EFFORT_CN_LABELS,
   EFFORT_LEVELS,
   RESET_SITE_NAME,
   RESET_SITE_URL,
@@ -38,9 +37,9 @@ import { RADAR_EFFORT_FILLS } from "./radarPalette";
 import type { SectionQueryState } from "./useRadarQueries";
 
 const OVERVIEW_IQ_MAX_ROWS = 5;
-const OVERVIEW_SPEED_MAX_ROWS = 5;
-const OVERVIEW_EFFORT_MAX_ROWS = 4;
-const OVERVIEW_MODE_MAX_ROWS = 5;
+const OVERVIEW_SPEED_MAX_ROWS = 4;
+const OVERVIEW_EFFORT_MAX_ROWS = 3;
+const OVERVIEW_MODE_MAX_ROWS = 4;
 
 export function StackedEffortBar({
   shares,
@@ -196,7 +195,16 @@ export function ResetForecastStrip({
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption tabular-nums text-fg-2">
-        <span>{summary.probabilityText}</span>
+        {summary.commitmentText ? (
+          <>
+            <strong className="font-semibold text-fg-1">
+              {summary.commitmentText}
+            </strong>
+            <span className="text-fg-3">{summary.probabilityText}</span>
+          </>
+        ) : (
+          <span>{summary.probabilityText}</span>
+        )}
         {summary.waitingText && <span>{summary.waitingText}</span>}
         {summary.historyCountText && (
           <span className="text-fg-3">{summary.historyCountText}</span>
@@ -263,12 +271,12 @@ function MetricCell({
           className="h-3 w-3 shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100"
         />
       </span>
-      <span className="flex max-w-full items-baseline gap-1.5 truncate">
-        <span className="truncate text-metric leading-7 tabular-nums text-fg-1">
+      <span className="flex max-w-full items-baseline gap-1.5 overflow-hidden">
+        <span className="shrink-0 text-metric leading-7 tabular-nums text-fg-1">
           {value}
         </span>
         {unit && (
-          <span className="shrink-0 text-caption font-normal tabular-nums text-fg-3">
+          <span className="truncate text-caption font-normal tabular-nums text-fg-3">
             {unit}
           </span>
         )}
@@ -391,18 +399,14 @@ export function OverviewHeroGrid({
                 ? `${topFastMode.fast.ratio.toFixed(2)}×`
                 : "—"
           }
-          unit={
-            topFastMode?.fast?.tok_s != null
-              ? `${topFastMode.fast.tok_s.toFixed(1)} tok/s`
-              : undefined
-          }
           detail={
             topFastMode
-              ? `${topFastMode.model} · 相对标准模式`
+              ? `${topFastMode.model}${topFastMode.fast?.tok_s != null ? ` · ${topFastMode.fast.tok_s.toFixed(1)} tok/s` : " · 相对标准"}`
               : modeState.error
                 ? "暂不可用"
                 : "暂无加速比样本"
           }
+          unit={undefined}
           onClick={() => onNavigate("effort")}
         />
       </div>
@@ -466,7 +470,7 @@ export function OverviewIqCard({
             return (
               <li
                 key={entry.model}
-                className="grid h-10 grid-cols-[1.25rem_minmax(0,9.5rem)_3.5rem_minmax(3rem,1fr)_auto] items-center gap-2.5 px-4 text-body tabular-nums"
+                className="grid h-9 grid-cols-[1rem_minmax(6.25rem,1.4fr)_3rem_minmax(1.5rem,0.75fr)_auto] items-center gap-2 px-4 text-body tabular-nums"
               >
                 <span className="text-caption font-medium text-fg-3">
                   {idx + 1}
@@ -579,7 +583,7 @@ export function OverviewSpeedCard({
       ) : (
         <div ref={scrollerRef} className={usageTable.scroller}>
           <table
-            className={cn(usageTable.table, "min-w-[420px]")}
+            className={cn(usageTable.table, "w-full")}
             aria-label="近 5 分钟各模型实时均速"
           >
             <thead>
@@ -588,6 +592,7 @@ export function OverviewSpeedCard({
                   scope="col"
                   className={cn(
                     usageTable.th,
+                    usageTable.denseCell,
                     stickyCol.start,
                     "left-0",
                     stickyCol.head,
@@ -596,36 +601,50 @@ export function OverviewSpeedCard({
                 >
                   模型
                 </th>
-                <th scope="col" className={usageTable.th}>
-                  实时均速
+                <th
+                  scope="col"
+                  className={cn(usageTable.th, usageTable.denseCell)}
+                >
+                  均速
                 </th>
-                <th scope="col" className={usageTable.th}>
+                <th
+                  scope="col"
+                  className={cn(usageTable.th, usageTable.denseCell)}
+                >
                   走势
                 </th>
-                <th scope="col" className={usageTable.th}>
-                  采样数
+                <th
+                  scope="col"
+                  className={cn(usageTable.th, usageTable.denseCell)}
+                >
+                  采样
                 </th>
               </tr>
             </thead>
             <tbody>
               {items.slice(0, OVERVIEW_SPEED_MAX_ROWS).map((item) => (
-                <tr key={item.model} className={usageTable.row}>
+                <tr
+                  key={item.model}
+                  className="h-9 [&:not(:last-child)>td]:border-b [&:not(:last-child)>th]:border-b [&>td]:border-border [&>th]:border-border"
+                >
                   <th
                     scope="row"
                     className={cn(
                       usageTable.td,
+                      usageTable.denseCell,
                       usageTable.mono,
-                      "text-start font-medium text-fg-1",
+                      "max-w-[128px] truncate text-start font-medium text-fg-1",
                       stickyCol.start,
                       "left-0",
                       stickyCol.body,
                       scrolled && stickyCol.startEdge,
                     )}
+                    title={item.model}
                   >
                     {item.model}
                   </th>
-                  <td className={usageTable.td}>
-                    <span className="inline-flex items-center gap-1.5">
+                  <td className={cn(usageTable.td, usageTable.denseCell)}>
+                    <span className="inline-flex items-center gap-1">
                       <span className="font-semibold text-fg-1">
                         {item.tok_s == null ? "—" : item.tok_s.toFixed(1)}
                       </span>
@@ -643,11 +662,17 @@ export function OverviewSpeedCard({
                       )}
                     </span>
                   </td>
-                  <td className={usageTable.td}>
-                    <RadarSparkline values={item.spark ?? []} />
+                  <td className={cn(usageTable.td, usageTable.denseCell)}>
+                    <RadarSparkline values={item.spark ?? []} width={56} />
                   </td>
-                  <td className={cn(usageTable.td, "text-fg-2")}>
-                    {item.requests.toLocaleString("zh-CN")} 次
+                  <td
+                    className={cn(
+                      usageTable.td,
+                      usageTable.denseCell,
+                      "text-fg-2",
+                    )}
+                  >
+                    {item.requests.toLocaleString("zh-CN")}
                   </td>
                 </tr>
               ))}
@@ -712,50 +737,60 @@ export function OverviewEffortCard({
           {effortModels.slice(0, OVERVIEW_EFFORT_MAX_ROWS).map((m) => {
             const { identifiedRequests, shares } = computeKnownEffortShares(m);
             const top = shares[0];
+            const maxLegendCount = shares.length > 3 ? 2 : 3;
+            const visibleLegend = shares.slice(0, maxLegendCount);
+            const hiddenCount = Math.max(
+              0,
+              shares.length - visibleLegend.length,
+            );
             return (
-              <li key={m.model} className="space-y-2 px-4 py-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-body tabular-nums">
-                  <code className="font-mono text-caption font-medium text-fg-1">
+              <li key={m.model} className="space-y-1.5 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2 text-body tabular-nums">
+                  <code className="truncate font-mono text-caption font-medium text-fg-1">
                     {m.model}
                   </code>
                   {top ? (
-                    <span className="text-caption text-fg-2">
+                    <span className="shrink-0 text-caption text-fg-2">
                       最常选{" "}
                       <strong className="font-mono font-semibold text-fg-1">
                         {top.effort} ({Math.round(top.share * 100)}%)
                       </strong>
                     </span>
                   ) : (
-                    <span className="text-caption text-fg-3">无已识别档位</span>
+                    <span className="shrink-0 text-caption text-fg-3">
+                      无已识别档位
+                    </span>
                   )}
                 </div>
                 <StackedEffortBar shares={shares} />
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption tabular-nums text-fg-3">
-                  {shares.map((s) => (
-                    <span
-                      key={s.effort}
-                      className="inline-flex items-center gap-1"
-                    >
+                <div className="flex items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-caption tabular-nums text-fg-3">
+                  <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
+                    {visibleLegend.map((s) => (
                       <span
-                        aria-hidden="true"
-                        className="h-2 w-2 rounded-[2px]"
-                        style={{
-                          backgroundColor:
-                            RADAR_EFFORT_FILLS[s.effort as EffortLevel] ??
-                            "var(--chart-usage)",
-                        }}
-                      />
-                      <span className="font-mono">{s.effort}</span>
-                      <span>
-                        {EFFORT_CN_LABELS[s.effort]
-                          ? `(${EFFORT_CN_LABELS[s.effort]})`
-                          : ""}{" "}
-                        {Math.round(s.share * 100)}%
+                        key={s.effort}
+                        className="inline-flex shrink-0 items-center gap-1"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 rounded-[2px]"
+                          style={{
+                            backgroundColor:
+                              RADAR_EFFORT_FILLS[s.effort as EffortLevel] ??
+                              "var(--chart-usage)",
+                          }}
+                        />
+                        <span className="font-mono">{s.effort}</span>
+                        <span>{Math.round(s.share * 100)}%</span>
                       </span>
-                    </span>
-                  ))}
-                  <span className="ms-auto">
-                    已识别 {identifiedRequests.toLocaleString("zh-CN")} 次
+                    ))}
+                    {hiddenCount > 0 && (
+                      <span className="shrink-0 text-fg-3">
+                        +{hiddenCount} 档
+                      </span>
+                    )}
+                  </div>
+                  <span className="shrink-0">
+                    {identifiedRequests.toLocaleString("zh-CN")} 次
                   </span>
                 </div>
               </li>
@@ -795,7 +830,7 @@ export function OverviewModeCard({
     <RadarCardShell
       titleId="radar-overview-mode-title"
       title="付费模式提速对比（近 7 天）"
-      subtitle="同一设备 7 天内相对标准模式（Standard 1.00×）的实测加速倍率（含首字等待）"
+      subtitle="同设备相对 Standard（1.00×）的加速倍率，均速单位 tok/s（含首字等待）"
       fetchedAt={modeState.snapshot?.fetchedAt}
       stale={modeState.snapshot?.stale}
       nowSeconds={nowSeconds}
@@ -819,7 +854,7 @@ export function OverviewModeCard({
       ) : (
         <div ref={scrollerRef} className={usageTable.scroller}>
           <table
-            className={cn(usageTable.table, "min-w-[430px]")}
+            className={cn(usageTable.table, "w-full")}
             aria-label="近 7 天各模式提速对比"
           >
             <thead>
@@ -841,19 +876,19 @@ export function OverviewModeCard({
                   scope="col"
                   className={cn(usageTable.th, usageTable.denseCell)}
                 >
-                  Standard（基准）
+                  Standard
                 </th>
                 <th
                   scope="col"
                   className={cn(usageTable.th, usageTable.denseCell)}
                 >
-                  Fast 加速
+                  Fast
                 </th>
                 <th
                   scope="col"
                   className={cn(usageTable.th, usageTable.denseCell)}
                 >
-                  Ultrafast 加速
+                  Ultrafast
                 </th>
               </tr>
             </thead>
@@ -861,14 +896,18 @@ export function OverviewModeCard({
               {modeModels
                 .slice(0, OVERVIEW_MODE_MAX_ROWS)
                 .map(({ model, standard, fast, ultrafast }) => (
-                  <tr key={model} className={usageTable.row}>
+                  <tr
+                    key={model}
+                    className="h-9 [&:not(:last-child)>td]:border-b [&:not(:last-child)>th]:border-b [&>td]:border-border [&>th]:border-border"
+                  >
                     <th
                       scope="row"
+                      title={model}
                       className={cn(
                         usageTable.td,
                         usageTable.denseCell,
                         usageTable.mono,
-                        "text-start font-medium text-fg-1",
+                        "max-w-[116px] truncate text-start font-medium text-fg-1",
                         stickyCol.start,
                         "left-0",
                         stickyCol.body,
@@ -885,53 +924,41 @@ export function OverviewModeCard({
                       )}
                     >
                       {standard?.available && standard.tok_s != null ? (
-                        <span>
-                          {standard.tok_s.toFixed(1)}{" "}
-                          <span className="text-badge text-fg-3">tok/s</span>
-                          <span className="ms-1 text-caption text-fg-3">
-                            ({standard.devices} 台)
-                          </span>
-                        </span>
+                        <span>{standard.tok_s.toFixed(1)}</span>
                       ) : (
-                        <span className="text-fg-3">暂无数据</span>
+                        <span className="text-fg-3">—</span>
                       )}
                     </td>
                     <td className={cn(usageTable.td, usageTable.denseCell)}>
                       {fast?.available && fast.ratio != null ? (
-                        <span>
-                          <strong className="font-semibold text-fg-1">
-                            {fast.ratio.toFixed(2)}×
-                          </strong>
-                          {fast.tok_s != null && (
-                            <span className="ms-1 text-caption text-fg-2">
-                              {fast.tok_s.toFixed(1)} tok/s
-                            </span>
-                          )}
-                          <span className="ms-1 text-caption text-fg-3">
-                            ({fast.devices} 台)
-                          </span>
-                        </span>
+                        <strong
+                          title={
+                            fast.tok_s != null
+                              ? `${fast.tok_s.toFixed(1)} tok/s`
+                              : undefined
+                          }
+                          className="font-semibold text-fg-1"
+                        >
+                          {fast.ratio.toFixed(2)}×
+                        </strong>
                       ) : (
-                        <span className="text-fg-3">暂无数据</span>
+                        <span className="text-fg-3">—</span>
                       )}
                     </td>
                     <td className={cn(usageTable.td, usageTable.denseCell)}>
                       {ultrafast?.available && ultrafast.ratio != null ? (
-                        <span>
-                          <strong className="font-semibold text-fg-1">
-                            {ultrafast.ratio.toFixed(2)}×
-                          </strong>
-                          {ultrafast.tok_s != null && (
-                            <span className="ms-1 text-caption text-fg-2">
-                              {ultrafast.tok_s.toFixed(1)} tok/s
-                            </span>
-                          )}
-                          <span className="ms-1 text-caption text-fg-3">
-                            ({ultrafast.devices} 台)
-                          </span>
-                        </span>
+                        <strong
+                          title={
+                            ultrafast.tok_s != null
+                              ? `${ultrafast.tok_s.toFixed(1)} tok/s`
+                              : undefined
+                          }
+                          className="font-semibold text-fg-1"
+                        >
+                          {ultrafast.ratio.toFixed(2)}×
+                        </strong>
                       ) : (
-                        <span className="text-fg-3">暂无数据</span>
+                        <span className="text-fg-3">—</span>
                       )}
                     </td>
                   </tr>

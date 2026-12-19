@@ -48,7 +48,7 @@ function ProbabilityBandCard({
       : null;
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-control border border-border bg-subtle p-3.5">
+    <div className="flex flex-col gap-2 rounded-control border border-border bg-subtle p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-body font-medium text-fg-1">{windowLabel}</span>
         {rangeText && (
@@ -58,20 +58,13 @@ function ProbabilityBandCard({
         )}
       </div>
 
-      <div className="flex items-baseline gap-2">
-        <span className="text-metric leading-7 tabular-nums text-fg-1">
-          {clamped}%
-        </span>
-        <span className="text-caption text-fg-3">
-          {rangeText
-            ? `${windowLabel}重置概率 ${clamped}%（区间 ${rangeText}）`
-            : `${windowLabel}重置概率 ${clamped}%`}
-        </span>
-      </div>
+      <span className="text-metric leading-7 tabular-nums text-fg-1">
+        {clamped}%
+      </span>
 
       <div
         aria-hidden="true"
-        className="relative h-2.5 w-full overflow-hidden rounded-full bg-subtle"
+        className="relative h-2 w-full overflow-hidden rounded-full bg-surface"
       >
         {lowerPct != null && upperPct != null && upperPct >= lowerPct && (
           <span
@@ -95,13 +88,7 @@ function ProbabilityBandCard({
   );
 }
 
-function CalendarDayCell({
-  cell,
-  hasPerEventKind,
-}: {
-  cell: ResetCalendarDay;
-  hasPerEventKind: boolean;
-}) {
+function CalendarDayCell({ cell }: { cell: ResetCalendarDay }) {
   if (cell.events.length === 0) {
     return (
       <span
@@ -115,38 +102,18 @@ function CalendarDayCell({
     );
   }
 
-  const hasGlobal = cell.events.some((e) => e.kind === "global");
-  const hasBanked = cell.events.some((e) => e.kind === "banked");
-  const tipLines = cell.events.map((ev) => {
-    const tag =
-      ev.kind === "global"
-        ? "（全局重置）"
-        : ev.kind === "banked"
-          ? "（备用重置）"
-          : "";
-    return `北京时间 ${ev.timeLabel}${tag}`;
-  });
-
-  const bgStyle =
-    hasPerEventKind && hasBanked && !hasGlobal
-      ? {
-          backgroundColor:
-            "color-mix(in srgb, var(--radar-c3) 22%, var(--bg-card))",
-          borderColor: "var(--radar-c3)",
-          color: "var(--text-1)",
-        }
-      : {
-          backgroundColor:
-            "color-mix(in srgb, var(--radar-c1) 24%, var(--bg-card))",
-          borderColor: "var(--radar-c1)",
-          color: "var(--text-1)",
-        };
+  const tipLines = cell.events.map((ev) => `北京时间 ${ev.timeLabel}`);
 
   return (
     <HoverTip content={tipLines.join(" / ")}>
       <span
-        style={bgStyle}
-        className="relative flex h-6 cursor-default items-center justify-center rounded-[4px] border font-semibold text-badge tabular-nums"
+        style={{
+          backgroundColor:
+            "color-mix(in srgb, var(--radar-c1) 24%, var(--bg-card))",
+          borderColor: "var(--radar-c1)",
+          color: "var(--text-1)",
+        }}
+        className="relative flex h-6 cursor-default items-center justify-center rounded-[4px] border text-badge font-semibold tabular-nums"
       >
         {cell.day}
         {cell.events.length > 1 && (
@@ -202,7 +169,7 @@ export function RadarResetView({
 
   const data = snapshot.data;
   const summary = summarizeResetForecast(data, nowSeconds);
-  const waitDetail = describeResetWaitDetail(data);
+  const waitDetail = describeResetWaitDetail(data, nowSeconds);
   const calendar = data.history
     ? buildBeijingResetCalendar(data.history, data.updated_at || nowSeconds)
     : null;
@@ -220,10 +187,14 @@ export function RadarResetView({
     data.alert?.window?.end_at != null && data.alert.window.end_at > 0
       ? data.alert.window.end_at
       : null;
-  const commitmentFloor = data.probabilities.commitment_floor_percent;
+
+  const p24 = Math.round(data.probabilities.rounded_24h);
+  const r24 = formatPercentRange(data.probabilities.range_24h);
+  const p48 = Math.round(data.probabilities.rounded_48h);
+  const r48 = formatPercentRange(data.probabilities.range_48h);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {/* 1. 预告卡 */}
       <RadarCardShell
         titleId="radar-reset-alert-title"
@@ -235,7 +206,7 @@ export function RadarResetView({
         suppressIfRelativeEquals={sharedRelativeUpdate}
         source="reset"
       >
-        <div className="flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-2 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <CardChipBadge
@@ -280,9 +251,9 @@ export function RadarResetView({
           )}
 
           {summary.quote ? (
-            <div className="rounded-control border border-border bg-subtle px-3.5 py-3">
+            <div className="rounded-control border border-border bg-subtle px-3 py-2.5">
               {summary.quote.zh ? (
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2 text-body text-fg-1">
                     <CardChipBadge
                       chip={{
@@ -293,12 +264,12 @@ export function RadarResetView({
                     />
                     <span className="font-medium">{summary.quote.zh}</span>
                   </div>
-                  <p className="m-0 text-caption leading-relaxed text-fg-3">
+                  <p className="m-0 text-caption leading-snug text-fg-3">
                     {summary.quote.en}
                   </p>
                 </div>
               ) : (
-                <p className="m-0 text-body leading-relaxed text-fg-1">
+                <p className="m-0 text-body leading-snug text-fg-1">
                   {summary.quote.en}
                 </p>
               )}
@@ -316,46 +287,68 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-prob-title"
         title="重置概率"
-        subtitle="基于当前已等待时长与近期重置间隔分布推算的未来 24 小时 / 48 小时重置概率"
+        subtitle={
+          summary.commitmentText
+            ? "当前有公开承诺帖，优先展示承诺下限概率；历史间隔模型退为次要参考"
+            : "基于当前已等待时长与近期重置间隔分布推算的未来 24 小时 / 48 小时重置概率"
+        }
         fetchedAt={snapshot.fetchedAt}
         stale={snapshot.stale}
         nowSeconds={nowSeconds}
         suppressIfRelativeEquals={suppressDuplicateRel}
         source="reset"
       >
-        <div className="flex flex-col gap-3 p-4">
-          <div
-            className={cn(
-              "grid gap-3",
-              compact ? "grid-cols-1" : "grid-cols-2",
-            )}
-          >
-            <ProbabilityBandCard
-              windowLabel="未来 24 小时"
-              roundedPct={data.probabilities.rounded_24h}
-              range={data.probabilities.range_24h}
-            />
-            <ProbabilityBandCard
-              windowLabel="未来 48 小时"
-              roundedPct={data.probabilities.rounded_48h}
-              range={data.probabilities.range_48h}
-            />
-          </div>
+        <div className="flex flex-col gap-2.5 px-4 py-3">
+          {summary.commitmentFloorPercent != null && summary.commitmentText ? (
+            <>
+              <div className="flex flex-col gap-2 rounded-control border border-border bg-subtle p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-body font-semibold text-fg-1">
+                    {summary.commitmentText}
+                  </span>
+                  <span className="text-metric leading-7 tabular-nums text-fg-1">
+                    ≥ {summary.commitmentFloorPercent}%
+                  </span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="h-2 w-full overflow-hidden rounded-full bg-surface"
+                >
+                  <span
+                    className="block h-full rounded-full"
+                    style={{
+                      width: `${Math.max(2, Math.min(100, summary.commitmentFloorPercent))}%`,
+                      backgroundColor: "var(--radar-c1)",
+                    }}
+                  />
+                </div>
+              </div>
 
-          {commitmentFloor != null &&
-            Number.isFinite(commitmentFloor) &&
-            summary.statusKind !== "expired" && (
-              <p className="m-0 rounded-control border border-border bg-subtle px-3 py-2 text-caption tabular-nums text-fg-2">
-                Tibo 发帖承诺概率下限：
-                <strong className="ms-1 font-semibold text-fg-1">
-                  {Math.round(commitmentFloor)}%
-                </strong>
-                <span className="ms-1.5 text-fg-3">
-                  （由源站根据公开承诺帖单独给出，不覆盖上方按等待间隔统计的 24h
-                  / 48h 概率）
-                </span>
+              <p className="m-0 text-caption tabular-nums text-fg-3">
+                只按历史间隔估算，不考虑这次预告：24 小时 {p24}%
+                {r24 ? `（区间 ${r24}）` : ""}，48 小时 {p48}%
+                {r48 ? `（区间 ${r48}）` : ""}
               </p>
-            )}
+            </>
+          ) : (
+            <div
+              className={cn(
+                "grid gap-3",
+                compact ? "grid-cols-1" : "grid-cols-2",
+              )}
+            >
+              <ProbabilityBandCard
+                windowLabel="未来 24 小时"
+                roundedPct={data.probabilities.rounded_24h}
+                range={data.probabilities.range_24h}
+              />
+              <ProbabilityBandCard
+                windowLabel="未来 48 小时"
+                roundedPct={data.probabilities.rounded_48h}
+                range={data.probabilities.range_48h}
+              />
+            </div>
+          )}
         </div>
       </RadarCardShell>
 
@@ -379,15 +372,26 @@ export function RadarResetView({
                 : "grid-cols-4 divide-x",
             )}
           >
-            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-2.5">
               <span className="text-caption text-fg-2">上次重置</span>
               <span className="truncate text-body font-semibold tabular-nums text-fg-1">
-                {waitDetail.lastResetText ?? "—"}
+                {data.last_reset_at != null && data.last_reset_at > 0
+                  ? formatBeijingHumanTime(data.last_reset_at)
+                  : "—"}
               </span>
-              <span className="text-caption text-fg-3">北京时间 24 小时制</span>
+              {waitDetail.waitingDaysText ? (
+                <span className="text-caption tabular-nums text-fg-3">
+                  北京时间 · {waitDetail.waitingDaysText}前
+                </span>
+              ) : (
+                data.last_reset_at != null &&
+                data.last_reset_at > 0 && (
+                  <span className="text-caption text-fg-3">北京时间</span>
+                )
+              )}
             </div>
 
-            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-2.5">
               <span className="text-caption text-fg-2">已等待</span>
               <span className="text-metric leading-7 tabular-nums text-fg-1">
                 {waitDetail.waitingDaysText ?? "—"}
@@ -395,29 +399,31 @@ export function RadarResetView({
               <span className="text-caption text-fg-3">距最近一次重置</span>
             </div>
 
-            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-2.5">
               <span className="text-caption text-fg-2">近期节奏</span>
               <span className="text-body font-semibold tabular-nums text-fg-1">
                 {waitDetail.paceDaysText ?? "—"}
               </span>
-              <span className="text-caption text-fg-3">统计窗口平均周期</span>
+              <span className="truncate text-caption text-fg-3">
+                {waitDetail.paceScopeText}
+              </span>
             </div>
 
-            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5 px-4 py-2.5">
               <span className="text-caption text-fg-2">和最近几次相比</span>
               <span className="text-body font-semibold tabular-nums text-fg-1">
-                {waitDetail.verdictLabel ?? "样本不足"}
+                {waitDetail.verdictLabel ?? "—"}
               </span>
               <span className="truncate text-caption tabular-nums text-fg-3">
                 {data.wait_comparison?.sample != null &&
                 data.wait_comparison.median_days != null
                   ? `最近 ${data.wait_comparison.sample} 次中位数 ${data.wait_comparison.median_days.toFixed(1)} 天`
-                  : "暂无近期间隔中位数"}
+                  : "—"}
               </span>
             </div>
           </div>
 
-          <p className="m-0 px-4 py-3 text-body leading-relaxed tabular-nums text-fg-2">
+          <p className="m-0 px-4 py-2.5 text-body leading-relaxed tabular-nums text-fg-2">
             {waitDetail.leadSentence}
             {waitDetail.comparisonSentence
               ? ` ${waitDetail.comparisonSentence}`
@@ -441,50 +447,14 @@ export function RadarResetView({
         suppressIfRelativeEquals={suppressDuplicateRel}
         source="reset"
       >
-        <div className="flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-2.5 px-4 py-3">
           {data.history && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-subtle px-3 py-2 text-caption tabular-nums text-fg-2">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="h-2.5 w-2.5 rounded-[3px]"
-                    style={{ backgroundColor: "var(--radar-c1)" }}
-                  />
-                  <span>
-                    全局重置{" "}
-                    <strong className="font-semibold text-fg-1">
-                      {data.history.global}
-                    </strong>{" "}
-                    次
-                  </span>
-                  <span className="text-fg-3">（刷新周额度周期）</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="h-2.5 w-2.5 rounded-[3px]"
-                    style={{
-                      backgroundColor: calendar?.hasPerEventKind
-                        ? "var(--radar-c3)"
-                        : "color-mix(in srgb, var(--radar-c1) 45%, var(--bg-subtle))",
-                    }}
-                  />
-                  <span>
-                    备用重置{" "}
-                    <strong className="font-semibold text-fg-1">
-                      {data.history.banked}
-                    </strong>{" "}
-                    次
-                  </span>
-                  <span className="text-fg-3">（额外备用恢复次数）</span>
-                </span>
-              </div>
-              {!calendar?.hasPerEventKind && (
-                <span className="text-fg-3">
-                  源站按窗口汇总两类次数，高亮格为重置发生日
-                </span>
-              )}
+              <span>
+                全局重置 {data.history.global} 次、备用重置{" "}
+                {data.history.banked} 次
+              </span>
+              <span className="text-fg-3">高亮的是发生重置的日期</span>
             </div>
           )}
 
@@ -495,7 +465,7 @@ export function RadarResetView({
           ) : (
             <div
               className={cn(
-                "grid gap-3",
+                "grid gap-2.5",
                 compact
                   ? "grid-cols-2"
                   : calendar.months.length >= 4
@@ -509,7 +479,7 @@ export function RadarResetView({
                 <div
                   key={month.key}
                   aria-label={month.label}
-                  className="flex flex-col gap-1.5 rounded-control border border-border bg-surface p-2.5"
+                  className="flex flex-col gap-1 rounded-control border border-border bg-surface p-2"
                 >
                   <div className="flex items-center justify-between text-caption font-semibold tabular-nums text-fg-1">
                     <span>{month.label}</span>
@@ -518,12 +488,12 @@ export function RadarResetView({
                       次
                     </span>
                   </div>
-                  <div className="grid grid-cols-7 gap-1 text-center text-[10px] text-fg-3">
+                  <div className="grid grid-cols-7 gap-0.5 text-center text-[10px] text-fg-3">
                     {WEEKDAY_HEADERS.map((w) => (
                       <span key={w}>{w}</span>
                     ))}
                   </div>
-                  <div className="grid grid-cols-7 gap-1">
+                  <div className="grid grid-cols-7 gap-0.5">
                     {Array.from(
                       { length: month.firstWeekdayMonday0 },
                       (_, idx) => (
@@ -531,11 +501,7 @@ export function RadarResetView({
                       ),
                     )}
                     {month.days.map((cell) => (
-                      <CalendarDayCell
-                        key={cell.dateKey}
-                        cell={cell}
-                        hasPerEventKind={calendar.hasPerEventKind}
-                      />
+                      <CalendarDayCell key={cell.dateKey} cell={cell} />
                     ))}
                   </div>
                 </div>
@@ -557,12 +523,12 @@ export function RadarResetView({
         source="reset"
       >
         {!hourly.sufficient ? (
-          <p className="m-0 px-4 py-5 text-body text-fg-2">
+          <p className="m-0 px-4 py-4 text-body text-fg-2">
             当前统计期内仅记录到 {hourly.sampleCount} 次重置（少于 10
             次），样本量较少，暂不绘制按小时分布图。
           </p>
         ) : (
-          <div className="flex flex-col gap-3 p-4">
+          <div className="flex flex-col gap-2.5 px-4 py-3">
             <p className="m-0 text-caption tabular-nums text-fg-2">
               共统计 {hourly.sampleCount} 次重置时刻
               {hourly.peakHours.length > 0 && (
@@ -580,7 +546,7 @@ export function RadarResetView({
             <div
               role="img"
               aria-label={`按北京时间分小时重置次数分布，样本 ${hourly.sampleCount} 次`}
-              className="grid grid-cols-12 gap-1.5 sm:grid-cols-24"
+              className="grid gap-1"
               style={{
                 gridTemplateColumns: compact
                   ? "repeat(12, minmax(0, 1fr))"
@@ -603,7 +569,7 @@ export function RadarResetView({
                       <span className="flex h-3.5 items-center justify-center text-[10px] leading-none tabular-nums text-fg-3">
                         {count > 0 ? count : ""}
                       </span>
-                      <div className="flex h-16 w-full items-end rounded-[3px] bg-subtle p-0.5">
+                      <div className="flex h-14 w-full items-end rounded-[3px] bg-subtle p-0.5">
                         <span
                           className="block w-full rounded-[2px] transition-all"
                           style={{
@@ -631,7 +597,7 @@ export function RadarResetView({
         title="重置对米团额度意味着什么"
         source={null}
       >
-        <div className="flex flex-col gap-1.5 px-4 py-3.5 text-body leading-relaxed text-fg-2">
+        <div className="flex flex-col gap-1 px-4 py-3 text-body leading-relaxed text-fg-2">
           <p className="m-0">
             本页展示的是社区根据 Tibo 公开帖子整理的重置预告与历史规律，
             <strong className="font-semibold text-fg-1">

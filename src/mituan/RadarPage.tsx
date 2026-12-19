@@ -66,8 +66,9 @@ export function RadarPage({
   const [containerRef, measuredWidth] = useElementWidth<HTMLDivElement>();
   const nowSeconds = useNowTicker(nowOverrideSeconds);
 
-  const width = measuredWidth || 1000;
-  const compact = width < 720;
+  const width = measuredWidth || 780;
+  // 900×600 侧栏展开时内容区约 680px，保持桌面四格指标条与双列速览卡片；仅更窄容器才降为单列
+  const compact = width < 640;
 
   const {
     pools,
@@ -281,7 +282,7 @@ export function RadarPage({
         role="tabpanel"
         id="radar-tabpanel"
         aria-labelledby={`radar-tab-${tab}`}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto scroll-stable px-6 pb-6 pt-4"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto scroll-stable px-6 pb-5 pt-3"
       >
         {tab === "overview" && (
           <RadarOverviewView

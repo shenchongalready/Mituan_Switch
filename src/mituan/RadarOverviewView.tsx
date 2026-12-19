@@ -141,7 +141,7 @@ export function RadarOverviewView({
   }, [modeModels]);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <ResetForecastStrip
         state={resetState}
         nowSeconds={nowSeconds}
@@ -165,7 +165,7 @@ export function RadarOverviewView({
 
       <div
         className={cn(
-          "grid gap-4",
+          "grid gap-3",
           compact ? "grid-cols-1" : "grid-cols-12 items-stretch",
         )}
       >
@@ -191,7 +191,7 @@ export function RadarOverviewView({
 
       <div
         className={cn(
-          "grid gap-4",
+          "grid gap-3",
           compact ? "grid-cols-1" : "grid-cols-12 items-stretch",
         )}
       >
@@ -202,7 +202,7 @@ export function RadarOverviewView({
           suppressIfRelativeEquals={suppressBySection.effort}
           onRetry={() => onRetrySection("effort")}
           onOpenEffort={() => onNavigate("effort")}
-          className={compact ? undefined : "col-span-5"}
+          className={compact ? undefined : "col-span-6"}
         />
         <OverviewModeCard
           modeState={modeState}
@@ -211,7 +211,7 @@ export function RadarOverviewView({
           suppressIfRelativeEquals={suppressBySection.mode}
           onRetry={() => onRetrySection("mode")}
           onOpenMode={() => onNavigate("effort")}
-          className={compact ? undefined : "col-span-7"}
+          className={compact ? undefined : "col-span-6"}
         />
       </div>
     </div>
