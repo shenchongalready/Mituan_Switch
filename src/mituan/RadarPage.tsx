@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Loader2, Radar, RefreshCw, Users } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { KeyRound, Loader2, Radar, RefreshCw, Users } from "lucide-react";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { useElementWidth } from "@/components/usage/usageTable";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { useMituanAuth } from "./AuthGate";
 import { RadarIqView } from "./RadarIqView";
 import {
+  formatBeijingFullDateTime,
+  formatRelativeUpdatedLabel,
   RADAR_SITE_NAME,
   RADAR_SITE_URL,
   RADAR_TAB_LABELS,
@@ -19,15 +21,33 @@ import {
   RESET_SITE_URL,
   type RadarTab,
 } from "./radarModel";
+import { RADAR_PALETTE_STYLE_CSS } from "./radarPalette";
 import { RadarOverviewView } from "./RadarOverviewView";
 import { RadarExternalLink } from "./RadarShared";
-import { useRadarQueries } from "./useRadarQueries";
+import { requiredSectionsForTab, useRadarQueries } from "./useRadarQueries";
 
 export interface RadarPageProps {
   /** 可选受控初始子页签（用于单元测试与截图走查） */
   initialTab?: RadarTab;
-  /** 可选固定当前秒数（用于稳定校验重置倒计时） */
+  /** 可选固定当前秒数（用于稳定校验倒计时与相对更新时间） */
   nowOverrideSeconds?: number;
+}
+
+function useNowTicker(override?: number): number {
+  const [now, setNow] = useState(() =>
+    override != null ? override : Math.floor(Date.now() / 1000),
+  );
+  useEffect(() => {
+    if (override != null) {
+      setNow(override);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setNow(Math.floor(Date.now() / 1000));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [override]);
+  return now;
 }
 
 export function RadarPage({
@@ -35,9 +55,13 @@ export function RadarPage({
   nowOverrideSeconds,
 }: RadarPageProps = {}) {
   const auth = useMituanAuth();
-  const sessionState = auth?.session?.state ?? "signed_in";
+  // 未拿到明确登录态时一律按未登录处理，只有明确为 signed_in 才允许取数与渲染内容
+  const sessionState = auth?.session?.state ?? "signed_out";
+  const isSignedIn = sessionState === "signed_in";
+
   const [tab, setTab] = useState<RadarTab>(initialTab);
   const [containerRef, measuredWidth] = useElementWidth<HTMLDivElement>();
+  const nowSeconds = useNowTicker(nowOverrideSeconds);
 
   const width = measuredWidth || 1000;
   const compact = width < 720;
@@ -57,14 +81,56 @@ export function RadarPage({
     sessionState,
   });
 
-  const headerActions = (
+  // 统计当前标签页内最常出现的相对更新时间（含旧数据），放到页头刷新按钮统一显示一次，同屏不再重复出现相同时间文字
+  const headerFreshness = useMemo(() => {
+    const active = requiredSectionsForTab(tab);
+    const counts = new Map<string, { count: number; fetchedAt: number }>();
+    for (const sec of active) {
+      const snap = sections[sec].snapshot;
+      if (!snap || !snap.fetchedAt) continue;
+      const rel = formatRelativeUpdatedLabel(snap.fetchedAt, nowSeconds);
+      if (!rel) continue;
+      const prev = counts.get(rel);
+      if (prev) {
+        prev.count += 1;
+        prev.fetchedAt = Math.max(prev.fetchedAt, snap.fetchedAt);
+      } else {
+        counts.set(rel, { count: 1, fetchedAt: snap.fetchedAt });
+      }
+    }
+    let bestRel: string | null = null;
+    let bestEntry: { count: number; fetchedAt: number } | null = null;
+    for (const [rel, entry] of counts.entries()) {
+      if (
+        !bestEntry ||
+        entry.count > bestEntry.count ||
+        (entry.count === bestEntry.count &&
+          entry.fetchedAt > bestEntry.fetchedAt)
+      ) {
+        bestRel = rel;
+        bestEntry = entry;
+      }
+    }
+    return bestRel && bestEntry
+      ? {
+          relative: bestRel,
+          fullBeijing: formatBeijingFullDateTime(bestEntry.fetchedAt),
+        }
+      : null;
+  }, [tab, sections, nowSeconds]);
+
+  const refreshTip = headerFreshness
+    ? `北京时间 ${headerFreshness.fullBeijing} · 点击立即刷新`
+    : "立即重新拉取当前视图数据（后台按板块周期自动刷新）";
+
+  const headerActions = isSignedIn ? (
     <div className="flex h-8 shrink-0 items-stretch overflow-hidden rounded-control border border-border-strong bg-surface">
-      <HoverTip content="立即重新拉取当前视图数据（后台按板块周期自动刷新）">
+      <HoverTip content={refreshTip}>
         <button
           type="button"
-          disabled={anyRefreshing || sessionState !== "signed_in"}
+          disabled={anyRefreshing}
           onClick={() => void refreshActive()}
-          className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 text-body font-medium text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-fg-3"
+          className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 text-body font-medium tabular-nums text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-fg-3"
         >
           <RefreshCw
             aria-hidden="true"
@@ -73,11 +139,11 @@ export function RadarPage({
               anyRefreshing && "motion-safe:animate-spin",
             )}
           />
-          {anyRefreshing ? "刷新中…" : "刷新"}
+          {anyRefreshing ? "刷新中…" : (headerFreshness?.relative ?? "刷新")}
         </button>
       </HoverTip>
     </div>
-  );
+  ) : null;
 
   const tabsBar = (
     <div className="shrink-0 overflow-x-auto px-6 pt-1">
@@ -103,6 +169,27 @@ export function RadarPage({
             联网恢复会话后即可查看模型雷达与重置预告；本机已配置的 AI
             工具不受影响。
           </Notice>
+        </div>
+      );
+    }
+
+    if (!isSignedIn) {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto scroll-stable px-6 pb-6">
+          <div className="mt-16 flex max-w-[420px] flex-col items-center gap-3 text-center">
+            <span
+              aria-hidden="true"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-subtle text-fg-2"
+            >
+              <KeyRound className="h-5 w-5" strokeWidth={1.5} />
+            </span>
+            <div className="flex flex-col gap-1">
+              <p className="m-0 text-section text-fg-1">请先登录米团账号</p>
+              <p className="m-0 text-body text-fg-2">
+                登录米团账号并同步号池名单后，即可查看对应模型的社区评测与速度表现。
+              </p>
+            </div>
+          </div>
         </div>
       );
     }
@@ -204,7 +291,8 @@ export function RadarPage({
             resetState={sections.reset}
             onRetrySection={(section) => void loadSection(section)}
             onNavigate={setTab}
-            nowOverrideSeconds={nowOverrideSeconds}
+            nowSeconds={nowSeconds}
+            sharedRelativeUpdate={headerFreshness?.relative ?? null}
           />
         )}
 
@@ -213,6 +301,8 @@ export function RadarPage({
             allowedModels={scope.models}
             iqState={sections.iq}
             onRetry={() => void loadSection("iq")}
+            nowSeconds={nowSeconds}
+            sharedRelativeUpdate={headerFreshness?.relative ?? null}
           />
         )}
 
@@ -222,7 +312,7 @@ export function RadarPage({
               {RADAR_TAB_LABELS[tab]}
             </p>
             <p className="m-0 mt-1 text-body text-fg-2">
-              将在视觉风格确认后于第二步接入完整视图。
+              将在第三段接入完整视图。
             </p>
           </div>
         )}
@@ -248,7 +338,11 @@ export function RadarPage({
   };
 
   return (
-    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      ref={containerRef}
+      className="mituan-radar-scope flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <style>{RADAR_PALETTE_STYLE_CSS}</style>
       <AppPageHeader
         icon={<Radar className="h-5 w-5" strokeWidth={1.5} />}
         title="雷达"
@@ -261,7 +355,7 @@ export function RadarPage({
         }
         actions={headerActions}
       />
-      {scope.kind === "ready" && sessionState === "signed_in" && tabsBar}
+      {scope.kind === "ready" && isSignedIn && tabsBar}
       {renderBody()}
     </div>
   );

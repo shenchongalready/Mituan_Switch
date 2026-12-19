@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRight, Loader2, RefreshCw } from "lucide-react";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
 import {
@@ -14,6 +14,7 @@ import {
   computeKnownEffortShares,
   EFFORT_CN_LABELS,
   EFFORT_LEVELS,
+  formatRelativeUpdatedLabel,
   longestConsecutiveRun,
   RADAR_SITE_NAME,
   RADAR_SITE_URL,
@@ -31,6 +32,7 @@ import {
   type RadarSpeedData,
   type RadarTab,
 } from "./radarModel";
+import { RADAR_EFFORT_FILLS } from "./radarPalette";
 import {
   RadarExternalLink,
   RadarFreshnessTag,
@@ -50,35 +52,14 @@ interface RadarOverviewViewProps {
   resetState: SectionQueryState<RadarResetData>;
   onRetrySection: (section: RadarSectionName) => void;
   onNavigate: (tab: RadarTab) => void;
-  /** 测试可注入固定当前秒数，便于稳定校验倒计时文案 */
-  nowOverrideSeconds?: number;
+  nowSeconds: number;
+  sharedRelativeUpdate: string | null;
 }
 
-const EFFORT_BAR_FILLS: Record<EffortLevel, string> = {
-  low: "var(--border-strong)",
-  medium: "color-mix(in srgb, var(--chart-usage) 45%, var(--bg-subtle))",
-  high: "var(--chart-usage)",
-  xhigh: "var(--direct-fill)",
-  max: "var(--stack-fill)",
-  ultra: "var(--chart-2)",
-};
-
-function useNowSeconds(override?: number): number {
-  const [now, setNow] = useState(() =>
-    override != null ? override : Math.floor(Date.now() / 1000),
-  );
-  useEffect(() => {
-    if (override != null) {
-      setNow(override);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setNow(Math.floor(Date.now() / 1000));
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [override]);
-  return now;
-}
+const OVERVIEW_IQ_MAX_ROWS = 5;
+const OVERVIEW_SPEED_MAX_ROWS = 5;
+const OVERVIEW_EFFORT_MAX_ROWS = 4;
+const OVERVIEW_MODE_MAX_ROWS = 5;
 
 function OverviewMetricCell({
   label,
@@ -126,11 +107,13 @@ function OverviewMetricCell({
 function ResetForecastStrip({
   state,
   nowSeconds,
+  sharedRelativeUpdate,
   onRetry,
   onOpenResetTab,
 }: {
   state: SectionQueryState<RadarResetData>;
   nowSeconds: number;
+  sharedRelativeUpdate: string | null;
   onRetry: () => void;
   onOpenResetTab: () => void;
 }) {
@@ -170,10 +153,11 @@ function ResetForecastStrip({
             {error?.title ?? "重置预告暂时取不到"}
           </span>
           <span className="text-caption text-fg-3">
-            网关开放预告板块后自动显示 · 数据来源{" "}
+            网关开放预告板块后自动显示（数据来源{" "}
             <RadarExternalLink href={RESET_SITE_URL}>
               {RESET_SITE_NAME}
             </RadarExternalLink>
+            ）
           </span>
         </div>
         <Button
@@ -223,6 +207,8 @@ function ResetForecastStrip({
           <RadarFreshnessTag
             fetchedAt={snapshot.fetchedAt}
             stale={snapshot.stale}
+            nowSeconds={nowSeconds}
+            suppressIfRelativeEquals={sharedRelativeUpdate}
           />
           <span>
             来源：
@@ -241,23 +227,12 @@ function ResetForecastStrip({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption tabular-nums text-fg-2">
+      {/* 不用独立分隔点 span，避免窄窗折行时行首或行尾挂出孤立圆点 */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption tabular-nums text-fg-2">
         <span>{summary.probabilityText}</span>
-        {summary.waitingText && (
-          <>
-            <span aria-hidden="true" className="text-fg-3">
-              ·
-            </span>
-            <span>{summary.waitingText}</span>
-          </>
-        )}
+        {summary.waitingText && <span>{summary.waitingText}</span>}
         {summary.historyCountText && (
-          <>
-            <span aria-hidden="true" className="text-fg-3">
-              ·
-            </span>
-            <span className="text-fg-3">{summary.historyCountText}</span>
-          </>
+          <span className="text-fg-3">{summary.historyCountText}</span>
         )}
       </div>
 
@@ -342,7 +317,7 @@ function StackedEffortBar({
           style={{
             width: `${(item.share * 100).toFixed(2)}%`,
             backgroundColor:
-              EFFORT_BAR_FILLS[item.effort as EffortLevel] ??
+              RADAR_EFFORT_FILLS[item.effort as EffortLevel] ??
               "var(--chart-usage)",
           }}
         />
@@ -361,14 +336,51 @@ export function RadarOverviewView({
   resetState,
   onRetrySection,
   onNavigate,
-  nowOverrideSeconds,
+  nowSeconds,
+  sharedRelativeUpdate,
 }: RadarOverviewViewProps) {
-  const nowSeconds = useNowSeconds(nowOverrideSeconds);
   const [speedSort, setSpeedSort] = useState<"requests" | "speed">("requests");
   const [speedScrollerRef, speedScrolled] =
     useScrolledFromStart<HTMLDivElement>();
   const [modeScrollerRef, modeScrolled] =
     useScrolledFromStart<HTMLDivElement>();
+
+  // 同屏去重：除页头已展示的主时间外，同屏内若有多个非旧数据板块算出同一个相对时间，也只在首处显示一次
+  const suppressBySection = useMemo(() => {
+    const seen = new Set<string>();
+    if (sharedRelativeUpdate) seen.add(sharedRelativeUpdate);
+    const map: Partial<Record<RadarSectionName, string | null>> = {};
+    const order: [RadarSectionName, SectionQueryState<unknown>][] = [
+      ["reset", resetState],
+      ["iq", iqState],
+      ["speed", speedState],
+      ["effort", effortState],
+      ["mode", modeState],
+    ];
+    for (const [sec, st] of order) {
+      const snap = st.snapshot;
+      if (!snap || !snap.fetchedAt) {
+        map[sec] = sharedRelativeUpdate;
+        continue;
+      }
+      const rel = formatRelativeUpdatedLabel(snap.fetchedAt, nowSeconds);
+      if (rel && seen.has(rel)) {
+        map[sec] = rel;
+      } else {
+        if (rel) seen.add(rel);
+        map[sec] = sharedRelativeUpdate;
+      }
+    }
+    return map;
+  }, [
+    sharedRelativeUpdate,
+    nowSeconds,
+    resetState,
+    iqState,
+    speedState,
+    effortState,
+    modeState,
+  ]);
 
   const iqRanked = useMemo(() => {
     const data = iqState.snapshot?.data;
@@ -452,6 +464,7 @@ export function RadarOverviewView({
       <ResetForecastStrip
         state={resetState}
         nowSeconds={nowSeconds}
+        sharedRelativeUpdate={suppressBySection.reset ?? null}
         onRetry={() => onRetrySection("reset")}
         onOpenResetTab={() => onNavigate("reset")}
       />
@@ -575,9 +588,20 @@ export function RadarOverviewView({
             <RadarFreshnessTag
               fetchedAt={iqState.snapshot?.fetchedAt}
               stale={iqState.snapshot?.stale}
+              nowSeconds={nowSeconds}
+              suppressIfRelativeEquals={suppressBySection.iq}
             />
           }
-          footerLeft={radarSourceCredit}
+          footerLeft={
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              {radarSourceCredit}
+              {iqRanked.length > OVERVIEW_IQ_MAX_ROWS && (
+                <span>
+                  显示前 {OVERVIEW_IQ_MAX_ROWS} / 共 {iqRanked.length} 个模型
+                </span>
+              )}
+            </span>
+          }
           footerAction={{
             label: "评分矩阵与历史趋势",
             onClick: () => onNavigate("iq"),
@@ -598,7 +622,7 @@ export function RadarOverviewView({
             </p>
           ) : (
             <ol className="m-0 list-none divide-y divide-border p-0">
-              {iqRanked.map((entry, idx) => {
+              {iqRanked.slice(0, OVERVIEW_IQ_MAX_ROWS).map((entry, idx) => {
                 const maxScore = iqState.snapshot?.data.score_max || 150;
                 const pct = Math.max(
                   4,
@@ -668,10 +692,22 @@ export function RadarOverviewView({
               <RadarFreshnessTag
                 fetchedAt={speedState.snapshot?.fetchedAt}
                 stale={speedState.snapshot?.stale}
+                nowSeconds={nowSeconds}
+                suppressIfRelativeEquals={suppressBySection.speed}
               />
             </>
           }
-          footerLeft={radarSourceCredit}
+          footerLeft={
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              {radarSourceCredit}
+              {speedItems.length > OVERVIEW_SPEED_MAX_ROWS && (
+                <span>
+                  显示前 {OVERVIEW_SPEED_MAX_ROWS} / 共 {speedItems.length}{" "}
+                  个模型
+                </span>
+              )}
+            </span>
+          }
           footerAction={{
             label: "24 小时曲线与完整表",
             onClick: () => onNavigate("speed"),
@@ -722,7 +758,7 @@ export function RadarOverviewView({
                   </tr>
                 </thead>
                 <tbody>
-                  {speedItems.slice(0, 6).map((item) => (
+                  {speedItems.slice(0, OVERVIEW_SPEED_MAX_ROWS).map((item) => (
                     <tr key={item.model} className={usageTable.row}>
                       <th
                         scope="row"
@@ -791,9 +827,21 @@ export function RadarOverviewView({
             <RadarFreshnessTag
               fetchedAt={effortState.snapshot?.fetchedAt}
               stale={effortState.snapshot?.stale}
+              nowSeconds={nowSeconds}
+              suppressIfRelativeEquals={suppressBySection.effort}
             />
           }
-          footerLeft={radarSourceCredit}
+          footerLeft={
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              {radarSourceCredit}
+              {effortModels.length > OVERVIEW_EFFORT_MAX_ROWS && (
+                <span>
+                  显示前 {OVERVIEW_EFFORT_MAX_ROWS} / 共 {effortModels.length}{" "}
+                  个模型
+                </span>
+              )}
+            </span>
+          }
           footerAction={{
             label: "全部模型与档位明细",
             onClick: () => onNavigate("effort"),
@@ -849,7 +897,7 @@ export function RadarOverviewView({
                             className="h-2 w-2 rounded-[2px]"
                             style={{
                               backgroundColor:
-                                EFFORT_BAR_FILLS[s.effort as EffortLevel] ??
+                                RADAR_EFFORT_FILLS[s.effort as EffortLevel] ??
                                 "var(--chart-usage)",
                             }}
                           />
@@ -881,9 +929,21 @@ export function RadarOverviewView({
             <RadarFreshnessTag
               fetchedAt={modeState.snapshot?.fetchedAt}
               stale={modeState.snapshot?.stale}
+              nowSeconds={nowSeconds}
+              suppressIfRelativeEquals={suppressBySection.mode}
             />
           }
-          footerLeft={radarSourceCredit}
+          footerLeft={
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              {radarSourceCredit}
+              {modeModels.length > OVERVIEW_MODE_MAX_ROWS && (
+                <span>
+                  显示前 {OVERVIEW_MODE_MAX_ROWS} / 共 {modeModels.length}{" "}
+                  个模型
+                </span>
+              )}
+            </span>
+          }
           footerAction={{
             label: "模式速度详情",
             onClick: () => onNavigate("speed"),
@@ -905,7 +965,7 @@ export function RadarOverviewView({
           ) : (
             <div ref={modeScrollerRef} className={usageTable.scroller}>
               <table
-                className={cn(usageTable.table, "min-w-[480px]")}
+                className={cn(usageTable.table, "min-w-[430px]")}
                 aria-label="近 7 天各模式提速对比"
               >
                 <thead>
@@ -914,6 +974,7 @@ export function RadarOverviewView({
                       scope="col"
                       className={cn(
                         usageTable.th,
+                        usageTable.denseCell,
                         stickyCol.start,
                         "left-0",
                         stickyCol.head,
@@ -922,87 +983,107 @@ export function RadarOverviewView({
                     >
                       模型
                     </th>
-                    <th scope="col" className={usageTable.th}>
+                    <th
+                      scope="col"
+                      className={cn(usageTable.th, usageTable.denseCell)}
+                    >
                       Standard（基准）
                     </th>
-                    <th scope="col" className={usageTable.th}>
+                    <th
+                      scope="col"
+                      className={cn(usageTable.th, usageTable.denseCell)}
+                    >
                       Fast 加速
                     </th>
-                    <th scope="col" className={usageTable.th}>
+                    <th
+                      scope="col"
+                      className={cn(usageTable.th, usageTable.denseCell)}
+                    >
                       Ultrafast 加速
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {modeModels.map(({ model, standard, fast, ultrafast }) => (
-                    <tr key={model} className={usageTable.row}>
-                      <th
-                        scope="row"
-                        className={cn(
-                          usageTable.td,
-                          usageTable.mono,
-                          "text-start font-medium text-fg-1",
-                          stickyCol.start,
-                          "left-0",
-                          stickyCol.body,
-                          modeScrolled && stickyCol.startEdge,
-                        )}
-                      >
-                        {model}
-                      </th>
-                      <td className={cn(usageTable.td, "text-fg-2")}>
-                        {standard?.available && standard.tok_s != null ? (
-                          <span>
-                            {standard.tok_s.toFixed(1)}{" "}
-                            <span className="text-badge text-fg-3">tok/s</span>
-                            <span className="ms-1.5 text-caption text-fg-3">
-                              ({standard.devices} 台)
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="text-fg-3">暂无数据</span>
-                        )}
-                      </td>
-                      <td className={usageTable.td}>
-                        {fast?.available && fast.ratio != null ? (
-                          <span>
-                            <strong className="font-semibold text-fg-1">
-                              {fast.ratio.toFixed(2)}×
-                            </strong>
-                            {fast.tok_s != null && (
-                              <span className="ms-1.5 text-caption text-fg-2">
-                                {fast.tok_s.toFixed(1)} tok/s
+                  {modeModels
+                    .slice(0, OVERVIEW_MODE_MAX_ROWS)
+                    .map(({ model, standard, fast, ultrafast }) => (
+                      <tr key={model} className={usageTable.row}>
+                        <th
+                          scope="row"
+                          className={cn(
+                            usageTable.td,
+                            usageTable.denseCell,
+                            usageTable.mono,
+                            "text-start font-medium text-fg-1",
+                            stickyCol.start,
+                            "left-0",
+                            stickyCol.body,
+                            modeScrolled && stickyCol.startEdge,
+                          )}
+                        >
+                          {model}
+                        </th>
+                        <td
+                          className={cn(
+                            usageTable.td,
+                            usageTable.denseCell,
+                            "text-fg-2",
+                          )}
+                        >
+                          {standard?.available && standard.tok_s != null ? (
+                            <span>
+                              {standard.tok_s.toFixed(1)}{" "}
+                              <span className="text-badge text-fg-3">
+                                tok/s
                               </span>
-                            )}
-                            <span className="ms-1.5 text-caption text-fg-3">
-                              ({fast.devices} 台)
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="text-fg-3">暂无数据</span>
-                        )}
-                      </td>
-                      <td className={usageTable.td}>
-                        {ultrafast?.available && ultrafast.ratio != null ? (
-                          <span>
-                            <strong className="font-semibold text-fg-1">
-                              {ultrafast.ratio.toFixed(2)}×
-                            </strong>
-                            {ultrafast.tok_s != null && (
-                              <span className="ms-1.5 text-caption text-fg-2">
-                                {ultrafast.tok_s.toFixed(1)} tok/s
+                              <span className="ms-1 text-caption text-fg-3">
+                                ({standard.devices} 台)
                               </span>
-                            )}
-                            <span className="ms-1.5 text-caption text-fg-3">
-                              ({ultrafast.devices} 台)
                             </span>
-                          </span>
-                        ) : (
-                          <span className="text-fg-3">暂无数据</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                          ) : (
+                            <span className="text-fg-3">暂无数据</span>
+                          )}
+                        </td>
+                        <td className={cn(usageTable.td, usageTable.denseCell)}>
+                          {fast?.available && fast.ratio != null ? (
+                            <span>
+                              <strong className="font-semibold text-fg-1">
+                                {fast.ratio.toFixed(2)}×
+                              </strong>
+                              {fast.tok_s != null && (
+                                <span className="ms-1 text-caption text-fg-2">
+                                  {fast.tok_s.toFixed(1)} tok/s
+                                </span>
+                              )}
+                              <span className="ms-1 text-caption text-fg-3">
+                                ({fast.devices} 台)
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-fg-3">暂无数据</span>
+                          )}
+                        </td>
+                        <td className={cn(usageTable.td, usageTable.denseCell)}>
+                          {ultrafast?.available && ultrafast.ratio != null ? (
+                            <span>
+                              <strong className="font-semibold text-fg-1">
+                                {ultrafast.ratio.toFixed(2)}×
+                              </strong>
+                              {ultrafast.tok_s != null && (
+                                <span className="ms-1 text-caption text-fg-2">
+                                  {ultrafast.tok_s.toFixed(1)} tok/s
+                                </span>
+                              )}
+                              <span className="ms-1 text-caption text-fg-3">
+                                ({ultrafast.devices} 台)
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-fg-3">暂无数据</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>

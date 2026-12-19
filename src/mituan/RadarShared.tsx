@@ -2,11 +2,15 @@ import type { ReactNode } from "react";
 import { ArrowRight, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { CardChipBadge } from "@/components/providers/ProviderCard";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
 import { settingsApi } from "@/lib/api/settings";
 import { cn } from "@/lib/utils";
 import type { FriendlyError } from "./errors";
-import { formatBeijingStamp } from "./radarModel";
+import {
+  formatBeijingFullDateTime,
+  formatRelativeUpdatedLabel,
+} from "./radarModel";
 
 export function RadarExternalLink({
   href,
@@ -44,26 +48,45 @@ export function RadarExternalLink({
 export function RadarFreshnessTag({
   fetchedAt,
   stale,
+  nowSeconds,
+  suppressIfRelativeEquals,
 }: {
   fetchedAt?: number | null;
   stale?: boolean;
+  nowSeconds: number;
+  /** 页头或其他同屏位置已展示相同的相对更新时间时不再重复显示（旧数据除外） */
+  suppressIfRelativeEquals?: string | null;
 }) {
   if (!fetchedAt) return null;
-  const stamp = formatBeijingStamp(fetchedAt);
+  const relative = formatRelativeUpdatedLabel(fetchedAt, nowSeconds);
+  const fullBeijing = formatBeijingFullDateTime(fetchedAt);
+  const isDuplicateTime =
+    Boolean(suppressIfRelativeEquals) && relative === suppressIfRelativeEquals;
+  if (!stale && isDuplicateTime) {
+    return null;
+  }
   if (stale) {
     return (
-      <span className="inline-flex flex-wrap items-center gap-1.5 text-caption tabular-nums text-warning-text">
-        <CardChipBadge
-          chip={{ key: "stale", label: "旧数据", tone: "warning" }}
-        />
-        <span>取自北京时间 {stamp}（源站暂未连通）</span>
-      </span>
+      <HoverTip
+        content={`源站暂未连通，当前展示北京时间 ${fullBeijing} 的上次数据`}
+      >
+        <span className="inline-flex cursor-default flex-wrap items-center gap-1.5 text-caption tabular-nums text-warning-text">
+          <CardChipBadge
+            chip={{ key: "stale", label: "旧数据", tone: "warning" }}
+          />
+          {!isDuplicateTime && (
+            <span>{relative || `北京时间 ${fullBeijing}`}</span>
+          )}
+        </span>
+      </HoverTip>
     );
   }
   return (
-    <span className="whitespace-nowrap text-caption tabular-nums text-fg-3">
-      北京时间 {stamp}
-    </span>
+    <HoverTip content={`北京时间 ${fullBeijing}`}>
+      <span className="cursor-default whitespace-nowrap text-caption tabular-nums text-fg-3">
+        {relative}
+      </span>
+    </HoverTip>
   );
 }
 

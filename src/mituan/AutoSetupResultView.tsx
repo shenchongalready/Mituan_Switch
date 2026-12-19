@@ -459,9 +459,9 @@ export function AutoSetupResultView({
     );
 
     return (
-      <SettingsBody className="max-w-[820px] space-y-4 pb-8 pt-3">
+      <SettingsBody className="max-w-[820px] space-y-4 pb-8 pt-0">
         {error && (
-          <div role="alert">
+          <div role="alert" className="pt-3">
             <Notice tone="danger" title={error.title}>
               {error.detail}
             </Notice>
@@ -469,7 +469,10 @@ export function AutoSetupResultView({
         )}
 
         <div role="status" className="space-y-4">
-          <div className="sticky top-0 z-10 -mx-1 bg-app/95 px-1 py-1 backdrop-blur-sm">
+          <div
+            data-sync-sticky-summary
+            className="sticky top-0 z-10 -mx-6 bg-app px-6 pb-2 pt-3"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-panel border border-border bg-surface px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span

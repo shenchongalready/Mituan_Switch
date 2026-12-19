@@ -276,6 +276,7 @@ const BEIJING_PARTS_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
   day: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
+  second: "2-digit",
   hourCycle: "h23",
 });
 
@@ -285,6 +286,7 @@ function getBeijingParts(unixSeconds: number): {
   day: string;
   hour: string;
   minute: string;
+  second: string;
 } | null {
   if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return null;
   const parts = BEIJING_PARTS_FORMATTER.formatToParts(
@@ -303,7 +305,32 @@ function getBeijingParts(unixSeconds: number): {
     day: map.day,
     hour: map.hour,
     minute: map.minute,
+    second: map.second ?? "00",
   };
+}
+
+/** 例："2026-12-19 15:14:51"（悬停提示里的完整北京时间 24 小时制） */
+export function formatBeijingFullDateTime(unixSeconds: number): string {
+  const parts = getBeijingParts(unixSeconds);
+  if (!parts) return "—";
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+/** 与用量统计页一致的相对更新时间文案：刚刚更新 / N 分钟前更新 / N 小时前更新 / N 天前更新 */
+export function formatRelativeUpdatedLabel(
+  fetchedAtSeconds: number,
+  nowSeconds: number,
+): string {
+  if (!Number.isFinite(fetchedAtSeconds) || fetchedAtSeconds <= 0) return "";
+  const diffMinutes = Math.max(
+    0,
+    Math.floor((nowSeconds - fetchedAtSeconds) / 60),
+  );
+  if (diffMinutes < 1) return "刚刚更新";
+  if (diffMinutes < 60) return `${diffMinutes} 分钟前更新`;
+  const hours = Math.floor(diffMinutes / 60);
+  if (hours < 24) return `${hours} 小时前更新`;
+  return `${Math.floor(hours / 24)} 天前更新`;
 }
 
 /** 例："12 月 20 日 08:00"（北京时间 24 小时制） */

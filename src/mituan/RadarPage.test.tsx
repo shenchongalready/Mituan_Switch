@@ -1,14 +1,29 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AutoSetupResultView } from "./AutoSetupResultView";
 import {
   computeBeijingHourlyDistribution,
   parseRadarReset,
   summarizeResetForecast,
 } from "./radarModel";
-import type { Pool } from "./types";
+import {
+  RADAR_CHART_COLORS,
+  RADAR_PALETTE_STYLE_CSS,
+  resolveRadarSeriesVisual,
+} from "./radarPalette";
+import type { Pool, SessionState } from "./types";
 import { RadarPage } from "./RadarPage";
 
 const invokeMock = vi.fn();
+let mockAuthState: {
+  session: { state: SessionState; username?: string };
+} | null = {
+  session: { state: "signed_in", username: "shen" },
+};
+
+vi.mock("./AuthGate", () => ({
+  useMituanAuth: () => mockAuthState,
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
@@ -329,6 +344,7 @@ const writeTextMock = vi.fn<(text: string) => Promise<void>>();
 
 beforeEach(() => {
   invokeMock.mockReset();
+  mockAuthState = { session: { state: "signed_in", username: "shen" } };
   writeTextMock.mockReset().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -749,6 +765,76 @@ describe("RadarPage", () => {
     );
     expect(strip).not.toHaveTextContent("还有 16 小时 45 分");
     expect(strip).not.toHaveTextContent("承诺");
+  });
+
+  it("拿不到登录状态或未登录时默认按未登录处理，不发起任何取数且不显示雷达内容", async () => {
+    setupRadarMock();
+    mockAuthState = null;
+
+    const { rerender } = render(<RadarPage />);
+    expect(screen.getByText("请先登录米团账号")).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    mockAuthState = { session: { state: "signed_out" } };
+    rerender(<RadarPage />);
+    expect(screen.getByText("请先登录米团账号")).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("AutoSetupResultView 顶部汇总条使用不透明背景且无半透明模糊类，图表配色不借用模式色与警告色", () => {
+    const { container } = render(
+      <AutoSetupResultView
+        report={{ enabled: [], updated: [], skipped: [], conflicts: [] }}
+        syncOnly
+        busy={false}
+        error={null}
+        onRetry={vi.fn()}
+        onContinue={vi.fn()}
+      />,
+    );
+    const stickyBar = container.querySelector("[data-sync-sticky-summary]");
+    expect(stickyBar).not.toBeNull();
+    expect(stickyBar).toHaveClass("sticky", "bg-app", "-mx-6", "px-6");
+    expect(stickyBar?.className).not.toContain("backdrop-blur");
+    expect(stickyBar?.className).not.toContain("bg-app/");
+
+    expect(RADAR_CHART_COLORS).toHaveLength(8);
+    expect(RADAR_PALETTE_STYLE_CSS).not.toContain("--direct-");
+    expect(RADAR_PALETTE_STYLE_CSS).not.toContain("--route-");
+    expect(RADAR_PALETTE_STYLE_CSS).not.toContain("--stack-");
+    expect(RADAR_PALETTE_STYLE_CSS).not.toContain("--warning");
+
+    // 超过 8 个模型时，第 9 个切换为虚线 + 空心节点加以区分
+    expect(resolveRadarSeriesVisual(0)).toEqual({
+      color: "var(--radar-c1)",
+      strokeDasharray: undefined,
+      hollowMarker: false,
+    });
+    expect(resolveRadarSeriesVisual(8)).toEqual({
+      color: "var(--radar-c1)",
+      strokeDasharray: "5 3",
+      hollowMarker: true,
+    });
+  });
+
+  it("同屏相同相对更新时间只在页头显示一次，不重复出现在多张卡片上", async () => {
+    // 全部 5 个板块都在 5 分钟前（1797664500 - 300 = 1797664200）更新
+    setupRadarMock({
+      sections: {
+        iq: { data: SAMPLE_IQ, fetched_at: 1797664200 },
+        speed: { data: SAMPLE_SPEED, fetched_at: 1797664200 },
+        effort: { data: SAMPLE_EFFORT, fetched_at: 1797664200 },
+        mode: { data: SAMPLE_MODE, fetched_at: 1797664200 },
+        reset: { data: SAMPLE_RESET, fetched_at: 1797664200 },
+      },
+    });
+
+    render(<RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />);
+    await screen.findByRole("region", { name: "模型智商排行" });
+
+    const matches = screen.getAllByText("5 分钟前更新");
+    expect(matches).toHaveLength(1);
   });
 
   it("重置预告统计口径：近期样本对比、统计起点北京时间与少于 10 次不画小时分布图", () => {

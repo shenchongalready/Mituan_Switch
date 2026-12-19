@@ -35,6 +35,10 @@ import {
   type RadarIqRow,
 } from "./radarModel";
 import {
+  DEFAULT_VISIBLE_SERIES_COUNT,
+  resolveRadarSeriesVisual,
+} from "./radarPalette";
+import {
   RadarExternalLink,
   RadarFreshnessTag,
   RadarPanel,
@@ -47,16 +51,9 @@ interface RadarIqViewProps {
   allowedModels: ReadonlySet<string>;
   iqState: SectionQueryState<RadarIqData>;
   onRetry: () => void;
+  nowSeconds: number;
+  sharedRelativeUpdate: string | null;
 }
-
-const SERIES_COLORS = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--direct-fill)",
-  "var(--stack-fill)",
-  "var(--route-fill)",
-  "var(--warning)",
-] as const;
 
 const HEAT_MIX_PCT: Record<1 | 2 | 3 | 4, number> = {
   1: 12,
@@ -152,27 +149,26 @@ function RadarFloatCard({
 function IqTrendPanel({
   data,
   models,
-  fetchedAt,
-  stale,
 }: {
   data: RadarIqData;
   models: string[];
-  fetchedAt?: number | null;
-  stale?: boolean;
 }) {
   const { trend } = data;
   const box = useMeasuredWidth(720, 320);
   const [hiddenModels, setHiddenModels] = useState<Set<string> | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
-  const defaultHidden = useMemo(() => new Set(models.slice(4)), [models]);
+  const defaultHidden = useMemo(
+    () => new Set(models.slice(DEFAULT_VISIBLE_SERIES_COUNT)),
+    [models],
+  );
   const hidden = hiddenModels ?? defaultHidden;
 
   const seriesList = useMemo(() => {
     return models
       .map((model, idx) => ({
         model,
-        color: SERIES_COLORS[idx % SERIES_COLORS.length],
+        visual: resolveRadarSeriesVisual(idx),
         points: trend.map(
           (batch) => batch.best.find((p) => p.model === model) ?? null,
         ),
@@ -232,10 +228,9 @@ function IqTrendPanel({
       title="历史轮次趋势（近 15 天）"
       subtitle={
         trend.length > 0
-          ? `共 ${trend.length} 轮评测，按轮次等距排列；每个点取该模型当轮最高分，空心点代表评分规则变更`
+          ? `共 ${trend.length} 轮评测，按轮次等距排列；默认显示前 ${Math.min(DEFAULT_VISIBLE_SERIES_COUNT, seriesList.length)} 个模型（可点选切换），空心点代表评分规则变更`
           : "近 15 天各轮评测最高分走势"
       }
-      headerRight={<RadarFreshnessTag fetchedAt={fetchedAt} stale={stale} />}
       footerLeft={
         <span>
           数据来源：
@@ -279,9 +274,17 @@ function IqTrendPanel({
                 >
                   <span
                     aria-hidden="true"
-                    className="h-2 w-2 rounded-full"
+                    className={cn(
+                      "h-2 w-2 rounded-full",
+                      series.visual.hollowMarker && "border-[1.5px] bg-surface",
+                    )}
                     style={{
-                      backgroundColor: series.color,
+                      backgroundColor: series.visual.hollowMarker
+                        ? undefined
+                        : series.visual.color,
+                      borderColor: series.visual.hollowMarker
+                        ? series.visual.color
+                        : undefined,
                       opacity: active ? 1 : 0.4,
                     }}
                   />
@@ -289,6 +292,27 @@ function IqTrendPanel({
                 </button>
               );
             })}
+            {seriesList.length > DEFAULT_VISIBLE_SERIES_COUNT && (
+              <button
+                type="button"
+                onClick={() =>
+                  setHiddenModels(
+                    hidden.size > 0
+                      ? new Set()
+                      : new Set(
+                          seriesList
+                            .slice(DEFAULT_VISIBLE_SERIES_COUNT)
+                            .map((s) => s.model),
+                        ),
+                  )
+                }
+                className="ms-1 cursor-pointer rounded-control px-2 py-1 text-caption font-medium text-action-text transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {hidden.size > 0
+                  ? `显示全部 (${seriesList.length})`
+                  : `仅看前 ${DEFAULT_VISIBLE_SERIES_COUNT}`}
+              </button>
+            )}
           </div>
 
           <div
@@ -363,7 +387,8 @@ function IqTrendPanel({
                         y1={yOf(pt.score)}
                         x2={xOf(idx + 1)}
                         y2={yOf(next.score)}
-                        stroke={series.color}
+                        stroke={series.visual.color}
+                        strokeDasharray={series.visual.strokeDasharray}
                         strokeWidth={2}
                         strokeLinecap="round"
                       />
@@ -379,14 +404,16 @@ function IqTrendPanel({
                           r={
                             hoverIndex === idx
                               ? 4.4
-                              : ruleChanged(idx)
+                              : ruleChanged(idx) || series.visual.hollowMarker
                                 ? 3.5
                                 : 2.8
                           }
                           fill={
-                            ruleChanged(idx) ? "var(--bg-card)" : series.color
+                            ruleChanged(idx) || series.visual.hollowMarker
+                              ? "var(--bg-card)"
+                              : series.visual.color
                           }
-                          stroke={series.color}
+                          stroke={series.visual.color}
                           strokeWidth={1.8}
                         />
                       ),
@@ -437,7 +464,7 @@ function IqTrendPanel({
                       {
                         label: `${s.model} (${pt.effort})`,
                         value: pt.score.toFixed(1),
-                        color: s.color,
+                        color: s.visual.color,
                       },
                     ];
                   })}
@@ -465,6 +492,9 @@ function IqParetoPanel({
   scoreMax: number;
 }) {
   const [axis, setAxis] = useState<ParetoAxis>("minutes");
+  const [tableScope, setTableScope] = useState<"highlights" | "all">(
+    rows.length > 10 ? "highlights" : "all",
+  );
   const [hoveredRow, setHoveredRow] = useState<RadarIqRow | null>(null);
   const [sort, setSort] = useState<{
     key: ParetoSortKey;
@@ -542,13 +572,27 @@ function IqParetoPanel({
     );
   };
 
+  const modelBestSet = useMemo(() => {
+    const set = new Set<RadarIqRow>();
+    for (const m of models) {
+      const b = pickBestEffortRow(rows, m, "total");
+      if (b) set.add(b);
+    }
+    return set;
+  }, [rows, models]);
+
+  const scopedRows = useMemo(() => {
+    if (rows.length <= 10 || tableScope === "all") return rows;
+    return rows.filter((r) => frontierSet.has(r) || modelBestSet.has(r));
+  }, [rows, tableScope, frontierSet, modelBestSet]);
+
   const sortedRows = useMemo(() => {
     const collator = new Intl.Collator("zh-CN", {
       numeric: true,
       sensitivity: "base",
     });
     const factor = sort.dir === "asc" ? 1 : -1;
-    return [...rows].sort((a, b) => {
+    return [...scopedRows].sort((a, b) => {
       if (sort.key === "model") {
         return (
           factor *
@@ -564,7 +608,7 @@ function IqParetoPanel({
         factor * (computeParetoX(a, sort.key) - computeParetoX(b, sort.key))
       );
     });
-  }, [rows, sort]);
+  }, [scopedRows, sort]);
 
   const renderSortTh = (
     key: ParetoSortKey,
@@ -605,17 +649,31 @@ function IqParetoPanel({
       title="性价比对比（帕累托前沿）"
       subtitle="越靠左上性价比越高。综合成本 = 每题费用 × (每题分钟 ÷ 10)²；费用按公开标准 API 价格估算，非米团实际扣费"
       headerRight={
-        <SegmentedControl<ParetoAxis>
-          size="sm"
-          aria-label="成本对比维度"
-          value={axis}
-          onValueChange={setAxis}
-          items={[
-            { value: "minutes", label: "每题耗时" },
-            { value: "cost", label: "每题费用" },
-            { value: "index", label: "综合成本" },
-          ]}
-        />
+        <>
+          {rows.length > 10 && (
+            <SegmentedControl<"highlights" | "all">
+              size="sm"
+              aria-label="明细表范围"
+              value={tableScope}
+              onValueChange={setTableScope}
+              items={[
+                { value: "highlights", label: "前沿与最佳档" },
+                { value: "all", label: `全部 (${rows.length})` },
+              ]}
+            />
+          )}
+          <SegmentedControl<ParetoAxis>
+            size="sm"
+            aria-label="成本对比维度"
+            value={axis}
+            onValueChange={setAxis}
+            items={[
+              { value: "minutes", label: "每题耗时" },
+              { value: "cost", label: "每题费用" },
+              { value: "index", label: "综合成本" },
+            ]}
+          />
+        </>
       }
       footerLeft={
         <span>
@@ -700,18 +758,18 @@ function IqParetoPanel({
             {rows.map((row) => {
               const onFrontier = frontierSet.has(row);
               const colorIdx = Math.max(0, models.indexOf(row.model));
-              const color = SERIES_COLORS[colorIdx % SERIES_COLORS.length];
+              const visual = resolveRadarSeriesVisual(colorIdx);
               const isHover = hoveredRow === row;
               return (
                 <circle
                   key={`${row.model}:${row.effort}`}
                   cx={xOfRow(row)}
                   cy={yOfScore(row.total)}
-                  r={isHover ? 6 : onFrontier ? 4.8 : 3.6}
-                  fill={color}
-                  fillOpacity={onFrontier ? 1 : 0.48}
-                  stroke="var(--bg-card)"
-                  strokeWidth={1.4}
+                  r={isHover ? 6 : onFrontier ? 5 : 3.3}
+                  fill={visual.hollowMarker ? "var(--bg-card)" : visual.color}
+                  fillOpacity={onFrontier ? 1 : 0.38}
+                  stroke={visual.hollowMarker ? visual.color : "var(--bg-card)"}
+                  strokeWidth={visual.hollowMarker ? 1.8 : 1.4}
                   className="cursor-pointer"
                   onMouseEnter={() => setHoveredRow(row)}
                 />
@@ -815,7 +873,7 @@ function IqParetoPanel({
               const each = computePerTask(row);
               const onFrontier = frontierSet.has(row);
               const colorIdx = Math.max(0, models.indexOf(row.model));
-              const color = SERIES_COLORS[colorIdx % SERIES_COLORS.length];
+              const visual = resolveRadarSeriesVisual(colorIdx);
               return (
                 <tr
                   key={`${row.model}:${row.effort}`}
@@ -836,8 +894,18 @@ function IqParetoPanel({
                     <span className="inline-flex items-center gap-2">
                       <span
                         aria-hidden="true"
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{ backgroundColor: color }}
+                        className={cn(
+                          "h-2 w-2 shrink-0 rounded-full",
+                          visual.hollowMarker && "border-[1.5px] bg-surface",
+                        )}
+                        style={{
+                          backgroundColor: visual.hollowMarker
+                            ? undefined
+                            : visual.color,
+                          borderColor: visual.hollowMarker
+                            ? visual.color
+                            : undefined,
+                        }}
                       />
                       {row.model}
                     </span>
@@ -871,7 +939,7 @@ function IqParetoPanel({
                         chip={{
                           key: "frontier",
                           label: "前沿最优",
-                          tone: "route",
+                          tone: "success",
                         }}
                       />
                     ) : (
@@ -894,6 +962,8 @@ export function RadarIqView({
   allowedModels,
   iqState,
   onRetry,
+  nowSeconds,
+  sharedRelativeUpdate,
 }: RadarIqViewProps) {
   const [metric, setMetric] = useState<IqMetric>("total");
   const [chosenCell, setChosenCell] = useState<{
@@ -1037,6 +1107,8 @@ export function RadarIqView({
             <RadarFreshnessTag
               fetchedAt={iqState.snapshot?.fetchedAt}
               stale={iqState.snapshot?.stale}
+              nowSeconds={nowSeconds}
+              suppressIfRelativeEquals={sharedRelativeUpdate}
             />
           </>
         }
@@ -1296,12 +1368,7 @@ export function RadarIqView({
       </RadarPanel>
 
       {/* 2. 历史轮次趋势 */}
-      <IqTrendPanel
-        data={data}
-        models={orderedModels}
-        fetchedAt={iqState.snapshot?.fetchedAt}
-        stale={iqState.snapshot?.stale}
-      />
+      <IqTrendPanel data={data} models={orderedModels} />
 
       {/* 3. 性价比对比（帕累托前沿 + 可排序表格） */}
       <IqParetoPanel
