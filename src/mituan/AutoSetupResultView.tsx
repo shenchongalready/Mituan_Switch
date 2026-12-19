@@ -633,6 +633,9 @@ export function AutoSetupResultView({
                   const unchangedCount = group.items.length - changedCount;
                   const needsRestart =
                     group.restartRequired || restartToolSet.has(group.app);
+                  const hasModelRestored = group.items.some(
+                    (i) => i.model_restored === true,
+                  );
                   const unsupportedPools =
                     unsupportedByApp.get(group.app) ?? [];
 
@@ -656,6 +659,15 @@ export function AutoSetupResultView({
                           <span className="shrink-0 text-body font-medium text-fg-1">
                             {toolNames[group.app]}
                           </span>
+                          {hasModelRestored && (
+                            <CardChipBadge
+                              chip={{
+                                key: "model-restored",
+                                label: "模型已恢复默认",
+                                tone: "warning",
+                              }}
+                            />
+                          )}
                           {VENDOR_LOGIN_TOOLS.includes(group.app) && (
                             <span className="hidden truncate text-caption text-fg-3 md:inline">
                               · 需先在工具里登录厂商自己的账号
@@ -718,7 +730,8 @@ export function AutoSetupResultView({
                             return (
                               <div
                                 key={`${item.plan_id ?? item.pool_title}-${idx}`}
-                                className="flex flex-wrap items-center justify-between gap-2"
+                                data-sync-pool-row={`${group.app}-${item.plan_id ?? idx}`}
+                                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
                               >
                                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                   {item.pool_type && (
@@ -737,6 +750,14 @@ export function AutoSetupResultView({
                                   )}
                                   {mode && (
                                     <span className="text-fg-3">· {mode}</span>
+                                  )}
+                                  {item.model_restored === true && (
+                                    <span
+                                      data-sync-pool-restored-reason
+                                      className="rounded-[4px] bg-warning-soft px-1.5 py-0.5 font-medium text-warning-text"
+                                    >
+                                      {item.reason ?? "模型已恢复默认"}
+                                    </span>
                                   )}
                                 </div>
                                 <span

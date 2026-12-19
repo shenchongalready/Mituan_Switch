@@ -77,6 +77,10 @@ export interface AutoSetupToolItem {
   code?: string;
   /** 是否可重试 */
   retryable?: boolean;
+  /** 同步时该号池卡片是否已将自定义模型恢复为号池默认模型 */
+  model_restored?: boolean;
+  /** 同步该号池卡片时的附加说明（如模型恢复说明），原样显示 */
+  reason?: string;
 }
 
 export interface AutoSetupSkippedItem {

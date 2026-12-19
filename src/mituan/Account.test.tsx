@@ -2306,3 +2306,227 @@ it("handles backend example-direct, example-partial, and 3-tools-2-pools-up-to-d
   expect(screen.getByText("未安装的工具 10 款，安装后再同步")).toBeTruthy();
   commonView.unmount();
 });
+
+it("marks model_restored on collapsed tool summaries and only on the restored pool row for sync-response.json while leaving noop-response.json unmarked", () => {
+  const uninstalledTen = [
+    "claude-desktop",
+    "gemini",
+    "opencode",
+    "mcode",
+    "kimi",
+    "dsh",
+    "agy",
+    "workbuddy",
+    "zcode",
+    "qoder",
+  ] as const;
+
+  // 1) sync-response.json（3 条恢复：claude 的 MiniMax、codex 的 GPT、grokbuild 的 GPT）
+  const syncResponseView = mount(
+    <AutoSetupResultView
+      syncOnly
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [],
+        updated: [
+          {
+            app: "claude",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · GPT",
+            restart_required: false,
+          },
+          {
+            app: "claude",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax",
+            restart_required: true,
+            reason: "模型已恢复为 MiniMax-M4",
+            model_restored: true,
+          },
+          {
+            app: "codex",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax",
+            restart_required: false,
+          },
+          {
+            app: "codex",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · GPT",
+            restart_required: true,
+            reason: "模型已恢复为 gpt-6.3-astra",
+            model_restored: true,
+          },
+          {
+            app: "grokbuild",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax",
+            restart_required: false,
+          },
+          {
+            app: "grokbuild",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            status: "updated",
+            code: "CARD_UPDATED",
+            retryable: false,
+            mituan_card_name: "米团 · GPT",
+            restart_required: true,
+            reason: "模型已恢复为 gpt-6.3-astra",
+            model_restored: true,
+          },
+        ],
+        skipped: uninstalledTen.map((app) => ({
+          app,
+          status: "skipped",
+          code: "NOT_INSTALLED",
+          retryable: false,
+          reason: "未检测到安装，安装后再同步。",
+        })),
+        conflicts: [],
+        restart_tools: ["claude", "codex", "grokbuild"],
+      }}
+    />,
+  );
+
+  // 成功数量、重开清单、重试逻辑均保持不变
+  expect(screen.getByText("已为 3 款工具更新 6 张米团卡片")).toBeTruthy();
+  expect(
+    syncResponseView.container.querySelector("[data-sync-restart-row]"),
+  ).toHaveTextContent("Claude Code、Codex、Grok Build");
+  expect(screen.queryByRole("button", { name: "重新同步" })).toBeNull();
+
+  // 折叠状态下三款工具的 summary 行均可见「模型已恢复默认」标记
+  for (const app of ["claude", "codex", "grokbuild"] as const) {
+    const details = syncResponseView.container.querySelector(
+      `details[data-sync-tool-row="${app}"]`,
+    ) as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.querySelector("summary")).toHaveTextContent(
+      "模型已恢复默认",
+    );
+  }
+
+  // 只标发生恢复的那个号池并原样显示 reason，同一工具的另一号池不标
+  expect(
+    syncResponseView.container.querySelector(
+      '[data-sync-pool-row="claude-27"] [data-sync-pool-restored-reason]',
+    ),
+  ).toHaveTextContent("模型已恢复为 MiniMax-M4");
+  expect(
+    syncResponseView.container.querySelector(
+      '[data-sync-pool-row="claude-17"] [data-sync-pool-restored-reason]',
+    ),
+  ).toBeNull();
+
+  expect(
+    syncResponseView.container.querySelector(
+      '[data-sync-pool-row="codex-17"] [data-sync-pool-restored-reason]',
+    ),
+  ).toHaveTextContent("模型已恢复为 gpt-6.3-astra");
+  expect(
+    syncResponseView.container.querySelector(
+      '[data-sync-pool-row="codex-27"] [data-sync-pool-restored-reason]',
+    ),
+  ).toBeNull();
+
+  expect(
+    syncResponseView.container.querySelector(
+      '[data-sync-pool-row="grokbuild-17"] [data-sync-pool-restored-reason]',
+    ),
+  ).toHaveTextContent("模型已恢复为 gpt-6.3-astra");
+  expect(
+    syncResponseView.container.querySelector(
+      '[data-sync-pool-row="grokbuild-27"] [data-sync-pool-restored-reason]',
+    ),
+  ).toBeNull();
+  syncResponseView.unmount();
+
+  // 2) noop-response.json（无恢复）
+  const noopView = mount(
+    <AutoSetupResultView
+      syncOnly
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [],
+        updated: (["claude", "codex", "grokbuild"] as const).flatMap((app) => [
+          {
+            app,
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            status: "unchanged" as const,
+            code: "UP_TO_DATE",
+            retryable: false,
+            mituan_card_name: "米团 · GPT",
+            restart_required: false,
+          },
+          {
+            app,
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            status: "unchanged" as const,
+            code: "UP_TO_DATE",
+            retryable: false,
+            mituan_card_name: "米团 · MiniMax",
+            restart_required: false,
+          },
+        ]),
+        skipped: uninstalledTen.map((app) => ({
+          app,
+          status: "skipped",
+          code: "NOT_INSTALLED",
+          retryable: false,
+          reason: "未检测到安装，安装后再同步。",
+        })),
+        conflicts: [],
+        restart_tools: [],
+      }}
+    />,
+  );
+  expect(screen.getByText("3 款工具的 6 张米团卡片均已是最新")).toBeTruthy();
+  expect(screen.queryByText("模型已恢复默认")).toBeNull();
+  expect(
+    noopView.container.querySelector("[data-sync-pool-restored-reason]"),
+  ).toBeNull();
+  noopView.unmount();
+});
