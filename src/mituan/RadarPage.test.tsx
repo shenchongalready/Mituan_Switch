@@ -1,0 +1,792 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  computeBeijingHourlyDistribution,
+  parseRadarReset,
+  summarizeResetForecast,
+} from "./radarModel";
+import type { Pool } from "./types";
+import { RadarPage } from "./RadarPage";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("@/lib/api/settings", () => ({
+  settingsApi: {
+    openExternal: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+const makePool = (
+  title: string,
+  allowedModels: string[],
+  status = "active",
+): Pool => ({
+  title,
+  plan_id: "1",
+  pool_type: "gpt",
+  bundles: ["Team"],
+  status,
+  reset_at: 1798000000,
+  allowed_models: allowedModels,
+  authorized: true,
+  used_quota: 100,
+  total_quota: 1000,
+  remaining_quota: 900,
+  remaining_percent: 90,
+});
+
+const SAMPLE_IQ = {
+  round: {
+    id: "round-r2",
+    state: "published",
+    total: 232,
+    answered: 232,
+    graded: 232,
+    started_at: 1795361153,
+    completed_at: 1795397062,
+  },
+  score_max: 150,
+  models: [
+    { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "xhigh"] },
+    { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", efforts: ["xhigh"] },
+    { id: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["max"] },
+  ],
+  rows: [
+    {
+      model: "gpt-6.2-sol",
+      effort: "low",
+      total: 117.4,
+      combined: 69,
+      pompeii: 100,
+      pelican: 99,
+      candy: true,
+      cost_usd: 0.4,
+      minutes: 8,
+    },
+    {
+      model: "gpt-6.2-sol",
+      effort: "xhigh",
+      total: 137.2,
+      combined: 79,
+      pompeii: 100,
+      pelican: 99,
+      candy: true,
+      cost_usd: 1.2,
+      minutes: 24,
+    },
+    {
+      model: "gpt-6.2-astra",
+      effort: "xhigh",
+      total: 130.5,
+      combined: 70,
+      pompeii: 96,
+      pelican: 94,
+      candy: true,
+      cost_usd: 1.0,
+      minutes: 20,
+    },
+    {
+      model: "gpt-6-luna",
+      effort: "max",
+      total: 89,
+      combined: 40,
+      pompeii: 50,
+      pelican: 50,
+      candy: false,
+      cost_usd: 0.04,
+      minutes: 20,
+    },
+  ],
+  trend: [
+    {
+      id: "r-a",
+      started_at: 1795140000,
+      completed_at: 1795143600,
+      key: "f",
+      best: [
+        { model: "gpt-6.2-sol", effort: "xhigh", score: 130 },
+        { model: "gpt-6.2-astra", effort: "xhigh", score: 126 },
+      ],
+    },
+    {
+      id: "r-b",
+      started_at: 1795168800,
+      completed_at: 1795172400,
+      key: "f",
+      best: [
+        { model: "gpt-6.2-sol", effort: "xhigh", score: 132 },
+        { model: "gpt-6.2-astra", effort: "xhigh", score: 128 },
+      ],
+    },
+    {
+      id: "r-c",
+      started_at: 1795312800,
+      completed_at: 1795316400,
+      key: "g",
+      best: [
+        { model: "gpt-6.2-sol", effort: "xhigh", score: 137.2 },
+        { model: "gpt-6.2-astra", effort: "xhigh", score: 130.5 },
+      ],
+    },
+  ],
+};
+
+const SAMPLE_SPEED = {
+  from: 1795413565,
+  to: 1795413865,
+  spark_seconds: 15,
+  items: [
+    {
+      model: "gpt-6.2-sol",
+      requests: 521,
+      devices: 65,
+      low_sample: false,
+      tok_s: 45.98,
+      spark: [43.5, 44.8, 45.2, 46.5],
+      sources: [
+        { source: "codex", requests: 476 },
+        { source: "pi", requests: 45 },
+      ],
+    },
+    {
+      model: "gpt-6.2-astra",
+      requests: 236,
+      devices: 30,
+      low_sample: true,
+      tok_s: 26.4,
+      spark: [25, 27],
+      sources: [{ source: "codex", requests: 236 }],
+    },
+    {
+      model: "claude-opus-5-5",
+      requests: 86,
+      devices: 9,
+      low_sample: false,
+      tok_s: 93.9,
+      spark: [],
+      sources: [],
+    },
+  ],
+};
+
+const SAMPLE_EFFORT = {
+  from: 1795406700,
+  to: 1795413850,
+  requests: 20000,
+  models: [
+    {
+      model: "gpt-6.2-sol",
+      requests: 15000,
+      low_sample: false,
+      tok_s: 44.56,
+      efforts: [
+        { effort: "high", requests: 6000, tok_s: 41 },
+        { effort: "xhigh", requests: 3000, tok_s: 39 },
+        { effort: "max", requests: 1000, tok_s: 30 },
+        { effort: "unknown", requests: 5000, tok_s: null },
+      ],
+    },
+    {
+      model: "gpt-6-luna",
+      requests: 1058,
+      low_sample: false,
+      tok_s: 50,
+      efforts: [{ effort: "max", requests: 500, tok_s: 50 }],
+    },
+  ],
+};
+
+const SAMPLE_MODE = {
+  from: 1794808800,
+  to: 1795413600,
+  rows: [
+    {
+      model: "gpt-6.2-sol",
+      mode: "standard",
+      available: true,
+      tok_s: 31.1,
+      ratio: 1,
+      devices: 383,
+    },
+    {
+      model: "gpt-6.2-sol",
+      mode: "fast",
+      available: true,
+      tok_s: 47.3,
+      ratio: 1.5212,
+      devices: 101,
+    },
+    {
+      model: "gpt-6.2-sol",
+      mode: "ultrafast",
+      available: false,
+      tok_s: null,
+      ratio: null,
+      devices: 0,
+    },
+  ],
+};
+
+const SAMPLE_RESET = {
+  updated_at: 1797665208,
+  alert: {
+    kind: "watch",
+    state: "active",
+    url: "https://x.com/thsottiaux/status/2134162240869916889",
+    translation_status: "translated",
+    summary: "OK fine. Reset landing tomorrow by 4pm PST. Merry GPT-6.3 Astra.",
+    localized_summary:
+      "好的。明天下午 4 点 PST 前重置着陆。祝 GPT-6.3 Astra 快乐。",
+    window: {
+      start_at: 1797658903,
+      // 2026-12-20 08:00:00 Asia/Shanghai = 2026-12-20 00:00:00 UTC = 1797724800
+      end_at: 1797724800,
+    },
+  },
+  probabilities: {
+    rounded_24h: 12,
+    range_24h: { lower: 0.05, upper: 0.264 },
+    rounded_48h: 23,
+    range_48h: { lower: 0.121, upper: 0.384 },
+    commitment_floor_percent: 93,
+  },
+  last_reset_at: 1797048002,
+  waiting_days: 7.14,
+  pace_days: 9.09,
+  wait_comparison: {
+    sample: 4,
+    median_days: 7.4,
+    mean_days: 7.3,
+    longest_days: 13.3,
+    shorter_share: 0.5,
+  },
+  history: {
+    // 2026-09-29 08:00:00 Asia/Shanghai = 2026-09-29 00:00:00 UTC = 1790640000
+    coverage_start: 1790640000,
+    times: [1796282875, 1797048002],
+    global: 15,
+    banked: 6,
+  },
+};
+
+interface MockServerOptions {
+  pools?: Pool[];
+  sections?: Partial<
+    Record<
+      string,
+      { data: unknown; stale?: boolean; fetched_at?: number } | "error"
+    >
+  >;
+}
+
+function setupRadarMock(options: MockServerOptions = {}) {
+  const pools = options.pools ?? [
+    makePool("GPT", ["gpt-6.2-sol", "gpt-6.2-astra"]),
+  ];
+  const defaultSections: Record<
+    string,
+    { data: unknown; stale?: boolean; fetched_at?: number } | "error"
+  > = {
+    iq: { data: SAMPLE_IQ },
+    speed: { data: SAMPLE_SPEED },
+    effort: { data: SAMPLE_EFFORT },
+    mode: { data: SAMPLE_MODE },
+    reset: { data: SAMPLE_RESET },
+  };
+  const merged = { ...defaultSections, ...options.sections };
+
+  invokeMock.mockImplementation(
+    async (
+      cmd: string,
+      payload?: { action?: string; args?: { section?: string } },
+    ) => {
+      if (cmd !== "mituan_account") throw new Error(`unexpected cmd ${cmd}`);
+      if (payload?.action === "pools") {
+        return pools;
+      }
+      if (payload?.action === "radar") {
+        const section = payload.args?.section ?? "";
+        const entry = merged[section];
+        if (!entry || entry === "error") {
+          throw { code: "NETWORK" };
+        }
+        return {
+          data: entry.data,
+          fetched_at: entry.fetched_at ?? 1795413900,
+          stale: entry.stale ?? false,
+        };
+      }
+      throw new Error(`unexpected action ${payload?.action}`);
+    },
+  );
+}
+
+const writeTextMock = vi.fn<(text: string) => Promise<void>>();
+
+beforeEach(() => {
+  invokeMock.mockReset();
+  writeTextMock.mockReset().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: writeTextMock },
+  });
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: "visible",
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("RadarPage", () => {
+  it("只显示有效号池白名单内的模型，排除暂停号池与池外模型，且页面不出现违禁词", async () => {
+    setupRadarMock({
+      pools: [
+        makePool("GPT", ["gpt-6.2-sol", "gpt-6.2-astra"], "active"),
+        makePool("PausedPool", ["gpt-6-luna"], "paused"),
+      ],
+    });
+
+    // 距离 1797724800 还有 16 小时 45 分 = 60300 秒 -> now = 1797664500
+    const { container } = render(
+      <RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />,
+    );
+
+    const iqRegion = await screen.findByRole("region", {
+      name: "模型智商排行",
+    });
+    expect(iqRegion).toHaveTextContent("gpt-6.2-sol");
+    expect(iqRegion).toHaveTextContent("gpt-6.2-astra");
+    expect(screen.queryByText(/gpt-6-luna/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/claude-opus-5-5/)).not.toBeInTheDocument();
+
+    // 顶部精简重置预告：北京时间 24 小时制、倒计时、概率区间、机器翻译与源站链接
+    const resetStrip = screen.getByRole("region", { name: "重置预告速览" });
+    expect(resetStrip).toHaveTextContent(
+      "Tibo 承诺重置 · 北京时间 12 月 20 日 08:00 前",
+    );
+    expect(resetStrip).toHaveTextContent("还有 16 小时 45 分");
+    expect(resetStrip).toHaveTextContent(
+      "未来 24 小时重置概率 12%（区间 5%–26%）",
+    );
+    expect(resetStrip).toHaveTextContent(
+      "已经等了 7.1 天，近期大约每 9.1 天重置一次",
+    );
+    expect(resetStrip).toHaveTextContent(
+      "9 月 29 日以来 21 次（全局 15、备用 6）",
+    );
+    expect(resetStrip).not.toHaveTextContent("历史共");
+    expect(resetStrip).toHaveTextContent("机器翻译");
+    expect(
+      within(resetStrip).getByRole("link", { name: "codex-reset.com" }),
+    ).toHaveAttribute("href", "https://codex-reset.com/");
+
+    // 雷达源站署名链接
+    const radarLinks = screen.getAllByRole("link", { name: "codexradar.com" });
+    expect(radarLinks.length).toBeGreaterThan(0);
+    expect(radarLinks[0]).toHaveAttribute("href", "https://codexradar.com/");
+
+    // 严禁出现"官方"与"等待翻译"
+    expect(container.textContent).not.toContain("官方");
+    expect(container.textContent).not.toContain("等待翻译");
+  });
+
+  it("没有号池或号池全部暂停时给出说明，且不请求任何雷达板块", async () => {
+    setupRadarMock({
+      pools: [makePool("GPT", ["gpt-6.2-sol"], "paused")],
+    });
+
+    render(<RadarPage />);
+
+    expect(await screen.findByText("当前所在号池已暂停")).toBeInTheDocument();
+    const radarCalls = invokeMock.mock.calls.filter(
+      ([, payload]) => payload?.action === "radar",
+    );
+    expect(radarCalls).toHaveLength(0);
+  });
+
+  it("网关尚未开放重置预告板块或单板块失败时，优雅显示暂时取不到并保留其余板块与重试按钮", async () => {
+    setupRadarMock({
+      sections: {
+        reset: "error",
+        speed: { data: SAMPLE_SPEED, stale: true, fetched_at: 1795413900 },
+      },
+    });
+
+    render(<RadarPage />);
+
+    const resetStrip = await screen.findByRole("region", {
+      name: "重置预告速览",
+    });
+    expect(resetStrip).toHaveTextContent("暂时无法获取重置预告");
+    expect(
+      within(resetStrip).getByRole("button", { name: "重试" }),
+    ).toBeInTheDocument();
+
+    const speedCard = await screen.findByRole("region", {
+      name: "实时响应速度（近 5 分钟）",
+    });
+    expect(speedCard).toHaveTextContent("旧数据");
+    expect(speedCard).toHaveTextContent("gpt-6.2-sol");
+  });
+
+  it("Tibo 原话未完成翻译时只显示英文原文，不显示等待翻译占位", async () => {
+    setupRadarMock({
+      sections: {
+        reset: {
+          data: {
+            ...SAMPLE_RESET,
+            alert: {
+              ...SAMPLE_RESET.alert,
+              translation_status: "pending",
+              localized_summary: "",
+            },
+          },
+        },
+      },
+    });
+
+    render(<RadarPage nowOverrideSeconds={1797664500} />);
+
+    const resetStrip = await screen.findByRole("region", {
+      name: "重置预告速览",
+    });
+    expect(
+      await within(resetStrip).findByText(/Reset landing tomorrow by 4pm PST/),
+    ).toBeInTheDocument();
+    expect(resetStrip).not.toHaveTextContent("机器翻译");
+    expect(resetStrip).not.toHaveTextContent("等待翻译");
+  });
+
+  it("模型智商视图：只请求 iq 板块、按最高分排模型、固定列不透明、支持切题、复制配置与日期去重", async () => {
+    setupRadarMock({
+      sections: {
+        iq: {
+          data: {
+            ...SAMPLE_IQ,
+            // 源数据把分数更低的模型排在前面，界面仍应将最高分排在第一行
+            models: [SAMPLE_IQ.models[1], SAMPLE_IQ.models[0]],
+          },
+        },
+      },
+    });
+
+    const { container } = render(<RadarPage initialTab="iq" />);
+
+    const matrixPanel = await screen.findByRole("region", {
+      name: "评分矩阵（模型 × 推理强度）",
+    });
+
+    // 只请求了 pools 和 iq，不拉取 speed / effort / mode / reset
+    const radarSections = invokeMock.mock.calls
+      .filter(([, payload]) => payload?.action === "radar")
+      .map(([, payload]) => payload.args.section);
+    expect(radarSections).toEqual(["iq"]);
+
+    // 行顺序按最高总分降序，且左侧固定列具备 sticky + 不透明实心底色
+    const matrixTable = within(matrixPanel).getByRole("table");
+    const rowHeaders = within(matrixTable).getAllByRole("rowheader");
+    expect(rowHeaders.map((th) => th.textContent)).toEqual([
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+    ]);
+    for (const th of rowHeaders) {
+      expect(th).toHaveClass("sticky", "bg-surface");
+    }
+    expect(
+      within(matrixTable).getByRole("columnheader", { name: "模型" }),
+    ).toHaveClass("sticky", "bg-subtle");
+
+    // 点击低档单元格并复制 Codex 配置
+    fireEvent.click(
+      within(matrixPanel).getByRole("button", {
+        name: "gpt-6.2-sol 的 low 档：117.4",
+      }),
+    );
+    expect(matrixPanel).toHaveTextContent("gpt-6.2-sol · low");
+    expect(matrixPanel).toHaveTextContent("秦始皇 69.0/100");
+
+    await act(async () => {
+      fireEvent.click(
+        within(matrixPanel).getByRole("button", {
+          name: "复制 gpt-6.2-sol 的 low 档配置",
+        }),
+      );
+    });
+    expect(writeTextMock).toHaveBeenCalledWith(
+      'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "low"',
+    );
+
+    // 切换到单题（秦始皇）时分数切换，行顺序保持不变
+    fireEvent.click(
+      within(matrixPanel).getByRole("button", { name: "秦始皇" }),
+    );
+    expect(
+      within(matrixPanel).getByRole("button", {
+        name: "gpt-6.2-sol 的 xhigh 档：79.0",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(matrixTable)
+        .getAllByRole("rowheader")
+        .map((th) => th.textContent),
+    ).toEqual(["gpt-6.2-sol", "gpt-6.2-astra"]);
+
+    // 历史趋势图按北京时间自然日去重（11/20 两轮只标一次 11/20，再标 11/22）
+    const trendChart = screen.getByRole("img", {
+      name: "各模型近 15 天最高分趋势",
+    });
+    const dates = [...trendChart.querySelectorAll("text")]
+      .map((node) => node.textContent)
+      .filter((txt) => txt?.includes("/"));
+    expect(dates).toEqual(["11/20", "11/22"]);
+
+    expect(container.textContent).not.toContain("官方");
+  });
+
+  it("窗口不可见时暂停自动轮询，不会在后台继续请求", async () => {
+    vi.useFakeTimers();
+    setupRadarMock();
+
+    render(<RadarPage initialTab="overview" nowOverrideSeconds={1797664500} />);
+
+    // 等待初始加载完成
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const initialCalls = invokeMock.mock.calls.length;
+    expect(initialCalls).toBeGreaterThanOrEqual(6);
+
+    // 窗口切入后台隐藏后推进 10 分钟：不应再触发任何新的定时请求
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(600_000);
+    });
+
+    expect(invokeMock.mock.calls.length).toBe(initialCalls);
+  });
+
+  it("watch + active 进行中：有 commitment_floor_percent 写 Tibo 承诺重置，无该值写 Tibo 预告重置，缺截止时间不显示倒计时", () => {
+    const withCommitment = summarizeResetForecast(SAMPLE_RESET, 1797664500);
+    expect(withCommitment.statusKind).toBe("active");
+    expect(withCommitment.badgeLabel).toBe("预告进行中");
+    expect(withCommitment.headline).toBe(
+      "Tibo 承诺重置 · 北京时间 12 月 20 日 08:00 前",
+    );
+    expect(withCommitment.countdown).toBe("还有 16 小时 45 分");
+
+    const withoutCommitmentNoDeadline = summarizeResetForecast(
+      {
+        ...SAMPLE_RESET,
+        alert: {
+          ...SAMPLE_RESET.alert,
+          window: null,
+        },
+        probabilities: {
+          ...SAMPLE_RESET.probabilities,
+          commitment_floor_percent: null,
+        },
+      },
+      1797664500,
+    );
+    expect(withoutCommitmentNoDeadline.statusKind).toBe("active");
+    expect(withoutCommitmentNoDeadline.badgeLabel).toBe("预告进行中");
+    expect(withoutCommitmentNoDeadline.headline).toBe("Tibo 预告重置");
+    expect(withoutCommitmentNoDeadline.headline).not.toContain("承诺");
+    expect(withoutCommitmentNoDeadline.countdown).toBeNull();
+  });
+
+  it("watch + expired 与 watch + active 但截止时间已到/已过：均显示预告已过期、停止倒计时且不推断是否已重置", () => {
+    const explicitExpired = summarizeResetForecast(
+      {
+        ...SAMPLE_RESET,
+        alert: {
+          ...SAMPLE_RESET.alert,
+          kind: "watch",
+          state: "expired",
+        },
+      },
+      1797664500,
+    );
+    expect(explicitExpired.statusKind).toBe("expired");
+    expect(explicitExpired.badgeLabel).toBe("预告已过期");
+    expect(explicitExpired.countdown).toBeNull();
+    expect(explicitExpired.headline).toBe(
+      "预告已过期 · 原截止时间 北京时间 12 月 20 日 08:00",
+    );
+
+    const pastDeadlineActive = summarizeResetForecast(
+      SAMPLE_RESET,
+      1797724800, // 恰好到达 end_at
+    );
+    expect(pastDeadlineActive.statusKind).toBe("expired");
+    expect(pastDeadlineActive.badgeLabel).toBe("预告已过期");
+    expect(pastDeadlineActive.countdown).toBeNull();
+  });
+
+  it("reset + confirmed：显示源站已确认重置，作为重置记录展示且不推断米团额度已到账", () => {
+    const confirmed = summarizeResetForecast(
+      {
+        ...SAMPLE_RESET,
+        alert: {
+          ...SAMPLE_RESET.alert,
+          kind: "reset",
+          state: "confirmed",
+        },
+      },
+      1797664500,
+    );
+    expect(confirmed.statusKind).toBe("confirmed");
+    expect(confirmed.badgeLabel).toBe("源站已确认重置");
+    expect(confirmed.countdown).toBeNull();
+    expect(confirmed.headline).toContain("源站已确认重置");
+    expect(confirmed.headline).not.toContain("已到账");
+  });
+
+  it("alert 为 null 时才显示暂无预告", () => {
+    const noAlert = summarizeResetForecast(
+      {
+        ...SAMPLE_RESET,
+        alert: null,
+      },
+      1797664500,
+    );
+    expect(noAlert.statusKind).toBe("none");
+    expect(noAlert.badgeLabel).toBe("暂无预告");
+    expect(noAlert.headline).toBe("暂无预告");
+    expect(noAlert.countdown).toBeNull();
+    expect(noAlert.quote).toBeNull();
+  });
+
+  it("alert 缺失 kind/state 或包含未知取值/未定义组合时：解析保留为未知，界面显示状态待确认，保留原话和链接，不显示倒计时与承诺", async () => {
+    const parsedMissing = parseRadarReset({
+      ...SAMPLE_RESET,
+      alert: {
+        url: SAMPLE_RESET.alert.url,
+        translation_status: "translated",
+        summary: SAMPLE_RESET.alert.summary,
+        localized_summary: SAMPLE_RESET.alert.localized_summary,
+        window: SAMPLE_RESET.alert.window,
+      },
+    });
+    expect(parsedMissing?.alert?.kind).toBe("未知");
+    expect(parsedMissing?.alert?.state).toBe("未知");
+
+    const parsedUnknown = parseRadarReset({
+      ...SAMPLE_RESET,
+      alert: {
+        ...SAMPLE_RESET.alert,
+        kind: "confirmed", // kind 不会等于 confirmed，应归为未知
+        state: "future_state",
+      },
+    });
+    expect(parsedUnknown?.alert?.kind).toBe("未知");
+    expect(parsedUnknown?.alert?.state).toBe("未知");
+
+    const parsedMismatched = parseRadarReset({
+      ...SAMPLE_RESET,
+      alert: {
+        ...SAMPLE_RESET.alert,
+        kind: "watch",
+        state: "confirmed", // 不在三种合法组合内，同样按状态待确认处理
+      },
+    });
+
+    for (const candidate of [
+      parsedMissing!,
+      parsedUnknown!,
+      parsedMismatched!,
+    ]) {
+      const summary = summarizeResetForecast(candidate, 1797664500);
+      expect(summary.statusKind).toBe("unknown");
+      expect(summary.badgeLabel).toBe("状态待确认");
+      expect(summary.headline).toBe("状态待确认");
+      expect(summary.countdown).toBeNull();
+      expect(summary.headline).not.toContain("承诺");
+      expect(summary.quote?.zh).toContain("明天下午 4 点 PST 前重置着陆");
+      expect(summary.quote?.url).toBe(SAMPLE_RESET.alert.url);
+    }
+
+    // 在页面 DOM 中同样验证缺失 kind/state 时的渲染结果
+    setupRadarMock({
+      sections: {
+        reset: {
+          data: {
+            ...SAMPLE_RESET,
+            alert: {
+              url: SAMPLE_RESET.alert.url,
+              translation_status: "translated",
+              summary: SAMPLE_RESET.alert.summary,
+              localized_summary: SAMPLE_RESET.alert.localized_summary,
+              window: SAMPLE_RESET.alert.window,
+            },
+          },
+        },
+      },
+    });
+    render(<RadarPage nowOverrideSeconds={1797664500} />);
+    const strip = await screen.findByRole("region", { name: "重置预告速览" });
+    expect(within(strip).getAllByText("状态待确认").length).toBeGreaterThan(0);
+    expect(strip).toHaveTextContent("明天下午 4 点 PST 前重置着陆");
+    expect(within(strip).getByRole("link", { name: "原帖" })).toHaveAttribute(
+      "href",
+      SAMPLE_RESET.alert.url,
+    );
+    expect(strip).not.toHaveTextContent("还有 16 小时 45 分");
+    expect(strip).not.toHaveTextContent("承诺");
+  });
+
+  it("重置预告统计口径：近期样本对比、统计起点北京时间与少于 10 次不画小时分布图", () => {
+    const summary = summarizeResetForecast(SAMPLE_RESET, 1797664500);
+
+    // 对比文案写"和最近几次相比"并带样本数，不写"和历史相比"
+    expect(summary.comparisonText).toBe(
+      "和最近几次相比：最近 4 次间隔的中位数是 7.4 天",
+    );
+    expect(summary.comparisonText).not.toContain("和历史相比");
+
+    // 次数带统计起点北京时间，不写"历史共 N 次"；coverage_start 为 null 时不用第一条记录代替
+    expect(summary.historyCountText).toBe(
+      "9 月 29 日以来 21 次（全局 15、备用 6）",
+    );
+    const nullStartSummary = summarizeResetForecast(
+      {
+        ...SAMPLE_RESET,
+        history: {
+          ...SAMPLE_RESET.history,
+          coverage_start: null,
+        },
+      },
+      1797664500,
+    );
+    expect(nullStartSummary.historyCountText).toBe(
+      "统计期内 21 次（全局 15、备用 6）",
+    );
+
+    // 按小时分布：样本少于 10 次时 sufficient 为 false
+    const small = computeBeijingHourlyDistribution([1796282875, 1797048002]);
+    expect(small.sampleCount).toBe(2);
+    expect(small.sufficient).toBe(false);
+
+    const enough = computeBeijingHourlyDistribution(
+      Array.from({ length: 10 }, (_, idx) => 1796282875 + idx * 3600),
+    );
+    expect(enough.sampleCount).toBe(10);
+    expect(enough.sufficient).toBe(true);
+  });
+});
