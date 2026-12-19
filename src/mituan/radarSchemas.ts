@@ -341,6 +341,20 @@ export const radarResetSchema = z.object({
         .transform((arr) =>
           arr.filter((t): t is number => typeof t === "number"),
         ),
+      banked_times: z
+        .array(z.unknown())
+        .transform((arr) =>
+          arr.filter((t): t is number => typeof t === "number"),
+        )
+        .optional(),
+      events: z
+        .array(
+          z.object({
+            at: z.number(),
+            kind: z.string().optional(),
+          }),
+        )
+        .optional(),
       global: z.coerce.number().default(0),
       banked: z.coerce.number().default(0),
     })

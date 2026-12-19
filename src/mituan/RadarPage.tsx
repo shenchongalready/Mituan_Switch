@@ -9,6 +9,7 @@ import { Notice } from "@/components/ui/notice";
 import { PageTabs } from "@/components/ui/page-tabs";
 import { cn } from "@/lib/utils";
 import { useMituanAuth } from "./AuthGate";
+import { RadarEffortView } from "./RadarEffortView";
 import { RadarIqView } from "./RadarIqView";
 import {
   formatBeijingFullDateTime,
@@ -23,6 +24,8 @@ import {
 } from "./radarModel";
 import { RADAR_PALETTE_STYLE_CSS } from "./radarPalette";
 import { RadarOverviewView } from "./RadarOverviewView";
+import { RadarResetView } from "./RadarResetView";
+import { RadarSpeedView } from "./RadarSpeedView";
 import { RadarExternalLink } from "./RadarCardShell";
 import { requiredSectionsForTab, useRadarQueries } from "./useRadarQueries";
 
@@ -306,15 +309,38 @@ export function RadarPage({
           />
         )}
 
-        {(tab === "speed" || tab === "effort" || tab === "reset") && (
-          <div className="rounded-panel border border-border bg-surface p-6">
-            <p className="m-0 text-section text-fg-1">
-              {RADAR_TAB_LABELS[tab]}
-            </p>
-            <p className="m-0 mt-1 text-body text-fg-2">
-              将在第三段接入完整视图。
-            </p>
-          </div>
+        {tab === "speed" && (
+          <RadarSpeedView
+            allowedModels={scope.models}
+            compact={compact}
+            online={isSignedIn}
+            speedState={sections.speed}
+            onRetrySpeed={() => void loadSection("speed")}
+            nowSeconds={nowSeconds}
+            sharedRelativeUpdate={headerFreshness?.relative ?? null}
+          />
+        )}
+
+        {tab === "effort" && (
+          <RadarEffortView
+            allowedModels={scope.models}
+            compact={compact}
+            effortState={sections.effort}
+            modeState={sections.mode}
+            onRetrySection={(sec) => void loadSection(sec)}
+            nowSeconds={nowSeconds}
+            sharedRelativeUpdate={headerFreshness?.relative ?? null}
+          />
+        )}
+
+        {tab === "reset" && (
+          <RadarResetView
+            compact={compact}
+            resetState={sections.reset}
+            onRetry={() => void loadSection("reset")}
+            nowSeconds={nowSeconds}
+            sharedRelativeUpdate={headerFreshness?.relative ?? null}
+          />
         )}
 
         <footer className="flex flex-wrap items-center justify-between gap-2 pt-1 text-caption text-fg-3">

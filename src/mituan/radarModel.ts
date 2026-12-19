@@ -452,14 +452,23 @@ export function summarizeResetForecast(
 
 export const RESET_HOURLY_MIN_SAMPLE = 10;
 
-export function computeBeijingHourlyDistribution(times: readonly number[]): {
+export function computeBeijingHourlyDistribution(
+  times: readonly number[],
+  coverageStart?: number | null,
+): {
   sampleCount: number;
   sufficient: boolean;
   hours: number[];
+  peakHours: number[];
 } {
   const hours = Array.from({ length: 24 }, () => 0);
+  const minTs =
+    coverageStart != null && Number.isFinite(coverageStart) && coverageStart > 0
+      ? coverageStart
+      : null;
   let valid = 0;
   for (const ts of times) {
+    if (minTs != null && ts < minTs) continue;
     const parts = getBeijingParts(ts);
     if (!parts) continue;
     const h = Number(parts.hour);
@@ -468,11 +477,263 @@ export function computeBeijingHourlyDistribution(times: readonly number[]): {
       valid += 1;
     }
   }
+  const maxCount = Math.max(0, ...hours);
+  const peakHours =
+    maxCount > 0
+      ? hours.flatMap((count, hr) => (count === maxCount ? [hr] : []))
+      : [];
   return {
     sampleCount: valid,
     sufficient: valid >= RESET_HOURLY_MIN_SAMPLE,
     hours,
+    peakHours,
   };
+}
+
+export interface ResetWaitDetail {
+  lastResetText: string | null;
+  waitingDaysText: string | null;
+  paceDaysText: string | null;
+  verdictLabel: "偏长" | "偏短" | "接近中位数" | null;
+  comparisonSentence: string | null;
+  leadSentence: string;
+}
+
+export function describeResetWaitDetail(
+  reset: RadarResetData,
+): ResetWaitDetail {
+  const lastResetText =
+    reset.last_reset_at != null && reset.last_reset_at > 0
+      ? `北京时间 ${formatBeijingHumanTime(reset.last_reset_at)}`
+      : null;
+  const waitingDaysText =
+    reset.waiting_days != null && Number.isFinite(reset.waiting_days)
+      ? `${formatDays(reset.waiting_days)} 天`
+      : null;
+  const paceDaysText =
+    reset.pace_days != null && Number.isFinite(reset.pace_days)
+      ? `约每 ${formatDays(reset.pace_days)} 天一次`
+      : null;
+
+  const cmp = reset.wait_comparison;
+  let verdictLabel: ResetWaitDetail["verdictLabel"] = null;
+  if (
+    reset.waiting_days != null &&
+    Number.isFinite(reset.waiting_days) &&
+    cmp?.median_days != null &&
+    Number.isFinite(cmp.median_days)
+  ) {
+    const diff = reset.waiting_days - cmp.median_days;
+    if (diff > 0.35) verdictLabel = "偏长";
+    else if (diff < -0.35) verdictLabel = "偏短";
+    else verdictLabel = "接近中位数";
+  } else if (cmp?.shorter_share != null && Number.isFinite(cmp.shorter_share)) {
+    if (cmp.shorter_share >= 0.6) verdictLabel = "偏长";
+    else if (cmp.shorter_share <= 0.4) verdictLabel = "偏短";
+    else verdictLabel = "接近中位数";
+  }
+
+  let comparisonSentence: string | null = null;
+  if (
+    cmp &&
+    cmp.sample != null &&
+    cmp.sample > 0 &&
+    cmp.median_days != null &&
+    Number.isFinite(cmp.median_days)
+  ) {
+    const extras: string[] = [];
+    if (cmp.mean_days != null && Number.isFinite(cmp.mean_days)) {
+      extras.push(`平均 ${formatDays(cmp.mean_days)} 天`);
+    }
+    if (cmp.longest_days != null && Number.isFinite(cmp.longest_days)) {
+      extras.push(`最长 ${formatDays(cmp.longest_days)} 天`);
+    }
+    const extraClause = extras.length > 0 ? `（${extras.join("，")}）` : "";
+    const verdictClause =
+      verdictLabel === "偏长"
+        ? "，和最近几次相比当前等待偏长"
+        : verdictLabel === "偏短"
+          ? "，和最近几次相比当前等待偏短"
+          : verdictLabel === "接近中位数"
+            ? "，和最近几次相比当前等待接近中位数（略偏短或持平）"
+            : "";
+    comparisonSentence = `最近 ${cmp.sample} 次间隔的中位数是 ${formatDays(cmp.median_days)} 天${extraClause}${verdictClause}。`;
+  }
+
+  const leadParts: string[] = [];
+  if (lastResetText) leadParts.push(`上次重置在${lastResetText}`);
+  if (waitingDaysText) leadParts.push(`至今已经等了 ${waitingDaysText}`);
+  if (paceDaysText)
+    leadParts.push(`近期大约每 ${formatDays(reset.pace_days!)} 天重置一次`);
+  const leadSentence =
+    leadParts.length > 0
+      ? `${leadParts.join("，")}。`
+      : "当前暂无上次重置时间与等待天数统计。";
+
+  return {
+    lastResetText,
+    waitingDaysText,
+    paceDaysText,
+    verdictLabel,
+    comparisonSentence,
+    leadSentence,
+  };
+}
+
+export type ResetCalendarEventKind = "global" | "banked" | "unclassified";
+
+export interface ResetCalendarEvent {
+  at: number;
+  timeLabel: string;
+  kind: ResetCalendarEventKind;
+}
+
+export interface ResetCalendarDay {
+  day: number;
+  dateKey: string;
+  beforeCoverageStart: boolean;
+  events: ResetCalendarEvent[];
+}
+
+export interface ResetCalendarMonth {
+  key: string;
+  label: string;
+  year: number;
+  month: number;
+  firstWeekdayMonday0: number;
+  days: ResetCalendarDay[];
+}
+
+export function buildBeijingResetCalendar(
+  history: NonNullable<RadarResetData["history"]>,
+  referenceEndSeconds?: number,
+): {
+  months: ResetCalendarMonth[];
+  hasPerEventKind: boolean;
+  coverageStartDateKey: string | null;
+} {
+  const startTs =
+    history.coverage_start != null && history.coverage_start > 0
+      ? history.coverage_start
+      : null;
+  const startParts = startTs != null ? getBeijingParts(startTs) : null;
+  const coverageStartDateKey = startParts
+    ? `${startParts.year}-${startParts.month}-${startParts.day}`
+    : null;
+
+  const bankedSet = new Set<number>(history.banked_times ?? []);
+  const hasExplicitEvents =
+    Array.isArray(history.events) && history.events.length > 0;
+  const hasBankedList = Array.isArray(history.banked_times);
+  const hasPerEventKind = hasExplicitEvents || hasBankedList;
+
+  const rawEvents: { at: number; kind: ResetCalendarEventKind }[] =
+    hasExplicitEvents
+      ? history.events!.map((ev) => ({
+          at: ev.at,
+          kind:
+            ev.kind === "banked"
+              ? "banked"
+              : ev.kind === "global"
+                ? "global"
+                : "unclassified",
+        }))
+      : history.times.map((at) => ({
+          at,
+          kind: hasBankedList
+            ? bankedSet.has(at)
+              ? "banked"
+              : "global"
+            : "unclassified",
+        }));
+
+  const eventsByDate = new Map<string, ResetCalendarEvent[]>();
+  const validTimestamps: number[] = [];
+  for (const item of rawEvents) {
+    if (startTs != null && item.at < startTs) continue;
+    const parts = getBeijingParts(item.at);
+    if (!parts) continue;
+    validTimestamps.push(item.at);
+    const dateKey = `${parts.year}-${parts.month}-${parts.day}`;
+    const list = eventsByDate.get(dateKey) ?? [];
+    list.push({
+      at: item.at,
+      timeLabel: `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`,
+      kind: item.kind,
+    });
+    eventsByDate.set(dateKey, list);
+  }
+
+  const buildSingleMonth = (
+    year: number,
+    month: number,
+  ): ResetCalendarMonth => {
+    const monthStr = String(month).padStart(2, "0");
+    const key = `${year}-${monthStr}`;
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const firstWeekdayMonday0 =
+      (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+    const days: ResetCalendarDay[] = [];
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const dayStr = String(d).padStart(2, "0");
+      const dateKey = `${year}-${monthStr}-${dayStr}`;
+      days.push({
+        day: d,
+        dateKey,
+        beforeCoverageStart:
+          coverageStartDateKey != null && dateKey < coverageStartDateKey,
+        events: eventsByDate.get(dateKey) ?? [],
+      });
+    }
+    return {
+      key,
+      label: `${year} 年 ${month} 月`,
+      year,
+      month,
+      firstWeekdayMonday0,
+      days,
+    };
+  };
+
+  if (startParts) {
+    const startYear = Number(startParts.year);
+    const startMonth = Number(startParts.month);
+    const maxTs = Math.max(
+      startTs!,
+      ...validTimestamps,
+      referenceEndSeconds && referenceEndSeconds > startTs!
+        ? referenceEndSeconds
+        : startTs!,
+    );
+    const endParts = getBeijingParts(maxTs) ?? startParts;
+    const endYear = Number(endParts.year);
+    const endMonth = Number(endParts.month);
+    const months: ResetCalendarMonth[] = [];
+    let y = startYear;
+    let m = startMonth;
+    while (
+      (y < endYear || (y === endYear && m <= endMonth)) &&
+      months.length < 18
+    ) {
+      months.push(buildSingleMonth(y, m));
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+    }
+    return { months, hasPerEventKind, coverageStartDateKey };
+  }
+
+  // 未提供统计起点时，绝不用第一条记录冒充起点，仅渲染实际含记录的月份
+  const distinctMonths = [
+    ...new Set([...eventsByDate.keys()].map((dateKey) => dateKey.slice(0, 7))),
+  ].sort();
+  const months = distinctMonths.map((ym) => {
+    const [yStr, mStr] = ym.split("-");
+    return buildSingleMonth(Number(yStr), Number(mStr));
+  });
+  return { months, hasPerEventKind, coverageStartDateKey: null };
 }
 
 // ── 智商矩阵、帕累托与统计换算 ───────────────────────────────────────────────

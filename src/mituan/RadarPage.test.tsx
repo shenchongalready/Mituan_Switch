@@ -334,7 +334,10 @@ function setupRadarMock(options: MockServerOptions = {}) {
   invokeMock.mockImplementation(
     async (
       cmd: string,
-      payload?: { action?: string; args?: { section?: string } },
+      payload?: {
+        action?: string;
+        args?: { section?: string; model?: string };
+      },
     ) => {
       if (cmd !== "mituan_account") throw new Error(`unexpected cmd ${cmd}`);
       if (payload?.action === "pools") {
@@ -342,6 +345,40 @@ function setupRadarMock(options: MockServerOptions = {}) {
       }
       if (payload?.action === "radar") {
         const section = payload.args?.section ?? "";
+        if (section === "curve") {
+          const curveModel = payload.args?.model ?? "gpt-6.2-sol";
+          const customCurve = merged[`curve:${curveModel}`] ?? merged.curve;
+          if (customCurve === "error") throw { code: "NETWORK" };
+          if (customCurve) {
+            return {
+              data: customCurve.data,
+              fetched_at: customCurve.fetched_at ?? 1795413900,
+              stale: customCurve.stale ?? false,
+            };
+          }
+          return {
+            data: {
+              model: curveModel,
+              bucket_seconds: 300,
+              points: [
+                {
+                  at: 1795380000,
+                  tok_s: curveModel.includes("astra") ? 24.5 : 43.2,
+                },
+                {
+                  at: 1795394400,
+                  tok_s: curveModel.includes("astra") ? 25.8 : 45.1,
+                },
+                {
+                  at: 1795413600,
+                  tok_s: curveModel.includes("astra") ? 26.4 : 46.0,
+                },
+              ],
+            },
+            fetched_at: 1795413900,
+            stale: false,
+          };
+        }
         const entry = merged[section];
         if (!entry || entry === "error") {
           throw { code: "NETWORK" };
@@ -934,6 +971,164 @@ describe("RadarPage", () => {
     expect(
       screen.getByRole("region", { name: "评分矩阵（模型 × 推理强度）" }),
     ).toHaveTextContent("gpt-6.2-sol");
+  });
+
+  it("模型速度视图：展示实时均速、首字等待口径、样本少标记、不透明固定列与按模型切换 24 小时曲线", async () => {
+    setupRadarMock();
+    const { container } = renderRadar(
+      <RadarPage initialTab="speed" nowOverrideSeconds={1795414200} />,
+    );
+
+    const speedTableRegion = await screen.findByRole("region", {
+      name: /各模型实时速度明细/,
+    });
+    await waitFor(() => {
+      expect(speedTableRegion).toHaveTextContent("gpt-6.2-sol");
+    });
+    expect(speedTableRegion).toHaveTextContent("gpt-6.2-astra");
+    expect(speedTableRegion).not.toHaveTextContent("claude-opus-5-5");
+    expect(speedTableRegion).toHaveTextContent("样本少");
+    expect(speedTableRegion).toHaveTextContent("Codex 476 · 其他 45");
+    expect(container).toHaveTextContent("计入总耗时");
+
+    // 表格左侧固定列为 sticky + 不透明实心背景
+    const table = within(speedTableRegion).getByRole("table");
+    for (const th of within(table).getAllByRole("rowheader")) {
+      expect(th).toHaveClass("sticky", "bg-surface");
+    }
+
+    // 默认拉取第一个模型 gpt-6.2-sol 的 24 小时曲线，点击 gpt-6.2-astra 后按模型独立请求曲线
+    await screen.findByRole("img", {
+      name: "gpt-6.2-sol 近 24 小时速度曲线",
+    });
+    const curveSection = screen.getByRole("region", {
+      name: "24 小时速度曲线",
+    });
+    fireEvent.click(
+      within(curveSection).getByRole("button", { name: /gpt-6\.2-astra/ }),
+    );
+    await screen.findByRole("img", {
+      name: "gpt-6.2-astra 近 24 小时速度曲线",
+    });
+    expect(container.textContent).not.toContain("官方");
+  });
+
+  it("档位选择视图：只请求 effort 与 mode 板块，展示最常用档位、各档占比与近 7 天付费模式提速对比", async () => {
+    setupRadarMock();
+    const { container } = renderRadar(
+      <RadarPage initialTab="effort" nowOverrideSeconds={1795414200} />,
+    );
+
+    const effortSection = await screen.findByRole("region", {
+      name: "各模型推理档位占比（近 2 小时）",
+    });
+    await waitFor(() => {
+      expect(effortSection).toHaveTextContent("gpt-6.2-sol");
+    });
+    expect(effortSection).not.toHaveTextContent("gpt-6-luna");
+    expect(effortSection).toHaveTextContent("high");
+    expect(effortSection).toHaveTextContent("60%");
+
+    const modeSection = screen.getByRole("region", {
+      name: "付费模式提速对比（近 7 天）",
+    });
+    expect(modeSection).toHaveTextContent("1.52×");
+    expect(modeSection).toHaveTextContent("31.1 tok/s");
+    expect(modeSection).toHaveTextContent("47.3 tok/s");
+
+    const radarSections = invokeMock.mock.calls
+      .filter(([, payload]) => payload?.action === "radar")
+      .map(([, payload]) => payload.args.section)
+      .sort();
+    expect(radarSections).toEqual(["effort", "mode"]);
+    expect(container.textContent).not.toContain("官方");
+  });
+
+  it("重置预告视图：按固定六模块顺序展示，日历只画统计起点之后月份，样本少于 10 次不画图，样本足时绘制 24 小时分布且不出现违禁词", async () => {
+    // 1) 样本 = 2（< 10 次）：不渲染按小时分布图，只显示一句说明
+    setupRadarMock({
+      sections: {
+        reset: {
+          data: {
+            ...SAMPLE_RESET,
+            history: {
+              // 2026-09-29 08:00 北京时间，夹带一条 8 月份旧记录验证不会被画进日历
+              coverage_start: 1790640000,
+              times: [1787000000, 1796282875, 1797048002],
+              global: 15,
+              banked: 6,
+            },
+          },
+        },
+      },
+    });
+
+    const { container, unmount } = renderRadar(
+      <RadarPage initialTab="reset" nowOverrideSeconds={1797664500} />,
+    );
+
+    const headings = await waitFor(() => {
+      const h2s = [...container.querySelectorAll("#radar-tabpanel h2")].map(
+        (el) => el.textContent,
+      );
+      expect(h2s).toHaveLength(6);
+      return h2s;
+    });
+    expect(headings).toEqual([
+      "重置预告",
+      "重置概率",
+      "等待情况",
+      "重置日历",
+      "一天里的时间分布",
+      "重置对米团额度意味着什么",
+    ]);
+
+    // 日历只绘制统计起点（2026 年 9 月）及之后的月份，不出现 2026 年 8 月
+    expect(screen.getByLabelText("2026 年 9 月")).toBeInTheDocument();
+    expect(screen.getByLabelText("2026 年 12 月")).toBeInTheDocument();
+    expect(screen.queryByLabelText("2026 年 8 月")).not.toBeInTheDocument();
+
+    // 等待情况与米团额度说明口径
+    expect(container).toHaveTextContent("最近 4 次间隔的中位数是 7.4 天");
+    expect(container).not.toHaveTextContent("和历史相比");
+    expect(container).not.toHaveTextContent("历史共");
+    expect(container).toHaveTextContent("这是预告，不一定发生");
+    expect(container).toHaveTextContent("样本量较少，暂不绘制按小时分布图");
+    expect(
+      screen.queryByRole("img", { name: /按北京时间分小时重置次数分布/ }),
+    ).not.toBeInTheDocument();
+    expect(container.textContent).not.toContain("官方");
+
+    unmount();
+
+    // 2) 样本 >= 10 次：绘制北京时间 24 小时分布图
+    const twentyOneTimes = Array.from(
+      { length: 21 },
+      (_, idx) => 1790707994 + idx * 310_000,
+    );
+    setupRadarMock({
+      sections: {
+        reset: {
+          data: {
+            ...SAMPLE_RESET,
+            history: {
+              coverage_start: 1790707994,
+              times: twentyOneTimes,
+              global: 15,
+              banked: 6,
+            },
+          },
+        },
+      },
+    });
+    renderRadar(
+      <RadarPage initialTab="reset" nowOverrideSeconds={1797664500} />,
+    );
+    expect(
+      await screen.findByRole("img", {
+        name: "按北京时间分小时重置次数分布，样本 21 次",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("重置预告统计口径：近期样本对比、统计起点北京时间与少于 10 次不画小时分布图", () => {
