@@ -169,7 +169,7 @@ export function RadarResetView({
 
   const data = snapshot.data;
   const summary = summarizeResetForecast(data, nowSeconds);
-  const waitDetail = describeResetWaitDetail(data, nowSeconds);
+  const waitDetail = describeResetWaitDetail(data);
   const calendar = data.history
     ? buildBeijingResetCalendar(data.history, data.updated_at || nowSeconds)
     : null;
@@ -304,7 +304,7 @@ export function RadarResetView({
               <div className="flex flex-col gap-2 rounded-control border border-border bg-subtle p-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-body font-semibold text-fg-1">
-                    {summary.commitmentText}
+                    按这次承诺，截止时间前重置的概率
                   </span>
                   <span className="text-metric leading-7 tabular-nums text-fg-1">
                     ≥ {summary.commitmentFloorPercent}%
@@ -366,7 +366,8 @@ export function RadarResetView({
         <div className="flex flex-col">
           <div
             className={cn(
-              "grid divide-border border-b border-border",
+              "grid divide-border",
+              waitDetail.extraIntervalsText && "border-b border-border",
               compact
                 ? "grid-cols-2 [&>*:nth-child(-n+2)]:border-b [&>*:nth-child(odd)]:border-e"
                 : "grid-cols-4 divide-x",
@@ -379,15 +380,8 @@ export function RadarResetView({
                   ? formatBeijingHumanTime(data.last_reset_at)
                   : "—"}
               </span>
-              {waitDetail.waitingDaysText ? (
-                <span className="text-caption tabular-nums text-fg-3">
-                  北京时间 · {waitDetail.waitingDaysText}前
-                </span>
-              ) : (
-                data.last_reset_at != null &&
-                data.last_reset_at > 0 && (
-                  <span className="text-caption text-fg-3">北京时间</span>
-                )
+              {data.last_reset_at != null && data.last_reset_at > 0 && (
+                <span className="text-caption text-fg-3">北京时间</span>
               )}
             </div>
 
@@ -404,7 +398,7 @@ export function RadarResetView({
               <span className="text-body font-semibold tabular-nums text-fg-1">
                 {waitDetail.paceDaysText ?? "—"}
               </span>
-              <span className="truncate text-caption text-fg-3">
+              <span className="text-caption leading-4 text-fg-3">
                 {waitDetail.paceScopeText}
               </span>
             </div>
@@ -423,12 +417,11 @@ export function RadarResetView({
             </div>
           </div>
 
-          <p className="m-0 px-4 py-2.5 text-body leading-relaxed tabular-nums text-fg-2">
-            {waitDetail.leadSentence}
-            {waitDetail.comparisonSentence
-              ? ` ${waitDetail.comparisonSentence}`
-              : ""}
-          </p>
+          {waitDetail.extraIntervalsText && (
+            <p className="m-0 px-4 py-2 text-caption tabular-nums text-fg-2">
+              {waitDetail.extraIntervalsText}
+            </p>
+          )}
         </div>
       </RadarCardShell>
 

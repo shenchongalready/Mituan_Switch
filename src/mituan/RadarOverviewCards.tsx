@@ -249,20 +249,24 @@ function MetricCell({
   label,
   value,
   unit,
-  detail,
+  detailPrimary,
+  detailSecondary,
+  detailMono = true,
   onClick,
 }: {
   label: string;
   value: string;
   unit?: string;
-  detail: string;
+  detailPrimary: string;
+  detailSecondary?: string;
+  detailMono?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group flex min-w-0 cursor-pointer flex-col gap-0.5 px-4 pb-3.5 pt-2.5 text-start transition-colors hover:bg-sidebar focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="group flex min-w-0 cursor-pointer flex-col gap-0.5 px-3.5 pb-3 pt-2.5 text-start transition-colors hover:bg-sidebar focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <span className="flex h-[18px] items-center justify-between gap-1 text-caption text-fg-2 group-hover:text-fg-1">
         <span className="truncate">{label}</span>
@@ -271,18 +275,21 @@ function MetricCell({
           className="h-3 w-3 shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100"
         />
       </span>
-      <span className="flex max-w-full items-baseline gap-1.5 overflow-hidden">
+      <span className="flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0">
         <span className="shrink-0 text-metric leading-7 tabular-nums text-fg-1">
           {value}
         </span>
         {unit && (
-          <span className="truncate text-caption font-normal tabular-nums text-fg-3">
+          <span className="text-caption font-normal tabular-nums text-fg-3">
             {unit}
           </span>
         )}
       </span>
-      <span className="w-full truncate font-mono text-caption tabular-nums text-fg-3">
-        {detail}
+      <span className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0 text-caption leading-4 tabular-nums text-fg-3">
+        <span className={cn("break-all", detailMono && "font-mono")}>
+          {detailPrimary}
+        </span>
+        {detailSecondary && <span>{detailSecondary}</span>}
       </span>
     </button>
   );
@@ -340,16 +347,13 @@ export function OverviewHeroGrid({
           }
           unit={
             topIq && iqState.snapshot
-              ? `/ ${iqState.snapshot.data.score_max}`
+              ? `/ ${iqState.snapshot.data.score_max} · ${topIq.bestRow.effort}`
               : undefined
           }
-          detail={
-            topIq
-              ? `${topIq.model} · ${topIq.bestRow.effort}`
-              : iqState.error
-                ? "暂不可用"
-                : "尚无评测成绩"
+          detailPrimary={
+            topIq ? topIq.model : iqState.error ? "暂不可用" : "尚无评测成绩"
           }
+          detailMono={Boolean(topIq)}
           onClick={() => onNavigate("iq")}
         />
         <MetricCell
@@ -361,14 +365,19 @@ export function OverviewHeroGrid({
                 ? fastestItem.tok_s.toFixed(1)
                 : "—"
           }
-          unit={fastestItem?.tok_s != null ? "tok/s" : undefined}
-          detail={
+          unit={
+            fastestItem?.tok_s != null
+              ? `tok/s · ${fastestItem.requests.toLocaleString("zh-CN")} 次`
+              : undefined
+          }
+          detailPrimary={
             fastestItem
-              ? `${fastestItem.model} · ${fastestItem.requests.toLocaleString("zh-CN")} 次`
+              ? fastestItem.model
               : speedState.error
                 ? "暂不可用"
                 : "近 5 分钟无采样"
           }
+          detailMono={Boolean(fastestItem)}
           onClick={() => onNavigate("speed")}
         />
         <MetricCell
@@ -380,14 +389,19 @@ export function OverviewHeroGrid({
                 ? topEffortSummary.effort
                 : "—"
           }
-          unit={topEffortSummary ? `${topEffortSummary.pct}%` : undefined}
-          detail={
+          unit={
             topEffortSummary
-              ? `${topEffortSummary.model} · ${topEffortSummary.identifiedRequests.toLocaleString("zh-CN")} 次`
+              ? `${topEffortSummary.pct}% · ${topEffortSummary.identifiedRequests.toLocaleString("zh-CN")} 次`
+              : undefined
+          }
+          detailPrimary={
+            topEffortSummary
+              ? topEffortSummary.model
               : effortState.error
                 ? "暂不可用"
                 : "近 2 小时无采样"
           }
+          detailMono={Boolean(topEffortSummary)}
           onClick={() => onNavigate("effort")}
         />
         <MetricCell
@@ -399,14 +413,19 @@ export function OverviewHeroGrid({
                 ? `${topFastMode.fast.ratio.toFixed(2)}×`
                 : "—"
           }
-          detail={
+          unit={
+            topFastMode?.fast?.tok_s != null
+              ? `${topFastMode.fast.tok_s.toFixed(1)} tok/s`
+              : undefined
+          }
+          detailPrimary={
             topFastMode
-              ? `${topFastMode.model}${topFastMode.fast?.tok_s != null ? ` · ${topFastMode.fast.tok_s.toFixed(1)} tok/s` : " · 相对标准"}`
+              ? topFastMode.model
               : modeState.error
                 ? "暂不可用"
                 : "暂无加速比样本"
           }
-          unit={undefined}
+          detailMono={Boolean(topFastMode)}
           onClick={() => onNavigate("effort")}
         />
       </div>
@@ -460,7 +479,10 @@ export function OverviewIqCard({
       {iqRanked.length === 0 ? (
         <p className={usageTable.empty}>本轮评测暂未覆盖你所在号池的模型。</p>
       ) : (
-        <ol className="m-0 list-none divide-y divide-border p-0">
+        <ol
+          style={{ containerType: "inline-size" }}
+          className="mituan-overview-iq-list m-0 list-none divide-y divide-border p-0"
+        >
           {iqRanked.slice(0, OVERVIEW_IQ_MAX_ROWS).map((entry, idx) => {
             const maxScore = iqState.snapshot?.data.score_max || 150;
             const pct = Math.max(
@@ -470,7 +492,7 @@ export function OverviewIqCard({
             return (
               <li
                 key={entry.model}
-                className="grid h-9 grid-cols-[1rem_minmax(6.25rem,1.4fr)_3rem_minmax(1.5rem,0.75fr)_auto] items-center gap-2 px-4 text-body tabular-nums"
+                className="grid h-9 grid-cols-[1rem_minmax(0,1.4fr)_2.85rem_minmax(1.25rem,0.75fr)_auto] items-center gap-1.5 px-3.5 text-body tabular-nums"
               >
                 <span className="text-caption font-medium text-fg-3">
                   {idx + 1}
@@ -481,7 +503,7 @@ export function OverviewIqCard({
                 >
                   {entry.model}
                 </code>
-                <span className="inline-flex justify-center rounded-control bg-subtle px-1.5 py-0.5 font-mono text-badge font-medium text-fg-2">
+                <span className="inline-flex justify-center rounded-control bg-subtle px-1 py-0.5 font-mono text-badge font-medium text-fg-2">
                   {entry.bestRow.effort}
                 </span>
                 <span
@@ -497,7 +519,7 @@ export function OverviewIqCard({
                   <strong className="font-semibold text-fg-1">
                     {entry.bestRow.total.toFixed(1)}
                   </strong>
-                  <span className="ms-1.5 text-caption text-fg-3">
+                  <span className="mituan-overview-iq-duration ms-1.5 text-caption text-fg-3">
                     {Math.round(entry.bestRow.minutes)} 分钟
                   </span>
                 </span>
@@ -591,8 +613,7 @@ export function OverviewSpeedCard({
                 <th
                   scope="col"
                   className={cn(
-                    usageTable.th,
-                    usageTable.denseCell,
+                    "whitespace-nowrap px-1.5 text-start font-medium first:ps-3.5",
                     stickyCol.start,
                     "left-0",
                     stickyCol.head,
@@ -603,19 +624,19 @@ export function OverviewSpeedCard({
                 </th>
                 <th
                   scope="col"
-                  className={cn(usageTable.th, usageTable.denseCell)}
+                  className="whitespace-nowrap px-1.5 text-start font-medium first:ps-3.5 last:pe-3.5"
                 >
-                  均速
+                  均速 (tok/s)
                 </th>
                 <th
                   scope="col"
-                  className={cn(usageTable.th, usageTable.denseCell)}
+                  className="whitespace-nowrap px-1.5 text-start font-medium first:ps-3.5 last:pe-3.5"
                 >
                   走势
                 </th>
                 <th
                   scope="col"
-                  className={cn(usageTable.th, usageTable.denseCell)}
+                  className="whitespace-nowrap px-1.5 text-end font-medium first:ps-3.5 last:pe-3.5"
                 >
                   采样
                 </th>
@@ -630,10 +651,8 @@ export function OverviewSpeedCard({
                   <th
                     scope="row"
                     className={cn(
-                      usageTable.td,
-                      usageTable.denseCell,
                       usageTable.mono,
-                      "max-w-[128px] truncate text-start font-medium text-fg-1",
+                      "max-w-[120px] truncate px-1.5 text-start font-medium text-fg-1 first:ps-3.5",
                       stickyCol.start,
                       "left-0",
                       stickyCol.body,
@@ -643,35 +662,22 @@ export function OverviewSpeedCard({
                   >
                     {item.model}
                   </th>
-                  <td className={cn(usageTable.td, usageTable.denseCell)}>
+                  <td className="whitespace-nowrap px-1.5">
                     <span className="inline-flex items-center gap-1">
                       <span className="font-semibold text-fg-1">
                         {item.tok_s == null ? "—" : item.tok_s.toFixed(1)}
                       </span>
-                      {item.tok_s != null && (
-                        <span className="text-badge text-fg-3">tok/s</span>
-                      )}
                       {item.low_sample && (
-                        <CardChipBadge
-                          chip={{
-                            key: "low",
-                            label: "样本少",
-                            tone: "outline",
-                          }}
-                        />
+                        <span className="rounded-[4px] border border-border px-1 text-[10px] leading-4 text-fg-3">
+                          样本少
+                        </span>
                       )}
                     </span>
                   </td>
-                  <td className={cn(usageTable.td, usageTable.denseCell)}>
-                    <RadarSparkline values={item.spark ?? []} width={56} />
+                  <td className="whitespace-nowrap px-1.5">
+                    <RadarSparkline values={item.spark ?? []} width={46} />
                   </td>
-                  <td
-                    className={cn(
-                      usageTable.td,
-                      usageTable.denseCell,
-                      "text-fg-2",
-                    )}
-                  >
+                  <td className="whitespace-nowrap px-1.5 pe-3.5 text-end text-fg-2">
                     {item.requests.toLocaleString("zh-CN")}
                   </td>
                 </tr>

@@ -40,6 +40,11 @@ export const RADAR_PALETTE_STYLE_CSS = `
   --radar-effort-max: #c084fc;
   --radar-effort-ultra: var(--chart-2);
 }
+@container (max-width: 336px) {
+  .mituan-overview-iq-duration {
+    display: none;
+  }
+}
 `;
 
 export const RADAR_CHART_COLORS = [

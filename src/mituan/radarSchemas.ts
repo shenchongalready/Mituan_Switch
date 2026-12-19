@@ -44,6 +44,20 @@ function strictFilteredArray<T extends z.ZodTypeAny>(
 const finiteNumber = z.number().finite();
 const nonEmptyString = z.string().trim().min(1);
 
+/** 可空字符串：空字符串或纯空白按 null 处理，非字符串类型仍然报错 */
+const optionalNonEmptyStringOrNull = optionalNullable(z.string()).transform(
+  (v): string | null => {
+    if (v == null) return null;
+    const trimmed = v.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  },
+);
+
+/** 可空正数：0 或负数按 null 处理（界面隐藏对应步长说明），非数字类型仍然报错 */
+const optionalPositiveNumberOrNull = optionalNullable(finiteNumber).transform(
+  (v): number | null => (v != null && v > 0 ? v : null),
+);
+
 export const radarEnvelopeSchema = z.object({
   data: z.unknown(),
   fetched_at: finiteNumber,
@@ -54,7 +68,7 @@ export const radarEnvelopeSchema = z.object({
 
 export const radarIqRoundSchema = z.object({
   id: nonEmptyString,
-  current_id: optionalNullable(nonEmptyString),
+  current_id: optionalNonEmptyStringOrNull,
   state: nonEmptyString,
   total: finiteNumber,
   answered: finiteNumber,
@@ -67,7 +81,9 @@ export const radarIqModelMetaSchema = z
   .object({
     id: nonEmptyString,
     name: nonEmptyString.optional(),
-    efforts: z.array(nonEmptyString),
+    efforts: optionalNullable(z.array(nonEmptyString)).transform(
+      (v) => v ?? [],
+    ),
   })
   .transform((m) => ({
     id: m.id,
@@ -138,7 +154,7 @@ export const radarSpeedItemSchema = z.object({
 export const radarSpeedSchema = z.object({
   from: finiteNumber,
   to: finiteNumber,
-  spark_seconds: optionalNullable(finiteNumber.positive()),
+  spark_seconds: optionalPositiveNumberOrNull,
   items: strictFilteredArray(radarSpeedItemSchema),
 });
 
@@ -154,7 +170,7 @@ export const radarCurvePointSchema = z.object({
 
 export const radarCurveSchema = z.object({
   model: nonEmptyString,
-  bucket_seconds: optionalNullable(finiteNumber.positive()),
+  bucket_seconds: optionalPositiveNumberOrNull,
   points: strictFilteredArray(radarCurvePointSchema),
 });
 

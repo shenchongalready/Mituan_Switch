@@ -231,7 +231,9 @@ export function RadarEffortView({
           </div>
 
           <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
-            <span className="text-caption text-fg-2">近 2 小时号池采样</span>
+            <span className="text-caption text-fg-2">
+              近 2 小时社区请求（号池内模型）
+            </span>
             <span className="flex items-baseline gap-1.5 truncate">
               <span className="text-metric leading-7 tabular-nums text-fg-1">
                 {summaryStats.poolRequests.toLocaleString("zh-CN")}
@@ -257,10 +259,15 @@ export function RadarEffortView({
                 </span>
               )}
             </span>
-            <span className="truncate font-mono text-caption text-fg-3">
+            <span
+              className={cn(
+                "truncate text-caption text-fg-3",
+                summaryStats.topFast && "font-mono",
+              )}
+            >
               {summaryStats.topFast
                 ? `${summaryStats.topFast.model} · 相对标准`
-                : "近 7 天暂无配对样本"}
+                : "近7天暂无配对样本"}
             </span>
           </div>
 
@@ -278,10 +285,15 @@ export function RadarEffortView({
                 </span>
               )}
             </span>
-            <span className="truncate font-mono text-caption text-fg-3">
+            <span
+              className={cn(
+                "truncate text-caption text-fg-3",
+                summaryStats.topUltra && "font-mono",
+              )}
+            >
               {summaryStats.topUltra
                 ? `${summaryStats.topUltra.model} · 相对标准`
-                : "近 7 天暂无可用样本"}
+                : "近7天暂无可用样本"}
             </span>
           </div>
         </div>
@@ -350,7 +362,7 @@ export function RadarEffortView({
               className={usageTable.scroller}
             >
               <table
-                className={cn(usageTable.table, "min-w-[590px]")}
+                className={cn(usageTable.table, "w-full min-w-[600px]")}
                 aria-label="各模型推理档位占比明细表"
               >
                 <thead>
@@ -360,6 +372,7 @@ export function RadarEffortView({
                       aria-sort={sortCol === "model" ? sortDir : undefined}
                       className={cn(
                         usageTable.th,
+                        "px-2.5 first:ps-4 last:pe-4",
                         stickyCol.start,
                         "left-0",
                         stickyCol.head,
@@ -386,19 +399,19 @@ export function RadarEffortView({
                           ))}
                       </button>
                     </th>
-                    <th scope="col" className={usageTable.th}>
+                    <th scope="col" className={cn(usageTable.th, "px-2.5")}>
                       最常用档位
                     </th>
                     <th
                       scope="col"
-                      className={cn(usageTable.th, "min-w-[210px]")}
+                      className={cn(usageTable.th, "min-w-[190px] px-2.5")}
                     >
                       各档位占比与实测均速
                     </th>
                     <th
                       scope="col"
                       aria-sort={sortCol === "requests" ? sortDir : undefined}
-                      className={usageTable.th}
+                      className={cn(usageTable.th, "px-2.5")}
                     >
                       <button
                         type="button"
@@ -423,7 +436,7 @@ export function RadarEffortView({
                     <th
                       scope="col"
                       aria-sort={sortCol === "tok_s" ? sortDir : undefined}
-                      className={usageTable.th}
+                      className={cn(usageTable.th, "px-2.5 last:pe-4")}
                     >
                       <button
                         type="button"
@@ -476,15 +489,15 @@ export function RadarEffortView({
                           scope="row"
                           className={cn(
                             usageTable.td,
-                            "py-2 align-top text-start font-medium text-fg-1",
+                            "whitespace-normal px-2.5 py-2 align-top text-start font-medium text-fg-1 first:ps-4",
                             stickyCol.start,
                             "left-0",
                             stickyCol.body,
                             effortScrolled && stickyCol.startEdge,
                           )}
                         >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <code className="font-mono text-caption font-medium text-fg-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <code className="whitespace-nowrap font-mono text-caption font-medium text-fg-1">
                               {raw.model}
                             </code>
                             {raw.low_sample && (
@@ -498,7 +511,9 @@ export function RadarEffortView({
                             )}
                           </div>
                         </th>
-                        <td className={cn(usageTable.td, "py-2 align-top")}>
+                        <td
+                          className={cn(usageTable.td, "px-2.5 py-2 align-top")}
+                        >
                           {topEffort ? (
                             <div className="flex flex-col gap-0.5">
                               <span className="inline-flex items-center gap-1.5">
@@ -532,15 +547,20 @@ export function RadarEffortView({
                             <span className="text-fg-3">—</span>
                           )}
                         </td>
-                        <td className={cn(usageTable.td, "py-2 align-top")}>
+                        <td
+                          className={cn(
+                            usageTable.td,
+                            "min-w-[190px] whitespace-normal px-2.5 py-2 align-top",
+                          )}
+                        >
                           {shares.length > 0 ? (
-                            <div className="flex min-w-[205px] flex-col gap-1">
+                            <div className="flex flex-col gap-1">
                               <StackedEffortBar shares={shares} />
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption tabular-nums text-fg-2">
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-caption tabular-nums text-fg-2">
                                 {shares.map((sh) => (
                                   <span
                                     key={sh.effort}
-                                    className="inline-flex items-center gap-1"
+                                    className="inline-flex items-center gap-1 whitespace-nowrap"
                                   >
                                     <span
                                       aria-hidden="true"
@@ -569,20 +589,30 @@ export function RadarEffortView({
                             <span className="text-caption text-fg-3">—</span>
                           )}
                         </td>
-                        <td className={cn(usageTable.td, "py-2 align-top")}>
+                        <td
+                          className={cn(usageTable.td, "px-2.5 py-2 align-top")}
+                        >
                           <div className="flex flex-col">
                             <span className="font-medium text-fg-1">
                               {raw.requests.toLocaleString("zh-CN")} 次
+                              {communityShare != null && (
+                                <span className="ms-1 text-caption font-normal text-fg-3">
+                                  全站 {(communityShare * 100).toFixed(1)}%
+                                </span>
+                              )}
                             </span>
                             <span className="text-caption text-fg-3">
                               已识别{" "}
                               {identifiedRequests.toLocaleString("zh-CN")} 次
-                              {communityShare != null &&
-                                ` · 全站 ${(communityShare * 100).toFixed(1)}%`}
                             </span>
                           </div>
                         </td>
-                        <td className={cn(usageTable.td, "py-2 align-top")}>
+                        <td
+                          className={cn(
+                            usageTable.td,
+                            "px-2.5 py-2 align-top last:pe-4",
+                          )}
+                        >
                           {raw.tok_s != null ? (
                             <span className="font-semibold text-fg-1">
                               {raw.tok_s.toFixed(1)}{" "}

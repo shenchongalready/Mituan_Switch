@@ -166,7 +166,7 @@ export function RadarLineChart({
         width={chartWidth}
         height={height}
         data={flatRows}
-        margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+        margin={{ top: 8, right: 24, left: 0, bottom: 0 }}
       >
         <CartesianGrid
           vertical={false}
@@ -177,6 +177,7 @@ export function RadarLineChart({
           dataKey="xKey"
           ticks={xTicks}
           interval={xTicks ? 0 : "preserveEnd"}
+          padding={{ left: 6, right: 10 }}
           axisLine={false}
           tickLine={false}
           tick={AXIS_TICK}

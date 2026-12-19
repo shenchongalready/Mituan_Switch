@@ -476,7 +476,7 @@ describe("RadarPage", () => {
     );
     expect(resetStrip).not.toHaveTextContent("未来 24 小时重置概率 12%");
     expect(resetStrip).toHaveTextContent(
-      "已经等了 7.1 天，近期大约每 9.1 天重置一次",
+      "已经等了 7.1 天，按最近几次间隔估算，约每 9.1 天一次",
     );
     expect(resetStrip).toHaveTextContent(
       "9 月 29 日以来 21 次（全局 15、备用 6）",
@@ -996,6 +996,8 @@ describe("RadarPage", () => {
     expect(speedTableRegion).toHaveTextContent("Codex 476 · 其他 45");
     expect(container).toHaveTextContent("中位实时均速");
     expect(container).toHaveTextContent("36.2");
+    expect(container).toHaveTextContent("各模型上报设备合计");
+    expect(container).toHaveTextContent("同一设备可能重复计");
     expect(container).toHaveTextContent("速度均含首字等待耗时");
 
     // 表格左侧固定列为 sticky + 不透明实心背景
@@ -1035,6 +1037,9 @@ describe("RadarPage", () => {
     expect(effortSection).not.toHaveTextContent("gpt-6-luna");
     expect(effortSection).toHaveTextContent("high");
     expect(effortSection).toHaveTextContent("60%");
+    expect(container).toHaveTextContent("近 2 小时社区请求（号池内模型）");
+    expect(container).toHaveTextContent("近7天暂无可用样本");
+    expect(container).not.toHaveTextContent("近 7 天暂无可用样本");
 
     const modeSection = screen.getByRole("region", {
       name: "付费模式提速对比（近 7 天）",
@@ -1096,19 +1101,26 @@ describe("RadarPage", () => {
     expect(screen.queryByLabelText("2026 年 8 月")).not.toBeInTheDocument();
 
     // 等待情况、日历图例与米团额度说明口径
-    expect(container).toHaveTextContent(
+    expect(container).toHaveTextContent("按这次承诺，截止时间前重置的概率");
+    expect(container).toHaveTextContent("≥ 93%");
+    expect(container).not.toHaveTextContent(
       "按这次承诺，截止时间前重置的概率不低于 93%",
     );
     expect(container).toHaveTextContent(
       "只按历史间隔估算，不考虑这次预告：24 小时 12%（区间 5%–26%），48 小时 23%（区间 12%–38%）",
     );
-    expect(container).toHaveTextContent("7.1 天前");
-    expect(container).toHaveTextContent("9 月 29 日以来的平均间隔");
+    expect(container).toHaveTextContent("北京时间");
+    expect(container).not.toHaveTextContent("7.1 天前");
+    expect(container).toHaveTextContent("按最近几次间隔和当前等待估算");
+    expect(container).not.toHaveTextContent("9 月 29 日以来的平均间隔");
     expect(container).not.toHaveTextContent("统计窗口平均周期");
     expect(container).not.toHaveTextContent("略偏短或持平");
     expect(container).toHaveTextContent("全局重置 15 次、备用重置 6 次");
     expect(container).toHaveTextContent("高亮的是发生重置的日期");
-    expect(container).toHaveTextContent("最近 4 次间隔的中位数是 7.4 天");
+    expect(container).toHaveTextContent("最近 4 次中位数 7.4 天");
+    expect(container).toHaveTextContent(
+      "最近 4 次完整间隔：平均 7.3 天，最长 13.3 天。",
+    );
     expect(container).not.toHaveTextContent("和历史相比");
     expect(container).not.toHaveTextContent("历史共");
     expect(container).toHaveTextContent("这是预告，不一定发生");
@@ -1386,5 +1398,125 @@ describe("RadarPage", () => {
     );
     expect(enough.sampleCount).toBe(10);
     expect(enough.sufficient).toBe(true);
+  });
+
+  it("iq models[].efforts 为 null 时按空数组处理，保留该模型而不丢弃", async () => {
+    const parsed = parseRadarIq({
+      ...SAMPLE_IQ,
+      models: [
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: null },
+        { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", efforts: null },
+      ],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.models).toHaveLength(2);
+    expect(parsed?.models[0].efforts).toEqual([]);
+    expect(parsed?.models[1].efforts).toEqual([]);
+
+    setupRadarMock({
+      sections: {
+        iq: {
+          data: {
+            ...SAMPLE_IQ,
+            models: [
+              { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: null },
+              { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", efforts: null },
+            ],
+          },
+        },
+      },
+    });
+    renderRadar(<RadarPage initialTab="iq" />);
+    const matrixPanel = await screen.findByRole("region", {
+      name: "评分矩阵（模型 × 推理强度）",
+    });
+    expect(matrixPanel).toHaveTextContent("gpt-6.2-sol");
+    expect(matrixPanel).toHaveTextContent("gpt-6.2-astra");
+  });
+
+  it("speed.spark_seconds 与 curve.bucket_seconds 为 0 或负数时按 null 处理并隐藏步长文字，不导致板块失败", async () => {
+    const speedZero = parseRadarSpeed({ ...SAMPLE_SPEED, spark_seconds: 0 });
+    const speedNeg = parseRadarSpeed({ ...SAMPLE_SPEED, spark_seconds: -15 });
+    expect(speedZero?.spark_seconds).toBeNull();
+    expect(speedNeg?.spark_seconds).toBeNull();
+
+    const curveZero = parseRadarCurve({
+      model: "gpt-6.2-sol",
+      bucket_seconds: 0,
+      points: [
+        { at: 1795410000, tok_s: 42.3 },
+        { at: 1795411800, tok_s: 44.1 },
+      ],
+    });
+    const curveNeg = parseRadarCurve({
+      model: "gpt-6.2-sol",
+      bucket_seconds: -300,
+      points: [
+        { at: 1795410000, tok_s: 42.3 },
+        { at: 1795411800, tok_s: 44.1 },
+      ],
+    });
+    expect(curveZero?.bucket_seconds).toBeNull();
+    expect(curveNeg?.bucket_seconds).toBeNull();
+
+    setupRadarMock({
+      sections: {
+        speed: { data: { ...SAMPLE_SPEED, spark_seconds: 0 } },
+        curve: {
+          data: {
+            model: "gpt-6.2-sol",
+            bucket_seconds: -60,
+            points: [
+              { at: 1795410000, tok_s: 42.3 },
+              { at: 1795411800, tok_s: 44.1 },
+            ],
+          },
+          fetched_at: 1795412000,
+        },
+      },
+    });
+    const { container } = renderRadar(
+      <RadarPage initialTab="speed" nowOverrideSeconds={1795414200} />,
+    );
+    expect(
+      await screen.findByRole("img", {
+        name: "gpt-6.2-sol 近 24 小时速度曲线",
+      }),
+    ).toBeInTheDocument();
+    expect(container).toHaveTextContent("gpt-6.2-sol");
+    expect(container).not.toHaveTextContent("每 0");
+    expect(container).not.toHaveTextContent("秒一格");
+    expect(container).not.toHaveTextContent("分钟一格");
+    expect(container).not.toHaveTextContent("暂时取不到");
+  });
+
+  it("iq round.current_id 为空字符串时按 null 处理，不导致智商板块失败", async () => {
+    const parsedEmpty = parseRadarIq({
+      ...SAMPLE_IQ,
+      round: { ...SAMPLE_IQ.round, current_id: "" },
+    });
+    const parsedBlank = parseRadarIq({
+      ...SAMPLE_IQ,
+      round: { ...SAMPLE_IQ.round, current_id: "   " },
+    });
+    expect(parsedEmpty).not.toBeNull();
+    expect(parsedEmpty?.round.current_id).toBeNull();
+    expect(parsedBlank?.round.current_id).toBeNull();
+
+    setupRadarMock({
+      sections: {
+        iq: {
+          data: {
+            ...SAMPLE_IQ,
+            round: { ...SAMPLE_IQ.round, current_id: "" },
+          },
+        },
+      },
+    });
+    renderRadar(<RadarPage initialTab="iq" />);
+    const matrixPanel = await screen.findByRole("region", {
+      name: "评分矩阵（模型 × 推理强度）",
+    });
+    expect(matrixPanel).toHaveTextContent("gpt-6.2-sol");
   });
 });

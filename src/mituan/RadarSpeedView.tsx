@@ -98,10 +98,6 @@ function SpeedMetricStrip({
     () => items.reduce((sum, i) => sum + i.devices, 0),
     [items],
   );
-  const lowSampleCount = useMemo(
-    () => items.filter((i) => i.low_sample).length,
-    [items],
-  );
 
   return (
     <section
@@ -164,17 +160,15 @@ function SpeedMetricStrip({
         </div>
 
         <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-3 pt-2.5">
-          <span className="text-caption text-fg-2">活跃上报设备</span>
+          <span className="text-caption text-fg-2">各模型上报设备合计</span>
           <span className="flex items-baseline gap-1.5 truncate">
             <span className="text-metric leading-7 tabular-nums text-fg-1">
               {totalDevices.toLocaleString("zh-CN")}
             </span>
             <span className="text-caption text-fg-3">台</span>
           </span>
-          <span className="truncate text-caption text-fg-3">
-            {lowSampleCount > 0
-              ? `其中 ${lowSampleCount} 个模型样本较少`
-              : "各模型样本充足"}
+          <span className="text-caption leading-4 text-fg-3">
+            同一设备可能重复计
           </span>
         </div>
       </div>

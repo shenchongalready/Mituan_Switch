@@ -404,7 +404,7 @@ export function summarizeResetForecast(
     reset.pace_days != null &&
     Number.isFinite(reset.pace_days)
   ) {
-    waitingText = `已经等了 ${formatDays(reset.waiting_days)} 天，近期大约每 ${formatDays(reset.pace_days)} 天重置一次`;
+    waitingText = `已经等了 ${formatDays(reset.waiting_days)} 天，按最近几次间隔估算，约每 ${formatDays(reset.pace_days)} 天一次`;
   } else if (
     reset.waiting_days != null &&
     Number.isFinite(reset.waiting_days)
@@ -517,13 +517,11 @@ export interface ResetWaitDetail {
   paceDaysText: string | null;
   paceScopeText: string;
   verdictLabel: "偏长" | "偏短" | "接近中位数" | null;
-  comparisonSentence: string | null;
-  leadSentence: string;
+  extraIntervalsText: string | null;
 }
 
 export function describeResetWaitDetail(
   reset: RadarResetData,
-  referenceNowSeconds?: number,
 ): ResetWaitDetail {
   const lastResetText =
     reset.last_reset_at != null && reset.last_reset_at > 0
@@ -538,11 +536,7 @@ export function describeResetWaitDetail(
       ? `约每 ${formatDays(reset.pace_days)} 天一次`
       : null;
 
-  const coverageStart = reset.history?.coverage_start;
-  const paceScopeText =
-    coverageStart != null && coverageStart > 0
-      ? `${formatBeijingMonthDayCn(coverageStart, referenceNowSeconds)}以来的平均间隔`
-      : "近期记录的平均间隔";
+  const paceScopeText = "按最近几次间隔和当前等待估算";
 
   const cmp = reset.wait_comparison;
   let verdictLabel: ResetWaitDetail["verdictLabel"] = null;
@@ -562,42 +556,21 @@ export function describeResetWaitDetail(
     else verdictLabel = "接近中位数";
   }
 
-  let comparisonSentence: string | null = null;
-  if (
-    cmp &&
-    cmp.sample != null &&
-    cmp.sample > 0 &&
-    cmp.median_days != null &&
-    Number.isFinite(cmp.median_days)
-  ) {
-    const extras: string[] = [];
-    if (cmp.mean_days != null && Number.isFinite(cmp.mean_days)) {
-      extras.push(`平均 ${formatDays(cmp.mean_days)} 天`);
-    }
-    if (cmp.longest_days != null && Number.isFinite(cmp.longest_days)) {
-      extras.push(`最长 ${formatDays(cmp.longest_days)} 天`);
-    }
-    const extraClause = extras.length > 0 ? `（${extras.join("，")}）` : "";
-    const verdictClause =
-      verdictLabel === "偏长"
-        ? "，和最近几次相比当前等待偏长"
-        : verdictLabel === "偏短"
-          ? "，和最近几次相比当前等待偏短"
-          : verdictLabel === "接近中位数"
-            ? "，和最近几次相比当前等待接近中位数"
-            : "";
-    comparisonSentence = `最近 ${cmp.sample} 次间隔的中位数是 ${formatDays(cmp.median_days)} 天${extraClause}${verdictClause}。`;
+  const extras: string[] = [];
+  if (cmp?.mean_days != null && Number.isFinite(cmp.mean_days)) {
+    extras.push(`平均 ${formatDays(cmp.mean_days)} 天`);
   }
-
-  const leadParts: string[] = [];
-  if (lastResetText) leadParts.push(`上次重置在${lastResetText}`);
-  if (waitingDaysText) leadParts.push(`至今已经等了 ${waitingDaysText}`);
-  if (paceDaysText)
-    leadParts.push(`近期大约每 ${formatDays(reset.pace_days!)} 天重置一次`);
-  const leadSentence =
-    leadParts.length > 0
-      ? `${leadParts.join("，")}。`
-      : "当前暂无上次重置时间与等待天数统计。";
+  if (cmp?.longest_days != null && Number.isFinite(cmp.longest_days)) {
+    extras.push(`最长 ${formatDays(cmp.longest_days)} 天`);
+  }
+  let extraIntervalsText: string | null = null;
+  if (extras.length > 0) {
+    const prefix =
+      cmp?.sample != null && cmp.sample > 0
+        ? `最近 ${cmp.sample} 次完整间隔：`
+        : "近期完整间隔：";
+    extraIntervalsText = `${prefix}${extras.join("，")}。`;
+  }
 
   return {
     lastResetText,
@@ -605,8 +578,7 @@ export function describeResetWaitDetail(
     paceDaysText,
     paceScopeText,
     verdictLabel,
-    comparisonSentence,
-    leadSentence,
+    extraIntervalsText,
   };
 }
 
