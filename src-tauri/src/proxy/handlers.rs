@@ -568,7 +568,7 @@ fn extract_gateway_token(headers: &axum::http::HeaderMap) -> Option<String> {
 ///
 /// 支持 OpenAI Chat Completions 和 Responses API 两种格式的转换
 struct ClaudeUsageLog {
-    multiplier: rust_decimal::Decimal,
+    rates: crate::provider::BillingRates,
     model: String,
     request_model: String,
     outbound_model: String,
@@ -609,7 +609,7 @@ fn prepare_claude_usage_log(
             .unwrap_or_else(|| ctx.request_model.clone()),
         app_type: ctx.app_type_str,
         provider_id: ctx.provider.id.clone(),
-        multiplier: crate::provider::billing_multiplier(&ctx.provider),
+        rates: crate::provider::billing_rates(&ctx.provider),
         session_id: ctx.session_id.clone(),
         usage,
         latency_ms: ctx.latency_ms(),
@@ -622,7 +622,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
     log_usage(
         state,
         &log.provider_id,
-        log.multiplier,
+        log.rates,
         false,
         log.app_type,
         &log.model,
@@ -758,7 +758,7 @@ async fn handle_claude_transform(
         let usage_collector = if usage_logging_enabled(state) {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let request_model = ctx.request_model.clone();
             let reasoning_effort = ctx.reasoning_effort.clone();
             // 上游/转换层未回显模型时，优先用映射后的出站模型兜底（路由接管真值），
@@ -803,7 +803,7 @@ async fn handle_claude_transform(
                             log_usage(
                                 &state,
                                 &provider_id,
-                                multiplier,
+                                rates,
                                 false,
                                 app_type_str,
                                 &model,
@@ -1875,14 +1875,14 @@ async fn handle_codex_xai_native_responses_rewrite(
                 tokio::spawn({
                     let state = state.clone();
                     let provider_id = ctx.provider.id.clone();
-                    let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+                    let rates = crate::provider::billing_rates(&ctx.provider);
                     let session_id = ctx.session_id.clone();
                     let latency_ms = ctx.latency_ms();
                     async move {
                         log_usage(
                             &state,
                             &provider_id,
-                            multiplier,
+                            rates,
                             fast,
                             app_type_str,
                             &model,
@@ -1967,7 +1967,7 @@ async fn handle_codex_chat_to_responses_transform(
             let state = state.clone();
             let requested_fast = ctx.requested_fast;
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let request_model = ctx.request_model.clone();
             let reasoning_effort = ctx.reasoning_effort.clone();
             // 接管/模型覆写场景的归因兜底：出站真值优先于客户端请求别名
@@ -2013,7 +2013,7 @@ async fn handle_codex_chat_to_responses_transform(
                         log_usage(
                             &state,
                             &provider_id,
-                            multiplier,
+                            rates,
                             fast,
                             app_type_str,
                             &model,
@@ -2132,14 +2132,14 @@ async fn handle_codex_chat_to_responses_transform(
         let write = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let session_id = ctx.session_id.clone();
             let latency_ms = ctx.latency_ms();
             async move {
                 log_usage(
                     &state,
                     &provider_id,
-                    multiplier,
+                    rates,
                     fast,
                     app_type_str,
                     &model,
@@ -2336,14 +2336,14 @@ async fn handle_codex_anthropic_to_responses_transform(
         tokio::spawn({
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let session_id = ctx.session_id.clone();
             let latency_ms = ctx.latency_ms();
             async move {
                 log_usage(
                     &state,
                     &provider_id,
-                    multiplier,
+                    rates,
                     false,
                     app_type_str,
                     &model,
@@ -2531,14 +2531,14 @@ async fn handle_codex_gemini_to_responses_transform(
         let write_usage = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
-            let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            let rates = crate::provider::billing_rates(&ctx.provider);
             let session_id = ctx.session_id.clone();
             let latency_ms = ctx.latency_ms();
             async move {
                 log_usage(
                     &state,
                     &provider_id,
-                    multiplier,
+                    rates,
                     false,
                     app_type_str,
                     &model,
@@ -2655,7 +2655,7 @@ fn build_codex_converted_sse_response(
     let usage_collector = if usage_logging_enabled(state) {
         let state = state.clone();
         let provider_id = ctx.provider.id.clone();
-        let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+        let rates = crate::provider::billing_rates(&ctx.provider);
         let request_model = ctx.request_model.clone();
         let reasoning_effort = ctx.reasoning_effort.clone();
         let fallback_model = ctx
@@ -2694,7 +2694,7 @@ fn build_codex_converted_sse_response(
                     log_usage(
                         &state,
                         &provider_id,
-                        multiplier,
+                        rates,
                         false,
                         app_type_str,
                         &model,
@@ -4141,7 +4141,7 @@ async fn log_forward_error(
 async fn log_usage(
     state: &ProxyState,
     provider_id: &str,
-    multiplier: rust_decimal::Decimal,
+    rates: crate::provider::BillingRates,
     fast: bool,
     app_type: &str,
     model: &str,
@@ -4187,7 +4187,7 @@ async fn log_usage(
         logger.log_with_calculation(
             request_id,
             provider_id,
-            multiplier,
+            rates,
             app_type,
             model,
             request_model,
