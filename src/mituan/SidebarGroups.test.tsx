@@ -367,19 +367,21 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
     expect(poolIconName("claude")).toBe("minimax");
 
     const { container, unmount } = render(
-      <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-        <AccountSignedInView
-          username="shen"
-          pools={samplePools}
-          busy={false}
-          error={null}
-          notice=""
-          onSyncAllCards={vi.fn()}
-          onApplyDefaults={vi.fn()}
-          onReload={vi.fn()}
-          onOpenLogout={vi.fn()}
-        />
-      </TooltipProvider>,
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+          <AccountSignedInView
+            username="shen"
+            pools={samplePools}
+            busy={false}
+            error={null}
+            notice=""
+            onSyncAllCards={vi.fn()}
+            onApplyDefaults={vi.fn()}
+            onReload={vi.fn()}
+            onOpenLogout={vi.fn()}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
     );
 
     expect(container.querySelector("[data-mituan-pool-grid]")).toBeTruthy();

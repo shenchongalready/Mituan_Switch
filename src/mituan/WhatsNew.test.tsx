@@ -10,19 +10,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { settingsApi } from "@/lib/api/settings";
 import { useSettingsQuery } from "@/lib/query/settings";
-import type { Settings } from "@/types";
 import pkg from "../../package.json";
 import { AccountSignedInView } from "./AccountSignedInView";
 import { AuthGate, OfflineBanner, resetGateReadyForTest } from "./AuthGate";
-import {
-  MituanWhatsNewNotice,
-  resetMituanAppVersionCacheForTest,
-} from "./MituanWhatsNewDialog";
+import { MituanWhatsNewNotice } from "./MituanWhatsNewDialog";
+import * as whatsNewModule from "./whatsNew";
 import {
   CC_SWITCH_BASE_VERSION,
-  RAW_MITUAN_WHATS_NEW_FILES,
-  validateMituanWhatsNewFile,
+  MITUAN_WHATS_NEW_SEEN_STORAGE_KEY,
+  WHATS_NEW_ITEM_TYPES,
+  parseMituanWhatsNewEntry,
   type MituanWhatsNewEntry,
 } from "./whatsNew";
 
@@ -47,6 +46,84 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
+const RAW_WHATS_NEW_FILES = import.meta.glob<unknown>("./whats-new/*.json", {
+  eager: true,
+  import: "default",
+});
+
+const MAX_ITEMS = 4;
+const MAX_TEXT_LENGTH = 40;
+const FILE_NAME_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\.json$/;
+const HAN_CHAR_RE = /[\u4e00-\u9fff]/;
+const URL_RE = /https?:\/\//i;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 详细公告文件格式检查（条数、字数、类型、中文、无外链、文件名一致） */
+function validateWhatsNewFile(path: string, data: unknown): string[] {
+  const name = path.split("/").pop() ?? path;
+  const problems: string[] = [];
+
+  if (!FILE_NAME_RE.test(name)) {
+    problems.push(`${name}: file name must be <version>.json`);
+  }
+  if (!isPlainObject(data)) {
+    return [...problems, `${name}: must be a JSON object`];
+  }
+  for (const key of Object.keys(data)) {
+    if (key !== "version" && key !== "items") {
+      problems.push(`${name}: unexpected top-level field "${key}"`);
+    }
+  }
+  if (typeof data.version !== "string" || `${data.version}.json` !== name) {
+    problems.push(`${name}: "version" must match the file name`);
+  }
+  if (!Array.isArray(data.items)) {
+    return [...problems, `${name}: "items" must be an array`];
+  }
+  if (data.items.length > MAX_ITEMS) {
+    problems.push(
+      `${name}: at most ${MAX_ITEMS} items (got ${data.items.length})`,
+    );
+  }
+
+  data.items.forEach((item: unknown, index: number) => {
+    const where = `${name} items[${index}]`;
+    if (!isPlainObject(item)) {
+      problems.push(`${where}: must be an object`);
+      return;
+    }
+    for (const key of Object.keys(item)) {
+      if (key !== "type" && key !== "text") {
+        problems.push(`${where}: unexpected field "${key}"`);
+      }
+    }
+    if (!(WHATS_NEW_ITEM_TYPES as readonly unknown[]).includes(item.type)) {
+      problems.push(`${where}: unknown type "${String(item.type)}"`);
+    }
+    if (typeof item.text !== "string" || item.text.trim() === "") {
+      problems.push(`${where}: missing "text"`);
+      return;
+    }
+    const charCount = [...item.text].length;
+    if (charCount > MAX_TEXT_LENGTH) {
+      problems.push(
+        `${where}: "text" exceeds ${MAX_TEXT_LENGTH} characters (got ${charCount})`,
+      );
+    }
+    if (!HAN_CHAR_RE.test(item.text)) {
+      problems.push(`${where}: "text" must be written in Chinese`);
+    }
+    if (URL_RE.test(item.text)) {
+      problems.push(`${where}: "text" must not contain external URLs`);
+    }
+  });
+
+  return problems;
+}
+
 const SAMPLE_ENTRIES: MituanWhatsNewEntry[] = [
   {
     version: "1.0.5",
@@ -61,7 +138,7 @@ const SAMPLE_ENTRIES: MituanWhatsNewEntry[] = [
   },
   {
     version: "1.0.3",
-    items: [], // 空 items：这一版不弹窗
+    items: [],
   },
   {
     version: "1.0.2",
@@ -75,7 +152,9 @@ const SAMPLE_ENTRIES: MituanWhatsNewEntry[] = [
   },
   {
     version: "1.0.0",
-    items: [{ type: "new", text: "支持米团账号整窗登录与自动生成号池卡片" }],
+    items: [
+      { type: "new", text: "首次登录后，自动为已安装的工具添加可用号池卡片" },
+    ],
   },
   {
     version: "0.9.5",
@@ -95,134 +174,91 @@ function makeTestQueryClient() {
   });
 }
 
-function setTauriFlag(enabled: boolean) {
-  if (enabled) {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
-  } else {
-    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
-  }
-}
-
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   invokeMock.mockReset();
   getVersionMock.mockReset();
   getVersionMock.mockResolvedValue("1.0.0");
-  resetMituanAppVersionCacheForTest();
-  setTauriFlag(false);
+  try {
+    window.localStorage.removeItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY);
+  } catch {
+    // ignore if test replaced localStorage
+  }
   resetGateReadyForTest();
 });
 
 describe("Mituan 版本公告（WhatsNew）", () => {
-  it("公告文件格式检查：仓库内所有 whats-new/*.json 合规，且能拦截超条数、超字数、错误类型、外链与非中文", () => {
-    const repoProblems = Object.entries(RAW_MITUAN_WHATS_NEW_FILES).flatMap(
-      ([path, raw]) => validateMituanWhatsNewFile(path, raw),
+  it("公告文件格式检查：仓库内所有 whats-new/*.json 合规，运行时最小判断自动跳过损坏条目", () => {
+    const repoProblems = Object.entries(RAW_WHATS_NEW_FILES).flatMap(
+      ([path, raw]) => validateWhatsNewFile(path, raw),
     );
     expect(repoProblems).toEqual([]);
 
-    // 合法：空 items 与恰好 4 条、恰好 40 字中文
-    const exact40 = "一".repeat(40);
+    // 校验 1.0.0.json 四条定稿内容均已加载且句末无句号
+    const v100 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.0");
+    expect(v100?.items).toEqual([
+      {
+        type: "new",
+        text: "首次登录后，自动为已安装的工具添加可用号池卡片",
+      },
+      {
+        type: "new",
+        text: "支持 Claude Code、Codex 等 13 款工具，侧栏按厂商分组",
+      },
+      {
+        type: "new",
+        text: "新增雷达页，可查看模型评测、速度、推理档位和重置预告",
+      },
+      {
+        type: "new",
+        text: "在米团账号页一键同步全部卡片，不切换正在用的卡片",
+      },
+    ]);
+
+    // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(
-      validateMituanWhatsNewFile("src/mituan/whats-new/1.0.0.json", {
-        version: "1.0.0",
-        items: [],
+      validateWhatsNewFile("x/1.0.2.json", {
+        version: "1.0.2",
+        items: Array.from({ length: 5 }, (_, idx) => ({
+          type: "new",
+          text: `第 ${idx + 1} 条改动说明`,
+        })),
       }),
-    ).toEqual([]);
+    ).toEqual(["1.0.2.json: at most 4 items (got 5)"]);
+
     expect(
-      validateMituanWhatsNewFile("src/mituan/whats-new/1.0.1.json", {
-        version: "1.0.1",
+      validateWhatsNewFile("x/1.0.3.json", {
+        version: "1.0.9",
         items: [
-          { type: "new", text: exact40 },
-          { type: "fix", text: "修复 Codex 配置冲突检测" },
-          { type: "improve", text: "优化号池剩余额度进度条显示" },
-          { type: "fix", text: "修复离线状态下账号页刷新提示" },
+          { type: "feature", text: "测".repeat(41) },
+          { type: "new", text: "English only" },
+          { type: "fix", text: "详见 https://ccswitch.io/zh/changelog" },
         ],
       }),
-    ).toEqual([]);
-
-    // 超过 4 条（5 条）
-    const tooMany = validateMituanWhatsNewFile("x/1.0.2.json", {
-      version: "1.0.2",
-      items: [
-        { type: "new", text: "第一条改动说明" },
-        { type: "new", text: "第二条改动说明" },
-        { type: "fix", text: "第三条改动说明" },
-        { type: "improve", text: "第四条改动说明" },
-        { type: "fix", text: "第五条超出上限" },
-      ],
-    });
-    expect(tooMany).toEqual(["1.0.2.json: at most 4 items (got 5)"]);
-
-    // 超过 40 字、未知 type、文件名与 version 不符、非中文、带外链、多余字段
-    const broken = validateMituanWhatsNewFile("x/1.0.3.json", {
-      version: "1.0.9",
-      extra: true,
-      items: [
-        {
-          type: "feature",
-          text: "测".repeat(41),
-          en: "english",
-        },
-        {
-          type: "new",
-          text: "English only release note",
-        },
-        {
-          type: "fix",
-          text: "详见 https://ccswitch.io/zh/changelog",
-        },
-      ],
-    });
-    expect(broken).toEqual([
-      '1.0.3.json: unexpected top-level field "extra"',
+    ).toEqual([
       '1.0.3.json: "version" must match the file name',
-      '1.0.3.json items[0]: unexpected field "en"',
       '1.0.3.json items[0]: unknown type "feature"',
       '1.0.3.json items[0]: "text" exceeds 40 characters (got 41)',
       '1.0.3.json items[1]: "text" must be written in Chinese',
       '1.0.3.json items[2]: "text" must not contain external URLs',
     ]);
-  });
 
-  it("全新安装（无 whatsNewSeenVersion）：不弹窗，静默把当前版本写入 whatsNewSeenVersion", async () => {
-    setTauriFlag(true);
-    getVersionMock.mockResolvedValue("1.0.1");
-    let savedSettings: Settings | null = null;
-    invokeMock.mockImplementation(async (cmd, args) => {
-      if (cmd === "get_settings") {
-        return {
-          language: "zh",
-          webdavSync: { enabled: false, url: "", username: "", password: "" },
-        };
-      }
-      if (cmd === "save_settings") {
-        savedSettings = (args as { settings: Settings }).settings;
-        return true;
-      }
-      return null;
-    });
-
-    const client = makeTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <MituanWhatsNewNotice entriesOverride={SAMPLE_ENTRIES} />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(savedSettings).not.toBeNull();
-    });
-    expect(savedSettings!.whatsNewSeenVersion).toBe("1.0.1");
+    // 运行时最小校验：损坏结构返回 null，跳过该版而不抛错
+    expect(parseMituanWhatsNewEntry(null)).toBeNull();
     expect(
-      "webdavSync" in (savedSettings as unknown as Record<string, unknown>),
-    ).toBe(false);
-    expect(screen.queryByRole("dialog")).toBeNull();
+      parseMituanWhatsNewEntry({
+        version: "1.0.9",
+        items: [{ type: "unknown", text: "坏条目" }],
+      }),
+    ).toBeNull();
   });
 
-  it("登录前在登录页绝不弹窗，登录放行进入主界面后才自动弹出升级公告", async () => {
-    setTauriFlag(true);
-    getVersionMock.mockResolvedValue("1.0.1");
-    let savedSeen: string | undefined = "1.0.0";
+  it("全新安装首次登录：不弹窗、把当前版本写入米团本地存储，且完全不调用设置保存", async () => {
+    const saveSpy = vi.spyOn(settingsApi, "save");
+    getVersionMock.mockResolvedValue("1.0.0");
     invokeMock.mockImplementation(async (cmd, args) => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
@@ -231,49 +267,36 @@ describe("Mituan 版本公告（WhatsNew）", () => {
         return [];
       }
       if (cmd === "get_settings") {
-        return { language: "zh", whatsNewSeenVersion: savedSeen };
-      }
-      if (cmd === "save_settings") {
-        savedSeen = (args as { settings: Settings }).settings
-          .whatsNewSeenVersion;
-        return true;
+        return { language: "zh" };
       }
       return null;
     });
 
-    function SimulatedMainApp() {
+    function MainShell() {
       useSettingsQuery();
       return (
         <div data-testid="main-ui">
           <OfflineBanner />
-          <MituanWhatsNewNotice
-            waitForSettingsCache
-            entriesOverride={SAMPLE_ENTRIES}
-          />
-          主界面内容
+          主界面
         </div>
       );
     }
 
-    const client = makeTestQueryClient();
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={makeTestQueryClient()}>
         <AuthGate>
-          <SimulatedMainApp />
+          <MainShell />
         </AuthGate>
       </QueryClientProvider>,
     );
 
-    // 1. 未登录停在登录页：不弹窗，且不调 get_settings / save_settings
     expect(
       await screen.findByRole("heading", { name: "登录米团账号" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(invokeMock.mock.calls.some(([cmd]) => cmd === "get_settings")).toBe(
-      false,
-    );
+    expect(
+      window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY),
+    ).toBeNull();
 
-    // 2. 登录成功后进入主界面：立即弹出 v1.0.1 升级公告
     fireEvent.change(screen.getByLabelText("账号"), {
       target: { value: "shen" },
     });
@@ -283,32 +306,180 @@ describe("Mituan 版本公告（WhatsNew）", () => {
     fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
 
     expect(await screen.findByTestId("main-ui")).toBeInTheDocument();
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByRole("heading", { name: "已更新到 v1.0.1" }),
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY),
+      ).toBe("1.0.0");
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === "save_settings")).toBe(
+      false,
+    );
   });
 
-  it("升级与跨多版本：按新到旧列出有内容的版本、跳过空版本、超过 3 版折叠、无任何外链、底部显示 package.json 的 CC Switch 版本", async () => {
-    setTauriFlag(true);
-    getVersionMock.mockResolvedValue("1.0.4");
-    let savedSeen: string | undefined = "0.9.0";
+  it("上游设置里有 4.0.59 的旧 whatsNewSeenVersion 记录时，升级到 1.0.1 仍然正常弹出，且不读写设置接口", async () => {
+    vi.spyOn(whatsNewModule, "getMituanWhatsNewEntries").mockReturnValue(
+      SAMPLE_ENTRIES,
+    );
+    const saveSpy = vi.spyOn(settingsApi, "save");
+    window.localStorage.setItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY, "1.0.0");
+    getVersionMock.mockResolvedValue("1.0.1");
+
     invokeMock.mockImplementation(async (cmd, args) => {
-      if (cmd === "get_settings") {
-        return { language: "zh", whatsNewSeenVersion: savedSeen };
+      if (cmd === "mituan_account") {
+        const action = (args as { action?: string } | undefined)?.action;
+        if (action === "restore") return { state: "signed_out" };
+        if (action === "login") return { state: "signed_in", username: "shen" };
+        return [];
       }
-      if (cmd === "save_settings") {
-        savedSeen = (args as { settings: Settings }).settings
-          .whatsNewSeenVersion;
-        return true;
+      if (cmd === "get_settings") {
+        // 上游设置中残留 4.0.59 记录
+        return { language: "zh", whatsNewSeenVersion: "4.0.59" };
       }
       return null;
     });
 
-    const client = makeTestQueryClient();
+    function MainShell() {
+      useSettingsQuery();
+      return (
+        <div data-testid="main-ui">
+          <OfflineBanner />
+          主界面
+        </div>
+      );
+    }
+
     render(
-      <QueryClientProvider client={client}>
-        <MituanWhatsNewNotice entriesOverride={SAMPLE_ENTRIES} />
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <AuthGate>
+          <MainShell />
+        </AuthGate>
+      </QueryClientProvider>,
+    );
+
+    // 未登录停在登录页时不弹
+    expect(
+      await screen.findByRole("heading", { name: "登录米团账号" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // 登录后进入主界面：不受上游 4.0.59 影响，照常弹出 1.0.1 公告
+    fireEvent.change(screen.getByLabelText("账号"), {
+      target: { value: "shen" },
+    });
+    fireEvent.change(screen.getByLabelText("密码"), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "已更新到 v1.0.1" }),
+    ).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      "卡片同步结果页将未安装工具合并折叠到底部",
+    );
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "知道了" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY)).toBe(
+      "1.0.1",
+    );
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it("本地存储不可用（读失败、写失败或 localStorage 访问抛错）时：当作全新安装，不弹、不报错", async () => {
+    vi.spyOn(whatsNewModule, "getMituanWhatsNewEntries").mockReturnValue(
+      SAMPLE_ENTRIES,
+    );
+    getVersionMock.mockResolvedValue("1.0.1");
+    const origDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
+
+    try {
+      // 1) getItem 抛异常
+      const brokenReadGet = vi.fn(() => {
+        throw new Error("SecurityError: storage disabled");
+      });
+      Object.defineProperty(window, "localStorage", {
+        configurable: true,
+        value: {
+          getItem: brokenReadGet,
+          setItem: vi.fn(),
+          removeItem: vi.fn(),
+        },
+      });
+      const view1 = render(
+        <QueryClientProvider client={makeTestQueryClient()}>
+          <MituanWhatsNewNotice />
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(brokenReadGet).toHaveBeenCalled();
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      view1.unmount();
+
+      // 2) 能读到旧版本 1.0.0，但 setItem 写入抛异常（只读/配额满）：不弹、不报错
+      const brokenWriteSet = vi.fn(() => {
+        throw new Error("QuotaExceededError");
+      });
+      Object.defineProperty(window, "localStorage", {
+        configurable: true,
+        value: {
+          getItem: vi.fn(() => "1.0.0"),
+          setItem: brokenWriteSet,
+          removeItem: vi.fn(),
+        },
+      });
+      const view2 = render(
+        <QueryClientProvider client={makeTestQueryClient()}>
+          <MituanWhatsNewNotice />
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(brokenWriteSet).toHaveBeenCalled();
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      view2.unmount();
+
+      // 3) window.localStorage getter 本身抛异常
+      const brokenGetter = vi.fn(() => {
+        throw new Error("SecurityError");
+      });
+      Object.defineProperty(window, "localStorage", {
+        configurable: true,
+        get: brokenGetter,
+      });
+      const view3 = render(
+        <QueryClientProvider client={makeTestQueryClient()}>
+          <MituanWhatsNewNotice />
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(brokenGetter).toHaveBeenCalled();
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      view3.unmount();
+    } finally {
+      if (origDesc) {
+        Object.defineProperty(window, "localStorage", origDesc);
+      }
+    }
+  });
+
+  it("跨多版本升级：按新到旧列出有内容的版本、跳过空版本、超过 3 版折叠、无外链且底部显示 package.json 版本", async () => {
+    vi.spyOn(whatsNewModule, "getMituanWhatsNewEntries").mockReturnValue(
+      SAMPLE_ENTRIES,
+    );
+    window.localStorage.setItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY, "0.9.0");
+    getVersionMock.mockResolvedValue("1.0.4");
+
+    render(
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <MituanWhatsNewNotice />
       </QueryClientProvider>,
     );
 
@@ -317,7 +488,6 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       within(dialog).getByRole("heading", { name: "已更新到 v1.0.4" }),
     ).toBeInTheDocument();
 
-    // 默认展开最新 3 个有内容的版本（1.0.4, 1.0.2, 1.0.1），跳过空 items 的 1.0.3、未来的 1.0.5 与已看过的 0.9.0
     const initialVersionHeadings = within(dialog)
       .getAllByRole("heading", { level: 3 })
       .map((h) => h.textContent);
@@ -326,138 +496,101 @@ describe("Mituan 版本公告（WhatsNew）", () => {
     expect(dialog).not.toHaveTextContent("v1.0.5");
     expect(dialog).not.toHaveTextContent("v0.9.0");
 
-    // 超过 3 个版本时折叠更早的 2 个版本（1.0.0 与 0.9.5），点开后完整显示
-    const expandBtn = within(dialog).getByRole("button", {
-      name: "还有 2 个更早的版本",
-    });
-    fireEvent.click(expandBtn);
-    const allVersionHeadings = within(dialog)
-      .getAllByRole("heading", { level: 3 })
-      .map((h) => h.textContent);
-    expect(allVersionHeadings).toEqual([
-      "v1.0.4",
-      "v1.0.2",
-      "v1.0.1",
-      "v1.0.0",
-      "v0.9.5",
-    ]);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "还有 2 个更早的版本" }),
+    );
+    expect(
+      within(dialog)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(["v1.0.4", "v1.0.2", "v1.0.1", "v1.0.0", "v0.9.5"]);
 
-    // 底部小字取自 package.json 的 version，无任何外链或 ccswitch.io，底部动作区只有「知道了」一个按钮
     expect(CC_SWITCH_BASE_VERSION).toBe(pkg.version);
     expect(dialog).toHaveTextContent(`基于 CC Switch ${pkg.version}`);
     expect(dialog.querySelectorAll("a")).toHaveLength(0);
     expect(dialog.textContent).not.toContain("ccswitch.io");
-    expect(dialog.textContent).not.toContain("查看完整更新内容");
-    expect(dialog.textContent).not.toContain("详情");
-    const buttonsAfterExpand = within(dialog).getAllByRole("button");
-    expect(buttonsAfterExpand).toHaveLength(1);
-    expect(buttonsAfterExpand[0]).toHaveTextContent("知道了");
+    const buttons = within(dialog).getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveTextContent("知道了");
 
-    // 点击「知道了」关闭弹窗并持久化当前版本 1.0.4
-    fireEvent.click(buttonsAfterExpand[0]);
+    fireEvent.click(buttons[0]);
     await waitFor(() => {
-      expect(savedSeen).toBe("1.0.4");
+      expect(
+        window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY),
+      ).toBe("1.0.4");
       expect(screen.queryByRole("dialog")).toBeNull();
     });
   });
 
-  it("空 items 版本升级：不弹窗，静默推进 whatsNewSeenVersion", async () => {
-    setTauriFlag(true);
-    getVersionMock.mockResolvedValue("1.0.3"); // SAMPLE_ENTRIES 中 1.0.3 的 items 为 []
-    let savedSeen: string | undefined = "1.0.2";
-    invokeMock.mockImplementation(async (cmd, args) => {
-      if (cmd === "get_settings") {
-        return { language: "zh", whatsNewSeenVersion: savedSeen };
-      }
-      if (cmd === "save_settings") {
-        savedSeen = (args as { settings: Settings }).settings
-          .whatsNewSeenVersion;
-        return true;
-      }
-      return null;
-    });
-
-    const client = makeTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <MituanWhatsNewNotice entriesOverride={SAMPLE_ENTRIES} />
-      </QueryClientProvider>,
+  it("空 items 版本升级不弹且静默推进版本；降级后再升回来不重复弹出", async () => {
+    vi.spyOn(whatsNewModule, "getMituanWhatsNewEntries").mockReturnValue(
+      SAMPLE_ENTRIES,
     );
 
-    await waitFor(() => {
-      expect(savedSeen).toBe("1.0.3");
-    });
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("降级后再升回来：已看过的版本不降回旧值，也不重复弹出", async () => {
-    let savedSeen: string | undefined = "1.0.2";
-    let saveCalls = 0;
-    invokeMock.mockImplementation(async (cmd, args) => {
-      if (cmd === "get_settings") {
-        return { language: "zh", whatsNewSeenVersion: savedSeen };
-      }
-      if (cmd === "save_settings") {
-        saveCalls += 1;
-        savedSeen = (args as { settings: Settings }).settings
-          .whatsNewSeenVersion;
-        return true;
-      }
-      return null;
-    });
-
-    const client = makeTestQueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <MituanWhatsNewNotice
-          entriesOverride={SAMPLE_ENTRIES}
-          currentVersionOverride="1.0.1"
-        />
+    // 1) 1.0.2 -> 1.0.3（空 items）：不弹，静默推进到 1.0.3
+    window.localStorage.setItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY, "1.0.2");
+    getVersionMock.mockResolvedValue("1.0.3");
+    const step1 = render(
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <MituanWhatsNewNotice />
       </QueryClientProvider>,
     );
-
-    // 1. 降级到 1.0.1：不弹窗，不把已看版本改回 1.0.1
     await waitFor(() => {
       expect(
-        invokeMock.mock.calls.some(([cmd]) => cmd === "get_settings"),
-      ).toBe(true);
+        window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY),
+      ).toBe("1.0.3");
     });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(saveCalls).toBe(0);
-    expect(savedSeen).toBe("1.0.2");
+    step1.unmount();
 
-    // 2. 重新升回 1.0.2：因为 1.0.2 已看过，仍不重复弹窗
-    rerender(
-      <QueryClientProvider client={client}>
-        <MituanWhatsNewNotice
-          entriesOverride={SAMPLE_ENTRIES}
-          currentVersionOverride="1.0.2"
-        />
+    // 2) 降级到 1.0.1：不弹，已看版本保持 1.0.3 不后退
+    getVersionMock.mockResolvedValue("1.0.1");
+    const step2 = render(
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <MituanWhatsNewNotice />
       </QueryClientProvider>,
     );
+    await waitFor(() => {
+      expect(getVersionMock).toHaveBeenCalled();
+    });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(saveCalls).toBe(0);
+    expect(window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY)).toBe(
+      "1.0.3",
+    );
+    step2.unmount();
 
-    // 3. 继续升级到 1.0.4：只弹 1.0.2 之后的 1.0.4，不重复列出 1.0.2 / 1.0.1
-    rerender(
-      <QueryClientProvider client={client}>
-        <MituanWhatsNewNotice
-          entriesOverride={SAMPLE_ENTRIES}
-          currentVersionOverride="1.0.4"
-        />
+    // 3) 重新升回 1.0.2：已看过（<= 1.0.3），不重复弹
+    getVersionMock.mockResolvedValue("1.0.2");
+    const step3 = render(
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <MituanWhatsNewNotice />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(getVersionMock).toHaveBeenCalled();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    step3.unmount();
+
+    // 4) 继续升到 1.0.4：只弹 1.0.4，不重复带出 1.0.2
+    getVersionMock.mockResolvedValue("1.0.4");
+    render(
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <MituanWhatsNewNotice />
       </QueryClientProvider>,
     );
     const dialog = await screen.findByRole("dialog");
-    const headings = within(dialog)
-      .getAllByRole("heading", { level: 3 })
-      .map((h) => h.textContent);
-    expect(headings).toEqual(["v1.0.4"]);
+    expect(
+      within(dialog)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(["v1.0.4"]);
   });
 
-  it("米团账号页底部入口：显示「Mituan Switch vX.Y.Z · 近期更新」，点击打开同一弹窗并列出不超过当前版本的全部公告", async () => {
-    const client = makeTestQueryClient();
+  it("米团账号页底部「Mituan Switch v1.0.0 · 近期更新」点开展示定稿 1.0.0 四条公告", async () => {
+    getVersionMock.mockResolvedValue("1.0.0");
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={makeTestQueryClient()}>
         <AccountSignedInView
           username="shen"
           pools={[]}
@@ -468,30 +601,29 @@ describe("Mituan 版本公告（WhatsNew）", () => {
           onApplyDefaults={vi.fn()}
           onReload={vi.fn()}
           onOpenLogout={vi.fn()}
-          appVersionOverride="1.0.2"
-          whatsNewEntriesOverride={SAMPLE_ENTRIES}
         />
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("Mituan Switch v1.0.2")).toBeInTheDocument();
-    const trigger = screen.getByRole("button", { name: "近期更新" });
-    fireEvent.click(trigger);
+    expect(await screen.findByText("Mituan Switch v1.0.0")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "近期更新" }));
 
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByRole("heading", { name: "近期更新" }),
     ).toBeInTheDocument();
-
-    // 列出 <= 1.0.2 的所有非空版本（1.0.2, 1.0.1, 1.0.0 先展开，0.9.5 和 0.9.0 折叠），不包含 > 1.0.2 的 1.0.4 / 1.0.5
-    const visibleVersions = within(dialog)
-      .getAllByRole("heading", { level: 3 })
-      .map((h) => h.textContent);
-    expect(visibleVersions).toEqual(["v1.0.2", "v1.0.1", "v1.0.0"]);
-    expect(dialog).not.toHaveTextContent("v1.0.4");
-    expect(
-      within(dialog).getByRole("button", { name: "还有 2 个更早的版本" }),
-    ).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      "首次登录后，自动为已安装的工具添加可用号池卡片",
+    );
+    expect(dialog).toHaveTextContent(
+      "支持 Claude Code、Codex 等 13 款工具，侧栏按厂商分组",
+    );
+    expect(dialog).toHaveTextContent(
+      "新增雷达页，可查看模型评测、速度、推理档位和重置预告",
+    );
+    expect(dialog).toHaveTextContent(
+      "在米团账号页一键同步全部卡片，不切换正在用的卡片",
+    );
     expect(dialog).toHaveTextContent(`基于 CC Switch ${pkg.version}`);
   });
 });

@@ -413,9 +413,7 @@ export function OfflineBanner() {
     auth?.session?.state === "signed_in" || auth?.session?.state === "offline";
 
   if (!auth || auth.session?.state !== "offline") {
-    return isUnlocked ? (
-      <MituanWhatsNewNotice active waitForSettingsCache />
-    ) : null;
+    return isUnlocked ? <MituanWhatsNewNotice /> : null;
   }
 
   const dragAttr = windowControls
@@ -424,7 +422,7 @@ export function OfflineBanner() {
 
   return (
     <>
-      <MituanWhatsNewNotice active waitForSettingsCache />
+      <MituanWhatsNewNotice />
       <div
         role="status"
         {...dragAttr}

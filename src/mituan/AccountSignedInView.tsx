@@ -19,11 +19,7 @@ import {
   MituanWhatsNewDialog,
   useMituanAppVersion,
 } from "./MituanWhatsNewDialog";
-import {
-  MITUAN_WHATS_NEW_ENTRIES,
-  filterMituanEntriesUpTo,
-  type MituanWhatsNewEntry,
-} from "./whatsNew";
+import { filterMituanEntriesUpTo, getMituanWhatsNewEntries } from "./whatsNew";
 import {
   formatSummaryQuota,
   formatSummaryQuotaWithUnit,
@@ -50,10 +46,6 @@ interface AccountSignedInViewProps {
   onApplyDefaults: () => void;
   onReload: () => void;
   onOpenLogout: () => void;
-  /** 仅测试覆盖使用 */
-  whatsNewEntriesOverride?: readonly MituanWhatsNewEntry[];
-  /** 仅测试覆盖使用 */
-  appVersionOverride?: string;
 }
 
 export function AccountSignedInView({
@@ -66,18 +58,16 @@ export function AccountSignedInView({
   onApplyDefaults,
   onReload,
   onOpenLogout,
-  whatsNewEntriesOverride,
-  appVersionOverride,
 }: AccountSignedInViewProps) {
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
-  const appVersion = useMituanAppVersion(appVersionOverride);
-  const recentEntries = useMemo(() => {
-    if (!appVersion) return [];
-    return filterMituanEntriesUpTo(
-      whatsNewEntriesOverride ?? MITUAN_WHATS_NEW_ENTRIES,
-      appVersion,
-    );
-  }, [appVersion, whatsNewEntriesOverride]);
+  const appVersion = useMituanAppVersion();
+  const recentEntries = useMemo(
+    () =>
+      appVersion
+        ? filterMituanEntriesUpTo(getMituanWhatsNewEntries(), appVersion)
+        : [],
+    [appVersion],
+  );
 
   const primaryBundle = pools.find((p) => p.bundles && p.bundles.length > 0)
     ?.bundles?.[0];
