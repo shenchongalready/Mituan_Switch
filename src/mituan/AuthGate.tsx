@@ -27,6 +27,7 @@ import {
   type MituanErrorContext,
 } from "./errors";
 import { LoginCard } from "./LoginCard";
+import { MituanWhatsNewNotice } from "./MituanWhatsNewDialog";
 import type { AutoSetupReport, LogoutResult, Session } from "./types";
 
 function hasTauriRuntime(): boolean {
@@ -408,8 +409,13 @@ export function OfflineBanner() {
   const auth = useMituanAuth();
   const windowControls = useContext(WindowControlsContext);
 
+  const isUnlocked =
+    auth?.session?.state === "signed_in" || auth?.session?.state === "offline";
+
   if (!auth || auth.session?.state !== "offline") {
-    return null;
+    return isUnlocked ? (
+      <MituanWhatsNewNotice active waitForSettingsCache />
+    ) : null;
   }
 
   const dragAttr = windowControls
@@ -417,52 +423,55 @@ export function OfflineBanner() {
     : DRAG_REGION_ATTR;
 
   return (
-    <div
-      role="status"
-      {...dragAttr}
-      style={DRAG_REGION_STYLE as React.CSSProperties}
-      className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-warning-soft py-2 pe-4 ps-6"
-    >
+    <>
+      <MituanWhatsNewNotice active waitForSettingsCache />
       <div
+        role="status"
         {...dragAttr}
-        className="flex min-w-0 flex-wrap items-center gap-2 text-body text-fg-1"
+        style={DRAG_REGION_STYLE as React.CSSProperties}
+        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-warning-soft py-2 pe-4 ps-6"
       >
-        <AlertTriangle
-          aria-hidden="true"
-          className="h-4 w-4 shrink-0 text-warning-text"
-          strokeWidth={1.75}
-        />
-        <span className="font-medium text-warning-text">
-          当前处于离线状态，无法连接米团面板
-        </span>
-        <span className="text-caption text-fg-2">
-          账号与额度暂无法刷新，本机已配置的工具仍可照常使用。
-        </span>
-      </div>
-      <div
-        className="flex shrink-0 items-center gap-2"
-        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-      >
-        <Button
-          type="button"
-          variant="neutral"
-          size="compact"
-          disabled={auth.busy}
-          onClick={() => void auth.reloadSession()}
+        <div
+          {...dragAttr}
+          className="flex min-w-0 flex-wrap items-center gap-2 text-body text-fg-1"
         >
-          {auth.busy ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              重连中…
-            </>
-          ) : (
-            <>
-              <RefreshCw className="h-3.5 w-3.5" />
-              重新连接
-            </>
-          )}
-        </Button>
+          <AlertTriangle
+            aria-hidden="true"
+            className="h-4 w-4 shrink-0 text-warning-text"
+            strokeWidth={1.75}
+          />
+          <span className="font-medium text-warning-text">
+            当前处于离线状态，无法连接米团面板
+          </span>
+          <span className="text-caption text-fg-2">
+            账号与额度暂无法刷新，本机已配置的工具仍可照常使用。
+          </span>
+        </div>
+        <div
+          className="flex shrink-0 items-center gap-2"
+          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+        >
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            disabled={auth.busy}
+            onClick={() => void auth.reloadSession()}
+          >
+            {auth.busy ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                重连中…
+              </>
+            ) : (
+              <>
+                <RefreshCw className="h-3.5 w-3.5" />
+                重新连接
+              </>
+            )}
+          </Button>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
