@@ -1,3 +1,4 @@
+import { gateReady } from "@/mituan/AuthGate"; // MITUAN
 import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import React, {
   createContext,
@@ -102,10 +103,12 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
 
   // 后台下载在后端进行：挂载时取一次（轻量模式下主窗口会重建），之后听下载完成的事件
   useEffect(() => {
-    if (!upstreamExtras) return; // MITUAN
-    void refreshAutoUpdate();
     let unlisten: (() => void) | undefined;
     let disposed = false;
+    // MITUAN: status is gated until login. A download may already be cached.
+    void gateReady().then(() => {
+      if (!disposed) void refreshAutoUpdate();
+    });
     // 载荷为 null：下好的版本被撤回，提示收起
     listen<ReadyUpdate | null>(UPDATE_READY_EVENT, (event) => {
       setReadyUpdate(event.payload ?? null);
@@ -244,7 +247,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
       : null);
 
   const value: UpdateContextValue = {
-    hasUpdate: hasUpdate || !!readyUpdate,
+    hasUpdate: upstreamExtras && (hasUpdate || !!readyUpdate), // MITUAN: no About dot
     updateInfo: effectiveUpdateInfo,
     isChecking,
     error,

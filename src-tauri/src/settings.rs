@@ -594,8 +594,8 @@ pub struct AppSettings {
     /// many users do not want to chase every release).
     #[serde(default)]
     pub check_tool_updates_on_startup: bool,
-    /// 自动下载 CC Switch 新版本，下好后问用户要不要安装（默认关）。设备级，不随云同步。
-    #[serde(default)]
+    /// MITUAN: 默认自动下载，安装须确认。保留明确保存的关闭设置。
+    #[serde(default = "default_true")]
     pub auto_update_enabled: bool,
     /// 点托盘图标出原生菜单，不出托盘面板（macOS / Windows；Linux 只能出原生菜单，不看这一项）。
     /// 默认关：用托盘面板，想要原生菜单在设置里换回。
@@ -880,7 +880,7 @@ impl Default for AppSettings {
             show_profile_switcher: false,
             show_provider_search: true,
             check_tool_updates_on_startup: false,
-            auto_update_enabled: false,
+            auto_update_enabled: true, // MITUAN
             native_tray_menu: false,
             preserve_codex_official_auth_on_switch: true, // MITUAN
             codex_quota_protection: CodexQuotaProtection::default(),

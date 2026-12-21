@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_updater::{Update, Updater, UpdaterExt};
+use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
 
 /// 待安装的版本变了就发给前端：载荷是 `Option<ReadyUpdate>`，`null` 表示缓存作废了
 /// （版本被撤回），提示要收起。
@@ -170,7 +170,8 @@ pub fn install_update(update: &Update, bytes: &[u8]) -> Result<(), String> {
     update.install(bytes).map_err(|e| e.to_string())
 }
 
-pub fn build_updater(app: &AppHandle) -> Result<Updater, String> {
+// MITUAN: keep the installer flags for each manifest endpoint.
+pub fn updater_builder<R: tauri::Runtime>(app: &AppHandle<R>) -> UpdaterBuilder {
     let builder = app.updater_builder();
     // Windows 上 updater 以 `msiexec /passive /promptrestart` 安装 MSI。passive 没有模态框、
     // 未指定重启选项时，安装目录里有文件被占用，Windows Installer 会不经确认直接重启系统
@@ -180,8 +181,6 @@ pub fn build_updater(app: &AppHandle) -> Result<Updater, String> {
     #[cfg(target_os = "windows")]
     let builder = builder.installer_arg("REBOOT=ReallySuppress");
     builder
-        .build()
-        .map_err(|e| format!("初始化更新器失败: {e}"))
 }
 
 struct DownloadingFlag;
@@ -200,8 +199,7 @@ pub async fn download_latest(app: &AppHandle) -> Result<Option<ReadyUpdate>, Str
     }
     let _flag = DownloadingFlag;
 
-    let Some(update) = build_updater(app)?
-        .check()
+    let Some(update) = crate::mituan::updater::check(app) // MITUAN
         .await
         .map_err(|e| format!("检查更新失败: {e}"))?
     else {

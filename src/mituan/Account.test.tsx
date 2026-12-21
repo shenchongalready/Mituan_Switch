@@ -10,6 +10,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
 import MituanApp from "@/App";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -88,7 +89,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 const updateCheck = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/updater", () => ({
   checkForUpdate: updateCheck,
-  UPDATE_READY_EVENT: "offline",
+  UPDATE_READY_EVENT: "app-update-ready",
 }));
 
 const sample = {
@@ -774,6 +775,53 @@ it("does not start the upstream updater after mounting", async () => {
   }
 });
 
+it("shows a verified background download without a settings dot", async () => {
+  const { default: i18n, i18nReady } = await import("@/i18n");
+  await i18nReady;
+  const ready = { version: "1.0.1", notes: null };
+  const status = vi
+    .spyOn(settingsApi, "getAutoUpdateStatus")
+    .mockResolvedValue({
+      supported: true,
+      enabled: true,
+      downloading: false,
+      ready,
+      routingInUse: false,
+    });
+  const install = vi
+    .spyOn(settingsApi, "installUpdateAndRestart")
+    .mockResolvedValue(true);
+  function Probe() {
+    const { hasUpdate } = useUpdate();
+    return (
+      <>
+        {hasUpdate && "settings-dot"}
+        <AutoUpdatePrompt />
+      </>
+    );
+  }
+  try {
+    render(
+      <UpdateProvider>
+        <Probe />
+      </UpdateProvider>,
+    );
+    await act(async () => emitTauriEvent("app-update-ready", ready));
+    expect(
+      await screen.findByText(i18n.t("autoUpdate.readyBody")),
+    ).toBeTruthy();
+    expect(screen.queryByText("settings-dot")).toBeNull();
+    expect(install).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(i18n.t("autoUpdate.installNow")));
+    await waitFor(() => expect(install).toHaveBeenCalledTimes(1));
+    await act(async () => emitTauriEvent("app-update-ready", null));
+    expect(screen.queryByText(i18n.t("autoUpdate.readyBody"))).toBeNull();
+  } finally {
+    status.mockRestore();
+    install.mockRestore();
+  }
+});
+
 it("brands all eight languages on load, including fallback resources", async () => {
   const {
     i18nReady,
@@ -786,6 +834,8 @@ it("brands all eight languages on load, including fallback resources", async () 
     await ensureLocaleLoaded(id);
     const loaded = i18n.getResourceBundle(id, "translation");
     expect(loaded.app.title).toBe("Mituan Switch");
+    expect(loaded.autoUpdate.readyBody).toContain("Mituan Switch");
+    expect(loaded.autoUpdate.readyBodyRouting).toContain("Mituan Switch");
     expect(JSON.stringify(loaded)).not.toContain("CC Switch");
   }
 });

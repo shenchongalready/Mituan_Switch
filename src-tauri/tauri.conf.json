@@ -39,7 +39,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "createUpdaterArtifacts": false,
+    "createUpdaterArtifacts": true,
     "publisher": "Mituan Switch",
     "copyright": "Copyright (c) 2025 Jason Young",
     "category": "DeveloperTool",
@@ -66,6 +66,13 @@
       "desktop": {
         "schemes": ["mituanswitch"]
       }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM5RkE0QTc4QzlFRkY5NDQKUldSRStlL0plRXI2T1VyOS94RTFZQStTUzVkUUJqNFlLRDVWQ0trZVh0ZXVKeFVjZHB2c2tmUUsK",
+      "endpoints": [
+        "https://docs.ai6xer.cc/codex/mituan-switch-latest.json",
+        "https://github.com/shenchongalready/Mituan_Switch/releases/latest/download/latest.json"
+      ]
     }
   }
 }

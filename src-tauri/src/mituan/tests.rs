@@ -383,7 +383,17 @@ fn local_defaults_and_explicit_choices() {
             .auto_sync_enabled
     );
     let defaults = AppSettings::default();
-    assert!(!defaults.auto_update_enabled);
+    assert!(defaults.auto_update_enabled);
+    assert!(
+        serde_json::from_value::<AppSettings>(json!({}))
+            .unwrap()
+            .auto_update_enabled
+    );
+    assert!(
+        !serde_json::from_value::<AppSettings>(json!({"autoUpdateEnabled": false}))
+            .unwrap()
+            .auto_update_enabled
+    );
     assert!(defaults.preserve_codex_official_auth_on_switch);
     let mut saved = serde_json::to_value(defaults).unwrap();
     saved

@@ -2036,8 +2036,7 @@ function App() {
           >
             <Suspense fallback={<PageLoading />}>{renderContent()}</Suspense>
           </div>
-          {upstreamExtras && ( // MITUAN
-          <AutoUpdatePrompt />)}
+          <AutoUpdatePrompt />
         </main>
       </div>
 

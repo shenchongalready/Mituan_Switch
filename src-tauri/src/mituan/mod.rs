@@ -4,6 +4,7 @@ mod error;
 mod extended;
 mod first_login;
 pub(crate) mod gate;
+pub(crate) mod updater;
 use crate::{
     mode::{
         controller,
