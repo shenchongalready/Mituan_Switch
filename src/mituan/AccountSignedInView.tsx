@@ -15,6 +15,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
 import { PoolGlyph } from "./appGroups";
+import { AccountUpdateControl } from "./AccountUpdateControl";
 import {
   MituanWhatsNewDialog,
   useMituanAppVersion,
@@ -358,17 +359,19 @@ export function AccountSignedInView({
         data-mituan-version-footer
         className="flex flex-wrap items-center gap-1.5 pt-1 text-caption tabular-nums text-fg-3"
       >
-        <span>
+        <span className="whitespace-nowrap">
           {appVersion ? `Mituan Switch v${appVersion}` : "Mituan Switch"}
         </span>
         <span aria-hidden="true">·</span>
         <button
           type="button"
           onClick={() => setWhatsNewOpen(true)}
-          className="cursor-pointer text-caption text-fg-3 underline-offset-4 transition-colors hover:text-fg-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="cursor-pointer whitespace-nowrap text-caption text-fg-3 underline-offset-4 transition-colors hover:text-fg-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           近期更新
         </button>
+        <span aria-hidden="true">·</span>
+        <AccountUpdateControl />
       </footer>
 
       <MituanWhatsNewDialog
