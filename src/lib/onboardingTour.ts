@@ -1,11 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react"; // MITUAN
 import type { Settings } from "@/types";
 
 const START_EVENT = "cc-switch:onboarding-tour-start";
 
-/** 从任何地方（如关于页）重新打开使用教程；由 App 里常驻的 FirstRunNoticeDialog 接住 */
-export function startOnboardingTour() {
-  window.dispatchEvent(new Event(START_EVENT));
+// MITUAN: the result page requests the first tour, only About may replay it.
+export function startOnboardingTour(mode: "first" | "replay" = "first") {
+  window.dispatchEvent(new CustomEvent(START_EVENT, { detail: mode }));
 }
 
 /**
@@ -19,11 +19,13 @@ export function tourReplacesWhatsNew(settings: Settings): boolean {
   return settings.newLayoutNoticeConfirmed !== true;
 }
 
-export function useOnboardingTourRequest(onRequest: () => void) {
+// MITUAN: subscribe before the parent login gate runs its post-commit effect.
+export function useOnboardingTourRequest(onRequest: (replay: boolean) => void) {
   const ref = useRef(onRequest);
   ref.current = onRequest;
-  useEffect(() => {
-    const handler = () => ref.current();
+  useLayoutEffect(() => {
+    const handler = (event: Event) =>
+      ref.current((event as CustomEvent).detail === "replay");
     window.addEventListener(START_EVENT, handler);
     return () => window.removeEventListener(START_EVENT, handler);
   }, []);

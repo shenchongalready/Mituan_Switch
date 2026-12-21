@@ -478,8 +478,14 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
 
 type UsageViewMode = "ledger" | "local";
 
-export function Usage({ children }: { children: ReactNode }) {
-  const [viewMode, setViewMode] = useState<UsageViewMode>("ledger");
+export function Usage({
+  children,
+  initialView = "ledger",
+}: {
+  children: ReactNode;
+  initialView?: UsageViewMode;
+}) {
+  const [viewMode, setViewMode] = useState<UsageViewMode>(initialView);
   const windowControls = useContext(WindowControlsContext);
 
   const switcher = (

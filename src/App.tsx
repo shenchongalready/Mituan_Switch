@@ -1085,6 +1085,7 @@ function App() {
 
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
+  const [tourUsage, setTourUsage] = useState(false); // MITUAN: the tour targets local filters.
   const [usageAppFilter, setUsageAppFilter] = useState<AppTypeFilter>("all");
   // 会话页的初始应用筛选：重启恢复到会话页时也是「全部应用」
   const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
@@ -1851,10 +1852,13 @@ function App() {
         return <RadarSlot />;
       case "usage":
         return (
-          <Usage><UsagePage
-            initialAppType={usageAppFilter}
-            onOpenRoutingSettings={() => openSettings("routing")}
-          /></Usage>
+          <Usage initialView={tourUsage ? "local" : "ledger"}>
+            {/* MITUAN: preserve the normal ledger tab outside the tour. */}
+            <UsagePage
+              initialAppType={usageAppFilter}
+              onOpenRoutingSettings={() => openSettings("routing")}
+            />
+          </Usage>
         );
       case "auth":
         if (!upstreamExtras) return <Account />;
@@ -2135,7 +2139,7 @@ function App() {
       />
 
       <DeepLinkImportDialog />
-      {upstreamExtras && ( // MITUAN
+      {/* MITUAN: the tour listens inside AuthGate, independently of the upstream notices. */}
       <FirstRunNoticeDialog
         onBeforeOpen={() => {
           // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
@@ -2144,10 +2148,11 @@ function App() {
         }}
         onNavigatePage={(page) => {
           closeProviderPanels();
+          setTourUsage(page === "usage"); // MITUAN
           if (page === "usage") setUsageAppFilter("all");
           setCurrentView(page);
         }}
-      />)}
+      />
       {upstreamExtras && ( // MITUAN
       <NewLayoutDialog />)}
       {upstreamExtras && ( // MITUAN

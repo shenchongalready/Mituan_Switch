@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
 import { AboutSection } from "@/components/settings/AboutSection";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { UpdateProvider } from "@/contexts/UpdateContext";
@@ -102,7 +103,28 @@ it("links both star states, the website and versioned release to Mituan", async 
       (url) => ({ url }),
     ),
   );
-  expect(screen.queryByText(i18n.t("tutorial.open"))).toBeNull();
+  expect(screen.getByText(i18n.t("tutorial.open"))).toBeVisible();
+});
+
+it("reopens the tutorial from About without changing any settings", async () => {
+  localStorage.setItem("mituan.onboarding.seen", "1");
+  const before = vi.fn();
+  render(
+    <>
+      <Installer />
+      <FirstRunNoticeDialog onBeforeOpen={before} />
+    </>,
+  );
+  await screen.findByText(/v1\.0\.0/);
+  for (let count = 1; count <= 2; count++) {
+    click("tutorial.open");
+    expect(before).toHaveBeenCalledTimes(count);
+    expect(screen.getByText("欢迎使用 Mituan Switch")).toBeVisible();
+    click("tutorial.skip");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  expect(save).not.toHaveBeenCalled();
+  expect(ipc).not.toHaveBeenCalledWith("save_settings", expect.anything());
 });
 
 it("renders the four shipped Mituan entries in the recent updates dialog", async () => {

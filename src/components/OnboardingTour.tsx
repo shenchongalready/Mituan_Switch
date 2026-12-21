@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   PanelLeft,
   Plus,
+  Radar, // MITUAN
   Route,
   Server,
   Settings,
@@ -42,6 +43,7 @@ export type TourAnchor =
   | "nav-prompts"
   | "nav-sessions"
   | "nav-auth"
+  | "nav-radar" // MITUAN
   | "nav-usage"
   | "nav-settings"
   | "apps-row"
@@ -118,29 +120,29 @@ export const TOUR_STEPS: TourStep[] = [
     id: "welcome",
     icon: Sparkles,
     titleKey: "firstRunNotice.title",
-    bodyKeys: ["firstRunNotice.bodyDefault"],
-    calloutKey: "firstRunNotice.bodyBackup",
+    bodyKeys: ["mituanTour.welcome"], // MITUAN
     targets: [],
   },
   {
     id: "apps",
     icon: PanelLeft,
     titleKey: "tutorial.apps.title",
-    bodyKeys: ["tutorial.apps.body"],
+    bodyKeys: ["mituanTour.apps"], // MITUAN
     targets: [{ groups: [["apps"], ["nav-apps"]] }],
   },
   {
     id: "providers",
     icon: ArrowLeftRight,
-    titleKey: "tutorial.providers.title",
-    bodyKeys: ["tutorial.providers.body"],
-    calloutKey: "firstRunNotice.bodyOfficial",
+    // MITUAN: the tool may have no cards or support multiple providers.
+    titleKey: "mituanTour.cardsTitle",
+    bodyKeys: ["mituanTour.cards"],
+    calloutKey: "mituanTour.synced",
     targets: [
       { groups: [["provider-card"]] },
       // 新装、还没有供应商：圈空列表内容区，说明如何添加第一家
       {
         groups: [["provider-empty"]],
-        bodyKeys: ["tutorial.providers.empty"],
+        bodyKeys: ["mituanTour.empty"], // MITUAN
         calloutKey: null,
       },
     ],
@@ -149,7 +151,7 @@ export const TOUR_STEPS: TourStep[] = [
     id: "add",
     icon: Plus,
     titleKey: "tutorial.add.title",
-    bodyKeys: ["tutorial.add.body"],
+    bodyKeys: ["mituanTour.add"], // MITUAN
     targets: [{ groups: [["add-provider"]] }],
   },
   {
@@ -157,11 +159,27 @@ export const TOUR_STEPS: TourStep[] = [
     icon: Route,
     titleKey: "tutorial.modes.title",
     bodyKeys: ["tutorial.modes.body"],
+    calloutKey: "mituanTour.minimax", // MITUAN
     modeItems: MODE_GUIDE_ITEMS,
     // 只有 Claude Code / Codex / Gemini CLI / Grok Build / Antigravity / Claude Desktop 有这组切换；
     // 其他应用没有时，卡片居中并用提示条说明去哪里找
     targets: [{ groups: [["mode-tabs"]] }],
-    missingCalloutKey: "tutorial.modes.unavailable",
+    missingCalloutKey: "mituanTour.noModes", // MITUAN
+  },
+  // MITUAN: both sidebar widths already expose nav-<page> anchors.
+  {
+    id: "account",
+    icon: KeyRound,
+    titleKey: "mituanTour.accountTitle",
+    bodyKeys: ["mituanTour.account"],
+    targets: [{ groups: [["nav-auth"]] }],
+  },
+  {
+    id: "radar",
+    icon: Radar,
+    titleKey: "mituanTour.radarTitle",
+    bodyKeys: ["mituanTour.radar"],
+    targets: [{ groups: [["nav-radar"]] }],
   },
   {
     id: "shared",
@@ -201,20 +219,11 @@ export const TOUR_STEPS: TourStep[] = [
     targets: [{ groups: [["usage-filters"], ["usage-actions"]] }],
   },
   {
-    id: "auth",
-    icon: KeyRound,
-    page: "auth",
-    titleKey: "tutorial.auth.title",
-    bodyKeys: ["tutorial.auth.body"],
-    calloutKey: "tutorial.auth.callout",
-    targets: [{ groups: [["auth-toggles"], ["auth-refresh"]] }],
-  },
-  {
     id: "more",
     icon: Settings,
-    titleKey: "tutorial.more.title",
-    bodyKeys: ["tutorial.more.body"],
-    calloutKey: "tutorial.more.replay",
+    // MITUAN: no WebDAV or upstream replay instructions.
+    titleKey: "mituanTour.settingsTitle",
+    bodyKeys: ["mituanTour.settings"],
     targets: [{ groups: [["nav-settings"]] }],
   },
 ];
@@ -650,7 +659,7 @@ export function OnboardingTour({
   const isLast = index === TOUR_STEPS.length - 1;
   const Icon = step.icon;
 
-  // 走到「应用 / 用量统计 / 授权中心」步骤时自动切换页面；离开或关掉教程时回到供应商页
+  // MITUAN: 走到「应用 / 用量统计」步骤时自动切换页面；离开或关掉教程时回到供应商页
   useEffect(() => {
     if (!open) {
       if (visitedSubPageRef.current) {

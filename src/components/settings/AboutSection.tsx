@@ -4,6 +4,7 @@ import {
   Download,
   ExternalLink,
   Github,
+  GraduationCap, // MITUAN
   Globe,
   Info,
   Loader2,
@@ -17,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { getVersion } from "@tauri-apps/api/app";
 import { providersApi, settingsApi } from "@/lib/api";
+import { startOnboardingTour } from "@/lib/onboardingTour"; // MITUAN
 import { useUpdate } from "@/contexts/UpdateContext";
 import { Badge } from "@/components/ui/badge";
 // MITUAN: only show our own release notes.
@@ -390,7 +392,16 @@ export function AboutSection({
             {t("whatsNew.recentTitle")}
           </Button>
         )}
-        {/* MITUAN: the upstream tour host and its authorization step are disabled. */}
+        {/* MITUAN: manual replay is available even after skipping the first tour. */}
+        <Button
+          type="button"
+          variant="neutral"
+          size="compact"
+          onClick={() => startOnboardingTour("replay")}
+        >
+          <GraduationCap className="h-3.5 w-3.5" />
+          {t("tutorial.open")}
+        </Button>
       </div>
 
       {!starPromptDismissed && (

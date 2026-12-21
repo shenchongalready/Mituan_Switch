@@ -1,3 +1,5 @@
+import { mituanTour } from "./onboarding";
+
 // MITUAN: product entry points, kept separate from upstream capabilities.
 export const displayTools = [
   "claude",
@@ -24,13 +26,22 @@ export const upstreamExtras = false;
 
 // Apply to translated values only. Leave upstream's lazy imports, keys and files intact.
 export function brandLocale<T>(resource: T): T {
-  return JSON.parse(
+  const branded = JSON.parse(
     JSON.stringify(resource, (_, value) =>
       typeof value === "string"
         ? value.replace(/CC Switch/g, "Mituan Switch")
         : value,
     ),
   );
+  if (branded?.tutorial) {
+    branded.mituanTour = {
+      ...mituanTour,
+      noModes: [branded.tutorial.modes?.unavailable, mituanTour.minimax]
+        .filter(Boolean)
+        .join(" "),
+    };
+  }
+  return branded;
 }
 export function supported(id: string) {
   // The installer uses binary names for Grok Build and Qoder CN.
