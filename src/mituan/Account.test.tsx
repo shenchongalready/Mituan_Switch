@@ -412,7 +412,7 @@ it("invokes real sync_cards action, renders compact ordered sync results with co
 it("verifies dual-column compact pool grid across 2 pools and 6 pools including paused, low-quota, and unlimited states", async () => {
   // 1) 2 个号池状态
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([
       {
         plan_id: "17",
@@ -459,7 +459,7 @@ it("verifies dual-column compact pool grid across 2 pools and 6 pools including 
 
   // 2) 6 个号池状态（含可用、不限额、快用完、已暂停）
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([
       {
         plan_id: "17",
@@ -607,7 +607,7 @@ it("shows explicit offline, account-disabled and empty-pools states", async () =
 
 it("shows account ledger blocks, empty state and read-failure state cleanly", async () => {
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([
       { ...sample, remaining_quota: 100, remaining_percent: 10 },
     ])
@@ -640,7 +640,7 @@ it("shows account ledger blocks, empty state and read-failure state cleanly", as
 
   // 空账本状态
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([{ ...sample, used_quota: 0, total_quota: 500000 }])
     .mockResolvedValueOnce({
       used_quota: 0,
@@ -654,7 +654,7 @@ it("shows account ledger blocks, empty state and read-failure state cleanly", as
 
   // 读取失败状态（不泄漏原始报错）
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([sample])
     .mockRejectedValueOnce({
       code: "NETWORK",
@@ -849,7 +849,7 @@ it("shows structured first-login auto_setup results even when the subsequent quo
     .mockResolvedValueOnce({ state: "signed_out" })
     .mockResolvedValueOnce({
       state: "signed_in",
-      username: "shen",
+      username: "member",
       auto_setup: {
         enabled: [
           {
@@ -891,7 +891,7 @@ it("shows structured first-login auto_setup results even when the subsequent quo
     .mockRejectedValueOnce({ code: "NETWORK" });
   mount();
   fireEvent.change(await screen.findByLabelText("账号"), {
-    target: { value: "shen" },
+    target: { value: "member" },
   });
   fireEvent.change(screen.getByLabelText("密码"), {
     target: { value: "secret" },
@@ -920,7 +920,7 @@ it("shows structured first-login auto_setup results even when the subsequent quo
 
 it("restoration does not start provisioning", async () => {
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([sample]);
   mount();
   expect(
@@ -1084,7 +1084,7 @@ it("matches panel currency conversion across USD, CNY, TOKENS, CUSTOM and empty 
     quota_display_type: "USD",
   };
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([displayPool])
     .mockResolvedValueOnce({
       used_quota: 128_450_000,
@@ -1220,7 +1220,7 @@ it("gates the entire window during restore, login, 2FA and full-window auto-setu
     })
     .mockResolvedValueOnce({
       state: "signed_in",
-      username: "shen",
+      username: "member",
       auto_setup: {
         enabled: [
           {
@@ -1263,7 +1263,7 @@ it("gates the entire window during restore, login, 2FA and full-window auto-setu
   expect(loginSection.className).not.toContain("shadow");
 
   fireEvent.change(screen.getByLabelText("账号"), {
-    target: { value: "shen" },
+    target: { value: "member" },
   });
   fireEvent.change(screen.getByLabelText("密码"), {
     target: { value: "secret" },
@@ -1336,7 +1336,7 @@ it("keeps expired and disabled accounts on full-window gate with local-only rest
 it("lets existing offline sessions into main UI with top offline banner and returns to login gate on sign-out", async () => {
   mock
     .mockResolvedValueOnce({ state: "offline" })
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([sample])
     .mockResolvedValueOnce({ remote: "confirmed" });
 
@@ -1386,7 +1386,7 @@ it("returns to the full-window login page and closes open dialogs when mituan-se
       if (cmd === "mituan_account") {
         const action = (payload as { action?: string } | undefined)?.action;
         if (action === "restore") {
-          return { state: "signed_in", username: "shen" };
+          return { state: "signed_in", username: "member" };
         }
         return [];
       }
@@ -1593,7 +1593,7 @@ it("delays main.tsx startup settings read and pricing sync until first gate rele
           return { state: "signed_out" };
         }
         if (action === "login") {
-          return { state: "signed_in", username: "shen" };
+          return { state: "signed_in", username: "member" };
         }
         return [];
       }
@@ -1686,7 +1686,7 @@ it("delays main.tsx startup settings read and pricing sync until first gate rele
 
     // 2. 登录放行后：两项启动调用各发出 1 次，界面语言校正为 zh
     fireEvent.change(screen.getByLabelText("账号"), {
-      target: { value: "shen" },
+      target: { value: "member" },
     });
     fireEvent.change(screen.getByLabelText("密码"), {
       target: { value: "secret" },
@@ -1718,7 +1718,7 @@ it("delays main.tsx startup settings read and pricing sync until first gate rele
     ).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("账号"), {
-      target: { value: "shen" },
+      target: { value: "member" },
     });
     fireEvent.change(screen.getByLabelText("密码"), {
       target: { value: "secret" },
@@ -1905,7 +1905,7 @@ it("keeps prepared-only cards out of active and restart summaries", async () => 
 });
 it("aggregates pool-wide skips and retries sync_cards when retryable is true", async () => {
   mock
-    .mockResolvedValueOnce({ state: "signed_in", username: "shen" })
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
     .mockResolvedValueOnce([sample])
     .mockResolvedValueOnce({
       auto_setup: {

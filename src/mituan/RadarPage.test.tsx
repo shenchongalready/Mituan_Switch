@@ -36,7 +36,7 @@ const invokeMock = vi.fn();
 let mockAuthState: {
   session: { state: SessionState; username?: string };
 } | null = {
-  session: { state: "signed_in", username: "shen" },
+  session: { state: "signed_in", username: "member" },
 };
 
 vi.mock("./AuthGate", () => ({
@@ -422,7 +422,7 @@ function renderRadar(ui: ReactElement) {
 
 beforeEach(() => {
   invokeMock.mockReset();
-  mockAuthState = { session: { state: "signed_in", username: "shen" } };
+  mockAuthState = { session: { state: "signed_in", username: "member" } };
   writeTextMock.mockReset().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,

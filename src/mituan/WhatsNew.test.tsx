@@ -263,7 +263,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
         if (action === "restore") return { state: "signed_out" };
-        if (action === "login") return { state: "signed_in", username: "shen" };
+        if (action === "login") return { state: "signed_in", username: "member" };
         return [];
       }
       if (cmd === "get_settings") {
@@ -298,7 +298,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
     ).toBeNull();
 
     fireEvent.change(screen.getByLabelText("账号"), {
-      target: { value: "shen" },
+      target: { value: "member" },
     });
     fireEvent.change(screen.getByLabelText("密码"), {
       target: { value: "secret" },
@@ -330,7 +330,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
         if (action === "restore") return { state: "signed_out" };
-        if (action === "login") return { state: "signed_in", username: "shen" };
+        if (action === "login") return { state: "signed_in", username: "member" };
         return [];
       }
       if (cmd === "get_settings") {
@@ -366,7 +366,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
 
     // 登录后进入主界面：不受上游 4.0.59 影响，照常弹出 1.0.1 公告
     fireEvent.change(screen.getByLabelText("账号"), {
-      target: { value: "shen" },
+      target: { value: "member" },
     });
     fireEvent.change(screen.getByLabelText("密码"), {
       target: { value: "secret" },
@@ -592,7 +592,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
     render(
       <QueryClientProvider client={makeTestQueryClient()}>
         <AccountSignedInView
-          username="shen"
+          username="member"
           pools={[]}
           busy={false}
           error={null}

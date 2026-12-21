@@ -370,7 +370,7 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider delayDuration={0} skipDelayDuration={0}>
           <AccountSignedInView
-            username="shen"
+            username="member"
             pools={samplePools}
             busy={false}
             error={null}
@@ -402,7 +402,7 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
     const ledgerRender = render(
       <TooltipProvider delayDuration={0} skipDelayDuration={0}>
         <LedgerView
-          session={{ state: "signed_in", username: "shen" }}
+          session={{ state: "signed_in", username: "member" }}
           pools={samplePools}
           bills={{
             "17": { used_quota: 0, total_quota: 500_000, models: [], days: [] },
@@ -442,7 +442,7 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
           const action = (payload as { action?: string } | undefined)?.action;
           if (action === "restore") return { state: "signed_out" };
           if (action === "login") {
-            return { state: "signed_in", username: "shen" };
+            return { state: "signed_in", username: "member" };
           }
         }
         return null;
@@ -479,7 +479,7 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
 
       // 登录进入主界面后可正常弹通知；收到 mituan-session-locked 回到登录页时立即清掉已弹出的通知
       fireEvent.change(screen.getByLabelText("账号"), {
-        target: { value: "shen" },
+        target: { value: "member" },
       });
       fireEvent.change(screen.getByLabelText("密码"), {
         target: { value: "secret" },
