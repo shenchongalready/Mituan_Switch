@@ -5,7 +5,6 @@ import {
   ExternalLink,
   Github,
   Globe,
-  GraduationCap,
   Info,
   Loader2,
   RefreshCw,
@@ -20,13 +19,20 @@ import { getVersion } from "@tauri-apps/api/app";
 import { providersApi, settingsApi } from "@/lib/api";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { Badge } from "@/components/ui/badge";
-import { WhatsNewDialog } from "@/components/WhatsNewDialog";
-import { startOnboardingTour } from "@/lib/onboardingTour";
-import { WHATS_NEW_ENTRIES, entriesUpTo } from "@/lib/whatsNew";
+// MITUAN: only show our own release notes.
+import { MituanWhatsNewDialog } from "@/mituan/MituanWhatsNewDialog";
+import {
+  filterMituanEntriesUpTo,
+  getMituanWhatsNewEntries,
+} from "@/mituan/whatsNew";
 import ccswitchLogo from "@/assets/icons/logo.svg";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Switch } from "@/components/ui/switch";
 import { SettingsRow } from "./SettingsLayout";
+
+// MITUAN: keep the website aligned with the native panel endpoint.
+const REPOSITORY = "https://github.com/shenchongalready/Mituan_Switch";
+const PANEL = "https://token.ai6xer.cc";
 
 interface AboutSectionProps {
   isPortable: boolean;
@@ -70,7 +76,11 @@ export function AboutSection({
     readStarPromptDismissed,
   );
   const recentEntries = useMemo(
-    () => (version ? entriesUpTo(WHATS_NEW_ENTRIES, version) : []),
+    // MITUAN: exclude announcements newer than the installed app.
+    () =>
+      version
+        ? filterMituanEntriesUpTo(getMituanWhatsNewEntries(), version)
+        : [],
     [version],
   );
 
@@ -137,15 +147,9 @@ export function AboutSection({
           ? `v${targetVersion}`
           : "";
 
-      if (!displayVersion) {
-        await settingsApi.openExternal(
-          "https://github.com/farion1231/cc-switch/releases",
-        );
-        return;
-      }
-
+      // MITUAN: use the release tag, or the list if no version is available.
       await settingsApi.openExternal(
-        `https://github.com/farion1231/cc-switch/releases/tag/${displayVersion}`,
+        `${REPOSITORY}/releases${displayVersion ? `/tag/${displayVersion}` : ""}`,
       );
     } catch (error) {
       console.error("[AboutSection] Failed to open release notes", error);
@@ -154,7 +158,7 @@ export function AboutSection({
   }, [t, updateInfo?.availableVersion, version]);
 
   const handleOpenGithub = useCallback(() => {
-    void settingsApi.openExternal("https://github.com/farion1231/cc-switch");
+    void settingsApi.openExternal(REPOSITORY); // MITUAN
   }, []);
 
   const handleDismissStarPrompt = useCallback(() => {
@@ -239,7 +243,8 @@ export function AboutSection({
           className="h-10 w-10 shrink-0 p-1"
         />
         <div className="min-w-0 flex-1">
-          <div className="text-title text-fg-1">CC Switch</div>
+          {/* MITUAN */}
+          <div className="text-title text-fg-1">Mituan Switch</div>
           <div className="flex flex-wrap items-center gap-2 text-caption text-fg-2">
             {isLoadingVersion ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -331,10 +336,8 @@ export function AboutSection({
             title: t("autoUpdate.toggle"),
             body: t("autoUpdate.toggleHelp"),
           }}
-          // 灰掉的开关要写明为什么用不了
-          description={
-            autoUpdateSupported ? undefined : t("autoUpdate.unsupported")
-          }
+          // MITUAN: don't show the portable warning while loading installer status.
+          description={isPortable ? t("autoUpdate.unsupported") : undefined}
           control={
             <Switch
               checked={autoUpdateEnabled && autoUpdateSupported}
@@ -362,7 +365,7 @@ export function AboutSection({
           type="button"
           variant="neutral"
           size="compact"
-          onClick={() => settingsApi.openExternal("https://ccswitch.io")}
+          onClick={() => settingsApi.openExternal(PANEL)} // MITUAN
         >
           <Globe className="h-3.5 w-3.5" />
           {t("settings.officialWebsite")}
@@ -387,19 +390,9 @@ export function AboutSection({
             {t("whatsNew.recentTitle")}
           </Button>
         )}
-        <Button
-          type="button"
-          variant="neutral"
-          size="compact"
-          onClick={startOnboardingTour}
-        >
-          <GraduationCap className="h-3.5 w-3.5" />
-          {t("tutorial.open")}
-        </Button>
+        {/* MITUAN: the upstream tour host and its authorization step are disabled. */}
       </div>
 
-      {/* 下载与更新都走 ccswitch.io，用户不再经过仓库页，邀 Star 单独占一行；按钮即 GitHub 入口。
-          关掉后链接行补回 GitHub 按钮 */}
       {!starPromptDismissed && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-action-soft py-3.5 ps-5 pe-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -435,7 +428,8 @@ export function AboutSection({
         </div>
       )}
 
-      <WhatsNewDialog
+      {/* MITUAN */}
+      <MituanWhatsNewDialog
         open={whatsNewOpen}
         onClose={() => setWhatsNewOpen(false)}
         entries={recentEntries}

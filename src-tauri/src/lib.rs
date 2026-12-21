@@ -1669,7 +1669,7 @@ pub fn run() {
             commands::get_auto_update_status,
             commands::download_app_update,
             commands::check_app_update_available,
-            // MITUAN: no legacy manual updater or upstream download page.
+            commands::check_for_updates, // MITUAN: fallback after installation failure.
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,
             commands::list_installed_plugins,

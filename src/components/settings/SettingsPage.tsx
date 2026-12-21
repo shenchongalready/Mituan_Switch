@@ -688,8 +688,7 @@ export function SettingsPage({
             </SettingsBlock>
           </>
         );
-      case "about":
-        if (!upstreamExtras) return null;
+      case "about": // MITUAN: the branded About page is available independently.
         return (
           <AboutSection
             isPortable={isPortable}

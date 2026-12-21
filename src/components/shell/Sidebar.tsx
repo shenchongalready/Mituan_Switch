@@ -710,7 +710,7 @@ const SETTINGS_ITEMS: { section: SettingsSection; icon: IconComponent }[] = [
   { section: "routing", icon: Route },
   { section: "network", icon: Globe },
   { section: "data", icon: Database },
-  ...(upstreamExtras ? [{ section: "about" as const, icon: Info }] : []),
+  { section: "about", icon: Info }, // MITUAN: the branded About page.
 ];
 
 function SettingsDirectory({

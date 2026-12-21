@@ -1,5 +1,4 @@
 import { gateReady } from "@/mituan/AuthGate"; // MITUAN
-import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import React, {
   createContext,
   useContext,
@@ -86,7 +85,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
 
   const downloadInFlightRef = useRef(false);
   const startAutoDownload = useCallback(async () => {
-    if (!upstreamExtras || downloadInFlightRef.current) return;
+    if (downloadInFlightRef.current) return; // MITUAN: allow About to download.
     downloadInFlightRef.current = true;
     setDownloadRequested(true);
     try {
@@ -128,13 +127,13 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const isCheckingRef = useRef(false);
 
   const checkUpdate = useCallback(async () => {
-    if (!upstreamExtras || isCheckingRef.current) return false;
+    if (isCheckingRef.current) return false; // MITUAN
     isCheckingRef.current = true;
     setIsChecking(true);
     setError(null);
 
     try {
-      const result = await checkForUpdate({ timeout: 30000 });
+      const result = await checkForUpdate(); // MITUAN: native per-endpoint timeouts.
 
       if (result.status === "available") {
         setHasUpdate(true);
@@ -223,15 +222,21 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
 
   // 应用启动时自动检查更新
   useEffect(() => {
-    if (!upstreamExtras) return; // MITUAN
-    // 延迟1秒后检查，避免影响启动体验
-    const timer = setTimeout(() => {
-      checkUpdate().catch((err) =>
-        notifyBackgroundTaskFailed("updateCheck", err),
-      );
+    // MITUAN: the native update command is gated until the first login.
+    let disposed = false;
+    const timer = setTimeout(async () => {
+      await gateReady();
+      if (!disposed) {
+        checkUpdate().catch((err) =>
+          notifyBackgroundTaskFailed("updateCheck", err),
+        );
+      }
     }, 1000);
 
-    return () => clearTimeout(timer);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
   }, [checkUpdate]);
 
   // 后端手里有下好的包，就算有更新：离线、或主窗口重建后联网检查还没成功，
@@ -247,7 +252,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
       : null);
 
   const value: UpdateContextValue = {
-    hasUpdate: upstreamExtras && (hasUpdate || !!readyUpdate), // MITUAN: no About dot
+    hasUpdate: hasUpdate || !!readyUpdate, // MITUAN: Settings and About dots.
     updateInfo: effectiveUpdateInfo,
     isChecking,
     error,
