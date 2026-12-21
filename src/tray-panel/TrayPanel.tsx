@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { AppGlyph } from "@/components/shell/AppGlyph";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { poolInlineBalance } from "@/mituan/poolQuota"; // MITUAN
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import { computeQuotaPace, type QuotaPace } from "@/components/quota/quotaPace";
 import {
@@ -233,8 +234,9 @@ function singleInlineBalance(quota: PanelQuota | null) {
   if (!quota || quota.note || (quota.resetCredits ?? 0) > 0) return null;
   if (quota.lines.length !== 1) return null;
   const line = quota.lines[0];
+  if (line.mituan) return poolInlineBalance(line.mituan); // MITUAN
   if (line.left != null || !line.emphasis) return null;
-  return line;
+  return { ...line, className: undefined }; // MITUAN
 }
 
 function ResetCreditsBadge({
@@ -590,7 +592,7 @@ function AppRow({
         {balanceLine && (
           <span
             title={balanceLine.text}
-            className="whitespace-nowrap text-[12px] font-medium tabular-nums text-green-600 dark:text-green-400"
+            className={cn("whitespace-nowrap text-[12px] font-medium tabular-nums", balanceLine.className ?? "text-green-600 dark:text-green-400")} // MITUAN
           >
             {balanceLine.emphasis}
           </span>
@@ -715,7 +717,7 @@ function SubRow({
           {balanceLine && (
             <span
               title={balanceLine.text}
-              className="whitespace-nowrap text-[11.5px] font-medium tabular-nums text-green-600 dark:text-green-400"
+              className={cn("whitespace-nowrap text-[11.5px] font-medium tabular-nums", balanceLine.className ?? "text-green-600 dark:text-green-400")} // MITUAN
             >
               {balanceLine.emphasis}
             </span>

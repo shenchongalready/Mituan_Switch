@@ -4,7 +4,9 @@ mod error;
 mod extended;
 mod first_login;
 pub(crate) mod gate;
+pub(crate) mod quota;
 pub(crate) mod updater;
+pub(crate) mod visibility;
 use crate::{
     mode::{
         controller,
@@ -84,6 +86,7 @@ fn restore_slot(a: &AppType) -> String {
 pub struct Account(
     tokio::sync::Mutex<DesktopAuth>,
     mituan_account::DisplayCache,
+    Mutex<quota::Cache>,
 );
 // Upstream provider writes are synchronous. A separate gate covers observation of logout.
 static CLOSING: Mutex<bool> = Mutex::new(false);
@@ -227,7 +230,7 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
     };
     let mut row = Provider::with_id(id, name, v, None);
     row.icon = Some(if g { "openai" } else { "minimax" }.into());
-    let mut meta = json!({"apiFormat": format});
+    let mut meta = json!({"apiFormat": format, "usage_script":quota::script()});
     if app == &AppType::Claude {
         meta["stackModels"] = json!(models)
     }
@@ -583,7 +586,25 @@ pub async fn mituan_account(
         .with_trace(|stage, result, status, ms| {
             log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms}");
         });
-    let result = run_account(&state, &mut auth, &client, &action, args).await;
+    let result = if action == "pools" {
+        quota::snapshot(&app, &state, &account, &client)
+            .await
+            .map(|(_, pools)| pools)
+    } else {
+        if matches!(
+            action.as_str(),
+            "login" | "verify" | "logout" | "restore" | "sync_cards" | "apply_defaults"
+        ) {
+            quota::clear(&account);
+        }
+        run_account(&state, &mut auth, &client, &action, args).await
+    };
+    if matches!(
+        action.as_str(),
+        "sync_cards" | "detect_apps" | "apply_defaults"
+    ) {
+        crate::tray::schedule_tray_refresh(&app);
+    }
     gate::sync(&app, &action, &result);
     result
 }
@@ -597,7 +618,14 @@ async fn run_account(
 ) -> AccountResult<Value> {
     let field = |n: &str| args[n].as_str().ok_or(AccountError::InvalidRequest);
     match action {
-        "restore" => Ok(json!(auth.restore(client).await?)),
+        "restore" => {
+            let session = json!(auth.restore(client).await?);
+            if matches!(session["state"].as_str(), Some("signed_in" | "offline")) {
+                visibility::detect().await;
+            }
+            Ok(session)
+        }
+        "detect_apps" => Ok(json!(visibility::detect().await)),
         "login" | "verify" => {
             use mituan_account::DesktopSession;
             log::info!("[MITUAN] {action} begin");
@@ -649,7 +677,6 @@ async fn run_account(
                 mituan_account::RadarRequest::parse(&args).ok_or(AccountError::InvalidRequest)?;
             Ok(client.radar(request).await?)
         }
-        "pools" => Ok(json!(client.display_pools().await?)),
         "usage" => Ok(json!(client.display_usage(field("plan")?).await?)),
         "logout" => {
             let owner = client.owner()?;

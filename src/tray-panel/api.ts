@@ -37,6 +37,7 @@ export interface PanelLink {
 }
 
 export interface PanelQuotaLine {
+  mituan?: import("@/types").UsageData; // MITUAN
   text: string;
   /** 托盘面板专用的紧凑短档名（如 `5h`、`7d`、`30d`、`Gemini`、`Claude`） */
   shortLabel?: string | null;

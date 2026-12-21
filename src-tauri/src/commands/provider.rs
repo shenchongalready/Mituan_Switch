@@ -605,6 +605,7 @@ pub async fn queryProviderUsage(
     //      保留上次 data 的语义一致；否则失败快照会经 useUsageCacheBridge 盲写
     //      回 query 缓存，抹掉 reject 本该保留的旧值。
     let inner = query_provider_usage_inner(
+        &app_handle, // MITUAN
         &state,
         &copilot_state,
         &xai_state,
@@ -675,6 +676,7 @@ fn resolve_coding_plan_credentials(
 }
 
 async fn query_provider_usage_inner(
+    handle: &tauri::AppHandle, // MITUAN
     state: &AppState,
     copilot_state: &CopilotAuthState,
     xai_state: &XaiOAuthState,
@@ -695,6 +697,11 @@ async fn query_provider_usage_inner(
     let template_type = usage_script
         .and_then(|s| s.template_type.as_deref())
         .unwrap_or("");
+
+    // MITUAN: authenticated pool snapshot, no script or provider credentials.
+    if template_type == crate::mituan::quota::TEMPLATE {
+        return Ok(crate::mituan::quota::query(handle, state, &app_type, provider_id).await);
+    }
 
     // ── GitHub Copilot 专用路径 ──
     // 新建的 Copilot 反代卡不存用量配置（入口已隐藏），按卡认；托盘按同一规则查它（#10106）。

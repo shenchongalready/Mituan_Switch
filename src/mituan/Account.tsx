@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Loader2, RefreshCw, WifiOff } from "lucide-react";
@@ -92,6 +93,7 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
 
   const refreshCards = async () => {
     await Promise.all([
+      cache.invalidateQueries({ queryKey: ["settings"] }),
       cache.invalidateQueries({ queryKey: ["providers"] }),
       cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
       cache.invalidateQueries({ queryKey: ["zcode", "liveProviderIds"] }),
@@ -164,6 +166,18 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
 
   const reload = () =>
     runTask(billing ? "usage" : "restore", () => applySessionAction("restore"));
+
+  useEffect(() => {
+    if (billing || auth?.session?.state !== "signed_in") return;
+    let active = true;
+    const off = listen<Pool[]>("mituan-pools-updated", ({ payload }) => {
+      if (active) setPools(payload);
+    });
+    return () => {
+      active = false;
+      void off.then((stop) => stop()).catch(() => {});
+    };
+  }, [billing, auth?.session?.state]);
 
   const prevAuthStateRef = useRef(auth?.session?.state);
 

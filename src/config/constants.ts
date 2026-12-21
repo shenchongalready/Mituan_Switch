@@ -29,6 +29,7 @@ export const TEMPLATE_TYPES = {
   SUB2API: "sub2api",
   GITHUB_COPILOT: "github_copilot",
   TOKEN_PLAN: "token_plan",
+  MITUAN_POOL: "mituan_pool", // MITUAN
   BALANCE: "balance",
   OFFICIAL_SUBSCRIPTION: "official_subscription",
 } as const;

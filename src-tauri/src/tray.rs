@@ -998,6 +998,7 @@ fn tier_window_seconds(group: TierGroup, tier_name: &str, resets_at: Option<&str
 
 #[derive(Debug, Clone, PartialEq)]
 struct QuotaLine {
+    mituan: Option<serde_json::Value>, // MITUAN: panel formats in account units
     text: String,
     /// 剩余百分比；余额没有总额时是 `INFINITY`，套餐过期是负数。
     left: f64,
@@ -1066,6 +1067,7 @@ fn tier_line(
         resets_at,
         window_seconds,
         emphasis: None,
+        mituan: None, // MITUAN
     }
 }
 
@@ -1196,6 +1198,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             resets_at: None,
             window_seconds: None,
             emphasis: None,
+            mituan: None, // MITUAN
         });
     }
     let unit = data.unit.as_deref();
@@ -1249,6 +1252,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             resets_at: None,
             window_seconds: None,
             emphasis,
+            mituan: None, // MITUAN
         });
     }
     data.used.map(|used| QuotaLine {
@@ -1259,6 +1263,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
         resets_at: None,
         window_seconds: None,
         emphasis: None,
+        mituan: None, // MITUAN
     })
 }
 
@@ -1576,6 +1581,20 @@ fn cached_usage_view(
         TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, subscription),
         TrayUsageSource::Script => {
             usage_cache.with_script(app_type, provider_id, |result, queried_at| {
+                // MITUAN: pool names are not token-plan tier identifiers.
+                if crate::mituan::reserved(provider_id) && result.success {
+                    if let Some([data]) = result.data.as_deref() {
+                        return Some(QuotaView::Lines {
+                            lines: vec![QuotaLine {
+                                text: data.invalid_message.clone().or_else(|| data.plan_name.clone()).unwrap_or_default(),
+                                left: f64::INFINITY, label: None, short_label: None,
+                                resets_at: None, window_seconds: None, emphasis: None,
+                                mituan: Some(serde_json::json!(data)),
+                            }],
+                            queried_at: Some(queried_at), reset_credits: None,
+                        });
+                    }
+                }
                 format_script_result(texts, result, queried_at)
             })
         }
@@ -2139,6 +2158,14 @@ fn collect_app_snapshot(
         None
     };
     let mode = tray_mode(app_state, app);
+    // MITUAN: recover a missing Claude direct pointer for display only.
+    let current_id = current_id.or_else(|| {
+        if *app != AppType::Claude || mode != TrayMode::Direct || rows.is_empty() {
+            return None;
+        }
+        let live = crate::ProviderService::read_live_settings(AppType::Claude).ok()?;
+        crate::mituan::quota::claude_direct(rows.values(), &live)
+    });
     let added = if mode == TrayMode::Additive {
         added_provider_ids(&app_state.db, app, &rows)
     } else {
@@ -3069,6 +3096,8 @@ pub struct PanelQuota {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelQuotaLine {
+    #[serde(skip_serializing_if = "Option::is_none")] // MITUAN
+    pub mituan: Option<serde_json::Value>,
     pub text: String,
     /// 托盘面板专用的紧凑短档名（如 `5h`、`7d`、`30d`、`Gemini`、`Claude`）。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3128,6 +3157,7 @@ fn panel_quota(
                     resets_at: line.resets_at.clone(),
                     window_seconds: line.window_seconds,
                     emphasis: line.emphasis.clone(),
+                    mituan: line.mituan.clone(), // MITUAN
                 })
                 .collect(),
             note: None,
@@ -3256,7 +3286,10 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
         apps.push(PanelApp {
             app: app.to_string(),
             name: snapshot.app.display_name(),
-            current: snapshot.current().map(|p| p.name.clone()),
+            // MITUAN: do not invent a card when live settings are ambiguous.
+            current: snapshot.current().map(|p| p.name.clone()).filter(|name| !name.trim().is_empty())
+                .or_else(|| (snapshot.app == AppType::Claude && snapshot.mode == TrayMode::Direct)
+                    .then(|| "未识别当前卡片".to_owned())),
             mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
                 match snapshot.mode {
                     TrayMode::Direct if !snapshot.app.spec().route_mode => "",

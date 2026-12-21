@@ -239,6 +239,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   const invalidateProviderCaches = useCallback(async () => {
     await Promise.all([
+      cache.invalidateQueries({ queryKey: ["settings"] }),
       cache.invalidateQueries({ queryKey: ["providers"] }),
       cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
       cache.invalidateQueries({ queryKey: ["zcode", "liveProviderIds"] }),

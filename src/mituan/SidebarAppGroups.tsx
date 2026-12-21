@@ -6,6 +6,8 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
 import type { AppId } from "@/lib/api";
@@ -118,6 +120,24 @@ export function SidebarAppGroups({
   const installedApps = installedAppsProp ?? detectedOrder.installedApps;
   const hasInstalledGrouping =
     hasInstalledGroupingProp ?? detectedOrder.hasInstalledGrouping;
+  // Installation reports are hints. Rust confirms with the exact same detector as provisioning.
+  const cache = useQueryClient();
+  const detected = hasInstalledGrouping ? installedApps.join(",") : "";
+  useEffect(() => {
+    if (!detected || !isTauri()) return;
+    const timer = setTimeout(() => {
+      void invoke<boolean>("mituan_account", {
+        action: "detect_apps",
+        args: {},
+      })
+        .then((changed) => {
+          if (changed)
+            return cache.invalidateQueries({ queryKey: ["settings"] });
+        })
+        .catch(() => {});
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [cache, detected]);
   const idPrefix = useId();
   const [manualOpen, setManualOpen] =
     useState<ManualGroupState>(readManualGroupState);

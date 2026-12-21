@@ -508,13 +508,21 @@ fn targets(
 }
 
 pub(super) async fn setup(s: &AppState, client: &Client, run: Run) -> AccountResult<Report> {
+    if run == Run::Sync {
+        quota::backfill(s).map_err(|_| AccountError::DatabaseUnavailable)?;
+    }
     if run == Run::Login && !begin_login(s)? {
+        visibility::detect().await;
         return Ok(Report::default());
     }
     let state = s.clone();
-    let selected = tokio::task::spawn_blocking(move || targets(&state, additive::installed, run))
-        .await
-        .map_err(|_| AccountError::DatabaseUnavailable)?;
+    let selected = tokio::task::spawn_blocking(move || {
+        let installed: Vec<_> = CARD_TOOLS.into_iter().filter(additive::installed).collect();
+        visibility::record(&installed);
+        targets(&state, |tool| installed.contains(tool), run)
+    })
+    .await
+    .map_err(|_| AccountError::DatabaseUnavailable)?;
     if selected.0.is_empty() && selected.1.is_empty() && run != Run::Sync {
         return Ok(selected.2);
     }

@@ -691,6 +691,9 @@ pub struct AppSettings {
     // ===== 主页面显示的应用 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible_apps: Option<VisibleApps>,
+    // MITUAN: recorded locally with the corresponding visibility changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mituan_visible_handled: Option<std::collections::BTreeSet<String>>,
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
@@ -904,6 +907,7 @@ impl Default for AppSettings {
             quota_pace_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
+            mituan_visible_handled: None, // MITUAN
             app_order: None,
             preferred_cli_paths: Default::default(),
             disabled_cli_paths: Default::default(),
@@ -1295,6 +1299,7 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
+    crate::mituan::visibility::remember_manual(&guard, &mut new_settings); // MITUAN
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
     save_settings_file(&new_settings)?;
@@ -1302,7 +1307,7 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     Ok(())
 }
 
-fn mutate_settings<F>(mutator: F) -> Result<(), AppError>
+pub(crate) fn mutate_settings<F>(mutator: F) -> Result<(), AppError> // MITUAN: atomic visibility update
 where
     F: FnOnce(&mut AppSettings),
 {

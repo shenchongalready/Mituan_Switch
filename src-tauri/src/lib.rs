@@ -1306,6 +1306,10 @@ pub fn run() {
             tray_compat::install(app.handle());
             // MITUAN: omit upstream registration.
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
+            // MITUAN: only backfill metadata after startup imports.
+            if mituan::quota::backfill(&app_state).is_err() {
+                log::warn!("[MITUAN] 未能补齐额度模板，可在账号页同步卡片");
+            }
             app.manage(app_state);
             app.manage(mituan::Account::default()); // MITUAN
             app.manage(services::kimi_oauth::KimiOAuthManager::default());

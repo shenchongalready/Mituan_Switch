@@ -1,3 +1,4 @@
+import { poolQuotaLine } from "@/mituan/poolQuota"; // MITUAN
 import React from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -164,6 +165,16 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
 
   const usageDataList = usage.data || [];
   if (usageDataList.length === 0) return null;
+
+  // MITUAN: one managed pool per card, with the same display settings as the account.
+  if (provider.meta?.usage_script?.templateType === "mituan_pool") {
+    const data = usageDataList[0];
+    const line = poolQuotaLine(data);
+    const props = { queriedAt: lastQueriedAt, loading, onRefresh: refresh };
+    return inline ? <QuotaLines lines={[line]} {...props} /> : (
+      <QuotaBars className="mt-3" title={data.planName || "米团号池"} rows={[{ label: data.planName || "号池", line, note: line.detail }]} {...props} />
+    );
+  }
 
   // Token Plan：按档写剩余（或已用）百分比。智谱按量账户没有套餐时后端回落成
   // 账户余额（单位是币种不是 %），走下面的余额样式。
