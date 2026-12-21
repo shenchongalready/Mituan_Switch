@@ -3,7 +3,6 @@ import { KeyRound, Loader2, Radar, RefreshCw, Users } from "lucide-react";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { useElementWidth } from "@/components/usage/usageTable";
 import { Button } from "@/components/ui/button";
-import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
 import { PageTabs } from "@/components/ui/page-tabs";
@@ -345,10 +344,7 @@ export function RadarPage({
         )}
 
         <footer className="flex flex-wrap items-center justify-between gap-2 pt-1 text-caption text-fg-3">
-          <span>
-            社区实测数据（非经米团网关采样）：速度每 30 秒刷新，其余每 5
-            分钟刷新；窗口隐藏时自动暂停。
-          </span>
+          <span>社区实测数据，非米团网关采样，浏览不消耗额度</span>
           <span>
             评测与速度来源{" "}
             <RadarExternalLink href={RADAR_SITE_URL}>
@@ -373,13 +369,6 @@ export function RadarPage({
       <AppPageHeader
         icon={<Radar className="h-5 w-5" strokeWidth={1.5} />}
         title="雷达"
-        titleExtra={
-          <HelpTip title="雷达">
-            只展示你当前有效号池内的模型表现。评测、速度与档位数据来自{" "}
-            {RADAR_SITE_NAME}，重置预告来自 {RESET_SITE_NAME}
-            ，浏览此页不消耗你的米团额度。
-          </HelpTip>
-        }
         actions={headerActions}
       />
       {scope.kind === "ready" && isSignedIn && tabsBar}

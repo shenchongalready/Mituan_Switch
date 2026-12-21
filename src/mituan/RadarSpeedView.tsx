@@ -345,7 +345,6 @@ export function RadarSpeedView({
       <RadarCardShell
         titleId="radar-speed-initial-title"
         title="模型速度"
-        subtitle="各模型实时响应均速（速度含首字等待）、最近 24 小时曲线与采样明细"
         source="radar"
         loading={speedState.loading}
         hasData={false}
@@ -370,11 +369,7 @@ export function RadarSpeedView({
       <RadarCardShell
         titleId="radar-speed-curve-title"
         title="24 小时速度曲线"
-        subtitle={
-          activeCurveModel
-            ? `${activeCurveModel} 最近 24 小时实测速度波动（北京时间，速度含首字等待，每 60 秒刷新）`
-            : "选择模型查看最近 24 小时实测速度波动（速度含首字等待）"
-        }
+        subtitle="北京时间 · 速度含首字等待"
         fetchedAt={curveQuery.snapshot?.fetchedAt}
         stale={curveQuery.snapshot?.stale}
         nowSeconds={nowSeconds}
@@ -504,7 +499,7 @@ export function RadarSpeedView({
       <RadarCardShell
         titleId="radar-speed-table-title"
         title={`各模型实时速度明细（近 ${windowMinutes} 分钟）`}
-        subtitle="社区实测流式响应速度（速度均含首字等待耗时，每 30 秒刷新；样本偏少的模型已单独标注）"
+        subtitle="速度均含首字等待耗时"
         headerActions={
           <div className="flex flex-wrap items-center gap-2">
             {filteredSortedItems.length > DEFAULT_SPEED_PAGE_SIZE && (

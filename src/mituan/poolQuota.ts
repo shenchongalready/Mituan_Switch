@@ -49,9 +49,9 @@ export function poolQuotaLine(data: UsageData): QuotaLine {
     detail: [
       data.planName,
       text,
-      !quota.unlimited && "总量 " + format(quota.total),
+      !quota.unlimited && "总额度 " + format(quota.total),
       "已用 " + format(quota.used),
-      reset && "重置 " + reset,
+      reset && reset + " 重置",
     ]
       .filter(Boolean)
       .join(" · "),

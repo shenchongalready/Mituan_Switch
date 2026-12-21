@@ -171,7 +171,7 @@ export function AccountSignedInView({
 
           <div className="flex flex-wrap items-center justify-between gap-3 bg-subtle/70 px-4 py-2 text-caption text-fg-2">
             <span>
-              默认接入辅助：会把符合条件的工具切到米团卡片（正在路由或已有外部改动的工具自动跳过）。
+              会把符合条件的工具切到米团卡片，正在路由或已有外部改动的工具自动跳过。
             </span>
             <Button
               type="button"
@@ -189,13 +189,6 @@ export function AccountSignedInView({
 
       <SettingsBlock
         title={pools.length > 0 ? `可用号池（${pools.length}）` : "可用号池"}
-        actions={
-          pools.length > 0 ? (
-            <span className="text-caption text-fg-3">
-              切换卡片或开启路由、聚合请在左侧各工具页操作
-            </span>
-          ) : undefined
-        }
       >
         {busy && pools.length === 0 ? (
           <div
@@ -215,7 +208,7 @@ export function AccountSignedInView({
             </span>
             <h3 className="m-0 text-section text-fg-1">暂无可用号池</h3>
             <p className="mt-1.5 max-w-md text-body text-fg-2">
-              当前账号下还没有分配有效的桌面号池订阅。请联系管理员开通权益后点击刷新。
+              当前账号尚未分配可用号池，请联系管理员开通后刷新。
             </p>
             <Button
               type="button"

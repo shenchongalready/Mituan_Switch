@@ -621,11 +621,6 @@ export function AutoSetupResultView({
           {syncedUpdated.length > 0 && (
             <SettingsBlock
               title={`已同步的工具（${syncedUpdated.length}）`}
-              actions={
-                <span className="text-caption text-fg-3">
-                  点击工具行展开各池明细
-                </span>
-              }
               className="space-y-2"
             >
               <SettingsCard>
@@ -871,20 +866,15 @@ export function AutoSetupResultView({
                       : "已登录，工具还没有接入"
                     : "登录成功，已完成首次自动加载"}
               </h2>
-              <p className="mt-1 text-body text-fg-2">
-                {noneEnabled ? (
-                  canRetry ? (
-                    "请先查看下方原因，处理后可以直接重试。"
-                  ) : (
-                    "原配置已保留，请按下方说明处理。"
-                  )
-                ) : (
-                  <>
-                    {username ? `账号 ${username} 已登录。` : "账号已登录。"}
-                    下方列出已启用的号池、原配置和重启说明。
-                  </>
-                )}
-              </p>
+              {(noneEnabled || username) && (
+                <p className="mt-1 text-body text-fg-2">
+                  {noneEnabled
+                    ? canRetry
+                      ? "请先查看下方原因，处理后可以直接重试。"
+                      : "原配置已保留，请按下方说明处理。"
+                    : `账号 ${username}`}
+                </p>
+              )}
             </div>
             {canRetry && (
               <Button
@@ -912,9 +902,7 @@ export function AutoSetupResultView({
               <Notice
                 tone="warning"
                 title={`请完全退出并重启 ${restartNames} 后再开始使用`}
-              >
-                新配置写入后，需要重启上述工具以重新加载配置文件与模型目录。
-              </Notice>
+              />
             ) : groupedEnabled.length > 0 ? (
               <Notice
                 tone="neutral"

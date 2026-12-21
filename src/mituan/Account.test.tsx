@@ -830,7 +830,9 @@ it("brands all eight languages on load, including fallback resources", async () 
     const loaded = i18n.getResourceBundle(id, "translation");
     expect(loaded.app.title).toBe("Mituan Switch");
     expect(loaded.settings.starPrompt).toContain("Mituan Switch");
-    expect(loaded.autoUpdate.toggleHelp).not.toMatch(/portable|便携|ccswitch\.io/i);
+    expect(loaded.autoUpdate.toggleHelp).not.toMatch(
+      /portable|便携|ccswitch\.io/i,
+    );
     expect(loaded.autoUpdate.readyBody).toContain("Mituan Switch");
     expect(loaded.autoUpdate.readyBodyRouting).toContain("Mituan Switch");
     expect(JSON.stringify(loaded)).not.toContain("CC Switch");
@@ -2576,4 +2578,51 @@ it("marks model_restored on collapsed tool summaries and only on the restored po
     noopView.container.querySelector("[data-sync-pool-restored-reason]"),
   ).toBeNull();
   noopView.unmount();
+});
+
+it("omits redundant explanatory subtitles on LoginCard, Account, and LedgerView while keeping operational consequences and billing scope", async () => {
+  mock.mockResolvedValueOnce({ state: "signed_out" });
+  const loginView = mount();
+  const loginHeading = await screen.findByRole("heading", {
+    name: "登录米团账号",
+  });
+  expect(loginHeading.nextElementSibling).toBeNull();
+  expect(screen.queryByText(/一键为本机 AI 工具接入共享号池/)).toBeNull();
+  loginView.unmount();
+  mock.mockReset();
+
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
+    .mockResolvedValueOnce([sample]);
+  const accountView = mount();
+  expect(
+    await screen.findByText(
+      "退出账号时会移除米团卡片并恢复原配置，默认停用本机设备令牌。",
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("生成和更新米团卡片，不切换你当前的卡片和模式。"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/日常可在此查看各池剩余额度/)).toBeNull();
+  expect(
+    screen.queryByText(/切换卡片或开启路由、聚合请在左侧各工具页操作/),
+  ).toBeNull();
+  accountView.unmount();
+  mock.mockReset();
+
+  mock
+    .mockResolvedValueOnce({ state: "signed_in", username: "member" })
+    .mockResolvedValueOnce([sample])
+    .mockResolvedValueOnce({
+      total_quota: 500_000,
+      used_quota: 100_000,
+      models: [{ model: "gpt-5.4", count: 4, quota: 100_000 }],
+      days: [{ start: 1710000000, quota: 100_000 }],
+    });
+  const ledgerView = mount(<Account billing />);
+  expect(await screen.findByText("含所有设备 · 以米团账本为准")).toBeTruthy();
+  expect(
+    screen.queryByText(/展示当前计费周期内此米团账号下所有设备的实际扣费/),
+  ).toBeNull();
+  ledgerView.unmount();
 });

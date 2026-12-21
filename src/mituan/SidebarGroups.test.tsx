@@ -336,6 +336,127 @@ describe("Mituan six-group sidebar navigation", () => {
       ["其他", ["opencode"], []],
     ]);
   });
+
+  it("renders no empty vendor headers or wrappers when only 1 tool is visible, and keeps it expanded by default", () => {
+    const onlyCodexVisible = Object.fromEntries(
+      displayTools.map((id) => [id, id === "codex"]),
+    ) as typeof DEFAULT_VISIBLE_APPS;
+
+    const expandedView = renderGroups({
+      activeApp: "codex",
+      onAppPage: false,
+      visibleApps: onlyCodexVisible,
+      installedApps: [],
+      hasInstalledGrouping: false,
+    });
+
+    const renderedGroups = expandedView.container.querySelectorAll(
+      "[data-sidebar-group]",
+    );
+    expect(renderedGroups).toHaveLength(1);
+    expect(renderedGroups[0].getAttribute("data-sidebar-group")).toBe("openai");
+    expect(screen.getByRole("button", { name: "OpenAI" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(
+      expandedView.container.querySelector('[data-rendered-app="codex"]'),
+    ).toBeTruthy();
+    for (const hiddenLabel of ["Anthropic", "Google", "xAI", "国模", "其他"]) {
+      expect(screen.queryByRole("button", { name: hiddenLabel })).toBeNull();
+    }
+    expandedView.unmount();
+
+    const railView = renderGroups({
+      collapsed: true,
+      activeApp: "codex",
+      onAppPage: false,
+      visibleApps: onlyCodexVisible,
+      installedApps: [],
+      hasInstalledGrouping: false,
+    });
+    expect(
+      railView.container.querySelectorAll("[data-sidebar-group]"),
+    ).toHaveLength(1);
+    expect(screen.getByRole("group", { name: "OpenAI" })).toBeTruthy();
+    railView.unmount();
+
+    const zeroVisible = Object.fromEntries(
+      displayTools.map((id) => [id, false]),
+    ) as typeof DEFAULT_VISIBLE_APPS;
+    const emptyView = renderGroups({ visibleApps: zeroVisible });
+    expect(emptyView.container.firstChild).toBeNull();
+    emptyView.unmount();
+  });
+
+  it("renders only matching vendor groups without empty headers when only 2 tools are visible", () => {
+    const twoVendorsVisible = Object.fromEntries(
+      displayTools.map((id) => [id, id === "claude" || id === "codex"]),
+    ) as typeof DEFAULT_VISIBLE_APPS;
+
+    const twoGroupView = renderGroups({
+      activeApp: "codex",
+      onAppPage: false,
+      visibleApps: twoVendorsVisible,
+      installedApps: [],
+      hasInstalledGrouping: false,
+    });
+
+    const groups = Array.from(
+      twoGroupView.container.querySelectorAll<HTMLElement>(
+        "[data-sidebar-group]",
+      ),
+    ).map((el) => el.dataset.sidebarGroup);
+    expect(groups).toEqual(["anthropic", "openai"]);
+    expect(screen.getByRole("button", { name: "Anthropic" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "OpenAI" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(
+      twoGroupView.container.querySelectorAll("[data-rendered-app]"),
+    ).toHaveLength(2);
+    for (const hiddenLabel of ["Google", "xAI", "国模", "其他"]) {
+      expect(screen.queryByRole("button", { name: hiddenLabel })).toBeNull();
+    }
+
+    // 手动折叠其中一个组后仍正常折叠并记忆
+    fireEvent.click(screen.getByRole("button", { name: "Anthropic" }));
+    expect(screen.getByRole("button", { name: "Anthropic" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    twoGroupView.unmount();
+    localStorage.clear();
+
+    const sameVendorTwoVisible = Object.fromEntries(
+      displayTools.map((id) => [
+        id,
+        id === "claude" || id === "claude-desktop",
+      ]),
+    ) as typeof DEFAULT_VISIBLE_APPS;
+    const oneGroupView = renderGroups({
+      activeApp: "claude",
+      onAppPage: true,
+      visibleApps: sameVendorTwoVisible,
+      installedApps: ["claude", "claude-desktop"],
+      hasInstalledGrouping: true,
+    });
+    expect(
+      Array.from(
+        oneGroupView.container.querySelectorAll<HTMLElement>(
+          "[data-sidebar-group]",
+        ),
+      ).map((el) => el.dataset.sidebarGroup),
+    ).toEqual(["anthropic"]);
+    expect(
+      oneGroupView.container.querySelectorAll("[data-rendered-app]"),
+    ).toHaveLength(2);
+    oneGroupView.unmount();
+  });
 });
 
 describe("Pool icons, 13-tool card provisioning rows, and login-gate background toast suppression", () => {

@@ -221,8 +221,8 @@ function IqTrendPanel({
       title="历史轮次趋势（近 15 天）"
       subtitle={
         trend.length > 0
-          ? `共 ${trend.length} 轮评测，按轮次等距排列；默认显示前 ${Math.min(DEFAULT_VISIBLE_SERIES_COUNT, seriesList.length)} 个模型（可点选切换），空心点代表评分规则变更`
-          : "近 15 天各轮评测最高分走势"
+          ? `共 ${trend.length} 轮 · 按轮次等距排列，空心点表示评分规则变更`
+          : undefined
       }
       source="radar"
       bodyClassName="px-4 py-3.5"
@@ -491,7 +491,7 @@ function IqParetoPanel({
     <RadarCardShell
       titleId="radar-iq-pareto-title"
       title="性价比对比（帕累托前沿）"
-      subtitle="越靠左上性价比越高。综合成本 = 每题费用 × (每题分钟 ÷ 10)²；费用按公开标准 API 价格估算，非米团实际扣费"
+      subtitle="综合成本 = 每题费用 × (每题分钟 ÷ 10)² · 费用按公开标准 API 价格估算，非米团实际扣费"
       headerActions={
         <>
           {sortedRows.length > paretoPageSize && (
@@ -856,7 +856,6 @@ export function RadarIqView({
     return (
       <RadarCardShell
         title="模型智商"
-        subtitle="四道综合推理题社区评测"
         source="radar"
         loading={iqState.loading}
         hasData={Boolean(data)}

@@ -16,7 +16,6 @@ import {
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { usageTable } from "@/components/usage/usageTable";
 import { Button } from "@/components/ui/button";
-import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
@@ -218,7 +217,7 @@ export function LedgerView({
             </span>
             <h2 className="m-0 text-section text-fg-1">暂无账本数据</h2>
             <p className="mt-1.5 max-w-md text-body text-fg-2">
-              当前账号下还没有关联的号池订阅。开通并使用后，这里会汇总周期总额、按模型和按天（北京时间）的扣费明细。
+              当前账号尚未分配可用号池，请联系管理员开通后刷新。
             </p>
             <Button
               type="button"
@@ -285,7 +284,7 @@ export function LedgerView({
               <span className="font-medium text-fg-1">{session.username}</span>
             )}
             <span>·</span>
-            <span>当前周期，包含此账号所有设备，实际扣费以米团账本为准</span>
+            <span>含所有设备 · 以米团账本为准</span>
           </div>
           {pools.length > 1 ? (
             <SegmentedControl<string>
@@ -434,7 +433,7 @@ export function LedgerView({
             <h3 className="m-0 text-section text-fg-1">本周期暂无扣费记录</h3>
             <p className="mt-1.5 max-w-md text-body text-fg-2">
               {activePlanId
-                ? `「${activePool.title}」在当前计费周期内还没有产生额度消耗。使用工具发起请求后，这里会按模型与按天（北京时间）展示扣费明细。`
+                ? `「${activePool.title}」本周期暂无额度消耗。`
                 : `「${activePool.title}」当前未关联计费计划，暂无账单明细。`}
             </p>
           </div>
@@ -543,11 +542,6 @@ export function LedgerView({
       <AppPageHeader
         icon={<ChartColumn className="h-5 w-5" strokeWidth={1.5} />}
         title="米团账本"
-        titleExtra={
-          <HelpTip title="米团账本">
-            展示当前计费周期内此米团账号下所有设备的实际扣费，数据以米团账本为准。离线时不显示本地推算金额。
-          </HelpTip>
-        }
         actions={headerActions}
       />
       <div

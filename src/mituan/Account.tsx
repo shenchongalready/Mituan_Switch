@@ -9,7 +9,6 @@ import {
   WindowControlsContext,
 } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
-import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE } from "@/lib/platform";
@@ -345,11 +344,6 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
       <AppPageHeader
         icon={<KeyRound className="h-5 w-5" strokeWidth={1.5} />}
         title="米团账号"
-        titleExtra={
-          <HelpTip title="米团账号">
-            首次登录会为本机已安装的工具自动添加可用号池卡片；日常可在此查看各池剩余额度、同步卡片或退出恢复原配置。
-          </HelpTip>
-        }
         actions={
           (signed && !autoSetupState) || isOffline || error ? (
             <Button

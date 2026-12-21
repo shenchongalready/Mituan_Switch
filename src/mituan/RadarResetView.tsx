@@ -151,7 +151,6 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-unavailable-title"
         title="重置预告"
-        subtitle="社区源站对下一次额度重置时间、概率与近期等待节奏的统计"
         source="reset"
         loading={loading}
         hasData={false}
@@ -199,7 +198,6 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-alert-title"
         title="重置预告"
-        subtitle="根据 Tibo 最新动态整理的重置时间窗口与原文记录（北京时间 24 小时制）"
         fetchedAt={snapshot.fetchedAt}
         stale={snapshot.stale}
         nowSeconds={nowSeconds}
@@ -287,11 +285,6 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-prob-title"
         title="重置概率"
-        subtitle={
-          summary.commitmentText
-            ? "当前有公开承诺帖，优先展示承诺下限概率；历史间隔模型退为次要参考"
-            : "基于当前已等待时长与近期重置间隔分布推算的未来 24 小时 / 48 小时重置概率"
-        }
         fetchedAt={snapshot.fetchedAt}
         stale={snapshot.stale}
         nowSeconds={nowSeconds}
@@ -356,7 +349,6 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-wait-title"
         title="等待情况"
-        subtitle="距离上次重置已等待时长、近期平均节奏，以及和最近几次重置间隔的对比"
         fetchedAt={snapshot.fetchedAt}
         stale={snapshot.stale}
         nowSeconds={nowSeconds}
@@ -429,11 +421,7 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-calendar-title"
         title="重置日历"
-        subtitle={
-          summary.historyCountText
-            ? `${summary.historyCountText}（仅绘制统计起点以来的月份，悬停日期可看北京时间具体时刻）`
-            : "统计起点以来的每次重置日期记录"
-        }
+        subtitle={summary.historyCountText || undefined}
         fetchedAt={snapshot.fetchedAt}
         stale={snapshot.stale}
         nowSeconds={nowSeconds}
@@ -508,7 +496,7 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-hourly-title"
         title="一天里的时间分布"
-        subtitle={`按北京时间 00:00–23:59 分小时统计 · 样本 ${hourly.sampleCount} 次`}
+        subtitle={`北京时间 · 样本 ${hourly.sampleCount} 次`}
         fetchedAt={snapshot.fetchedAt}
         stale={snapshot.stale}
         nowSeconds={nowSeconds}
@@ -522,20 +510,16 @@ export function RadarResetView({
           </p>
         ) : (
           <div className="flex flex-col gap-2.5 px-4 py-3">
-            <p className="m-0 text-caption tabular-nums text-fg-2">
-              共统计 {hourly.sampleCount} 次重置时刻
-              {hourly.peakHours.length > 0 && (
-                <>
-                  ，出现最多的北京时间时段为{" "}
-                  <strong className="font-semibold text-fg-1">
-                    {hourly.peakHours
-                      .map((h) => `${String(h).padStart(2, "0")}:00`)
-                      .join("、")}
-                  </strong>
-                </>
-              )}
-              。
-            </p>
+            {hourly.peakHours.length > 0 && (
+              <p className="m-0 text-caption tabular-nums text-fg-2">
+                出现最多的北京时间时段：
+                <strong className="font-semibold text-fg-1">
+                  {hourly.peakHours
+                    .map((h) => `${String(h).padStart(2, "0")}:00`)
+                    .join("、")}
+                </strong>
+              </p>
+            )}
             <div
               role="img"
               aria-label={`按北京时间分小时重置次数分布，样本 ${hourly.sampleCount} 次`}
@@ -599,7 +583,7 @@ export function RadarResetView({
             ，也不代表你的米团周额度或 5 小时额度此刻已经恢复。
           </p>
           <p className="m-0">
-            真的发生重置或备用重置并由米团系统确认后，米团会另行发送通知，并写明为你加回了多少额度；在此之前，请以米团账号页与账本显示的剩余周额度为准。
+            真的发生重置或备用重置并由米团系统确认后，米团会另行发送通知，并写明加回了多少额度；在此之前，请以米团账号页与账本显示的剩余周额度为准。
           </p>
         </div>
       </RadarCardShell>

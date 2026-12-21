@@ -311,8 +311,8 @@ export function RadarEffortView({
         title="各模型推理档位占比（近 2 小时）"
         subtitle={
           effortState.snapshot
-            ? `社区近 2 小时共采样 ${effortState.snapshot.data.requests.toLocaleString("zh-CN")} 次请求（仅按已识别档位计算比例，速度含首字等待）`
-            : "各模型近 2 小时推理强度选择比例与实测均速（速度含首字等待）"
+            ? `社区共 ${effortState.snapshot.data.requests.toLocaleString("zh-CN")} 次请求 · 仅按已识别档位计算占比，速度含首字等待`
+            : undefined
         }
         headerActions={
           sortedEffortRows.length > DEFAULT_EFFORT_PAGE_SIZE ? (
@@ -662,7 +662,7 @@ export function RadarEffortView({
       <RadarCardShell
         titleId="radar-effort-mode-title"
         title="付费模式提速对比（近 7 天）"
-        subtitle="同一设备近 7 天内相对标准模式（Standard 1.00× 基准）的实测加速倍率（均速含首字等待）"
+        subtitle="同设备相对 Standard（1.00×）的加速倍率，均速含首字等待"
         headerActions={
           modeRows.length > DEFAULT_MODE_PAGE_SIZE ? (
             <Button

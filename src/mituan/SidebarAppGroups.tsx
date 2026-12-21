@@ -181,6 +181,12 @@ export function SidebarAppGroups({
     return { group, apps };
   }).filter(({ apps }) => apps.length > 0);
 
+  if (visibleGroups.length === 0) {
+    return null;
+  }
+
+  const autoExpandSparse = visibleGroups.length <= 2;
+
   if (collapsed) {
     return (
       <div className="flex flex-col items-center gap-1.5 py-0.5">
@@ -188,7 +194,9 @@ export function SidebarAppGroups({
           const hasInstalled =
             hasInstalledGrouping && apps.some((app) => installedSet.has(app));
           const hasActive = onAppPage && apps.includes(activeApp);
-          const isOpen = manualOpen[group.id] ?? (hasInstalled || hasActive);
+          const isOpen =
+            manualOpen[group.id] ??
+            (hasInstalled || hasActive || autoExpandSparse);
           const hasAlert = apps.some((app) => appStatus(app).alert);
           const panelId = `${idPrefix}-rail-${group.id}`;
 
@@ -269,7 +277,9 @@ export function SidebarAppGroups({
         const hasInstalled =
           hasInstalledGrouping && apps.some((app) => installedSet.has(app));
         const hasActive = onAppPage && apps.includes(activeApp);
-        const isOpen = manualOpen[group.id] ?? (hasInstalled || hasActive);
+        const isOpen =
+          manualOpen[group.id] ??
+          (hasInstalled || hasActive || autoExpandSparse);
         const hasAlert = apps.some((app) => appStatus(app).alert);
         const panelId = `${idPrefix}-group-${group.id}`;
         const highlightCollapsedHeader = !isOpen && hasActive;

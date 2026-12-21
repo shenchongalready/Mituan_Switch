@@ -187,7 +187,7 @@ it.each(cases)(
     expect(tray.querySelector("[data-quota-grid]")).toBeNull();
     expect(tray.querySelector("[title*=测试池]")).toHaveAttribute(
       "title",
-      expect.stringContaining("重置"),
+      expect.stringMatching(/总额度 .* · 已用 .* · \d+\/\d+ \d{2}:\d{2} 重置/),
     );
   },
 );

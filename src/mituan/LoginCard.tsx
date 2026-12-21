@@ -66,15 +66,7 @@ export function LoginCard({
           ? "登录会话已过期"
           : "登录米团账号";
 
-  const subtitle = initialLoading
-    ? "正在检查本机保存的登录状态，请稍候。"
-    : isVerify
-      ? "请输入验证器应用显示的 6 位动态验证码。"
-      : isDisabled
-        ? "该米团账号当前已被管理员停用，无法继续使用本软件。"
-        : isExpired
-          ? "本机保存的登录状态已失效，请重新登录以继续使用。"
-          : "使用米团成员账号登录，一键为本机 AI 工具接入共享号池。";
+  const subtitle = isVerify ? "请输入验证器应用中的 6 位验证码" : null;
 
   return (
     <div className="flex flex-1 flex-col px-6 pb-14 pt-4">
@@ -87,10 +79,12 @@ export function LoginCard({
             className="mb-4 h-14 w-14 shrink-0 select-none"
           />
           <h1 className="m-0 text-page font-semibold text-fg-1">{title}</h1>
-          <p className="mt-1.5 text-body text-fg-2">{subtitle}</p>
+          {subtitle && (
+            <p className="m-0 mt-1.5 text-body text-fg-2">{subtitle}</p>
+          )}
         </div>
 
-        <div className="mt-6 space-y-4">
+        <div className="mt-5 space-y-4">
           {notice && (
             <NoticeSlot>
               <Notice tone="neutral" title={notice} />
@@ -118,8 +112,8 @@ export function LoginCard({
             </div>
           ) : isDisabled ? (
             <div className="space-y-4">
-              <Notice tone="danger" title="账号无法继续使用">
-                请联系管理员核实账号状态；你可先在本地退出并切回原有工具配置，无需等待面板在线。
+              <Notice tone="danger" title="请联系管理员核实账号状态">
+                你可先在本地退出并切回原有工具配置，无需等待面板在线。
               </Notice>
               <div className="flex flex-col gap-2 pt-1">
                 <Button
@@ -176,7 +170,7 @@ export function LoginCard({
                   inputMode="numeric"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
-                  placeholder="6 位动态验证码"
+                  placeholder="6 位数字"
                   autoComplete="one-time-code"
                   required
                   disabled={busy}
@@ -219,8 +213,8 @@ export function LoginCard({
           ) : (
             <form className="space-y-4" onSubmit={handleCredentialsSubmit}>
               {isExpired && (
-                <Notice tone="warning" title="请重新验证登录身份">
-                  使用原米团账号登录后即可继续使用；也可点击下方「退出并恢复原配置」。本机退出后设备令牌仍然有效，需要停用请重新登录后再退出，或到网页端撤销。
+                <Notice tone="warning" title="请重新登录，或先退出并恢复原配置">
+                  本机退出后设备令牌仍然有效，需要停用请重新登录后再退出，或到网页端撤销。
                 </Notice>
               )}
               <div className="space-y-1.5">

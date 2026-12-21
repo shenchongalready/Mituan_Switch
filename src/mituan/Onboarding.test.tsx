@@ -416,3 +416,22 @@ it("shows local usage controls during the walkthrough without requesting ledger 
   expect(screen.getByText(/实际扣费请看米团账本/)).toBeVisible();
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it("explains hidden-by-default uninstalled tools in step 9 (appsPage) and avoids promotional buzzwords across Chinese tour steps", async () => {
+  await ensureLocaleLoaded("zh");
+  const t = i18n.getFixedT("zh");
+  const step9 = TOUR_STEPS[8];
+  expect(step9.id).toBe("appsPage");
+  expect(t(step9.titleKey)).toBe("管理应用与侧栏");
+  expect(t(step9.bodyKeys[0])).toContain(
+    "没安装的工具默认不显示，可以在这里打开。",
+  );
+
+  for (const step of TOUR_STEPS) {
+    for (const key of [step.titleKey, ...step.bodyKeys, step.calloutKey]) {
+      if (!key) continue;
+      const text = t(key);
+      expect(text).not.toMatch(/一键|轻松|随时|集中管理|为你|帮助你/);
+    }
+  }
+});

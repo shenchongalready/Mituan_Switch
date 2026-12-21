@@ -37,6 +37,16 @@ export function brandLocale<T>(resource: T, language: string): T {
     if (language === "zh") {
       branded.tutorial.modes.title = "连接模式";
       branded.tutorial.shared.title = "共享配置、插件与会话";
+      if (branded.tutorial.shared) {
+        branded.tutorial.shared.body =
+          "MCP、Skills 和提示词页管理跨工具的共享配置，可按需同步到各工具；「插件」页管理官方插件，「会话」页可浏览并恢复历史对话。";
+      }
+      if (branded.tutorial.appsPage) {
+        branded.tutorial.appsPage.body =
+          "这里管理各工具的检测、安装与升级，也可拖动行首调整侧栏顺序。没安装的工具默认不显示，可以在这里打开。";
+        branded.tutorial.appsPage.callout =
+          "右上角可检查工具更新，或在「⋯」菜单里诊断安装冲突、查看手动安装与卸载命令。";
+      }
     }
     branded.mituanTour = {
       ...mituanTour,

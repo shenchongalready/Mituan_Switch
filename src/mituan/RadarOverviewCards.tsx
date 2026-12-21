@@ -469,7 +469,7 @@ export function OverviewIqCard({
       subtitle={
         iqState.snapshot
           ? `四道题满分 ${iqState.snapshot.data.score_max} · 轮次 ${iqState.snapshot.data.round.id}`
-          : "四道题综合推理评测各模型最高分"
+          : undefined
       }
       fetchedAt={iqState.snapshot?.fetchedAt}
       stale={iqState.snapshot?.stale}
@@ -579,7 +579,7 @@ export function OverviewSpeedCard({
       subtitle={
         speedState.snapshot
           ? `窗口内共 ${items.reduce((s, i) => s + i.requests, 0).toLocaleString("zh-CN")} 次请求`
-          : "社区近 5 分钟实测生成速度"
+          : undefined
       }
       headerActions={
         <SegmentedControl<"requests" | "speed">
@@ -726,7 +726,7 @@ export function OverviewEffortCard({
       subtitle={
         effortState.snapshot
           ? `社区共 ${effortState.snapshot.data.requests.toLocaleString("zh-CN")} 次 Codex 请求（仅按已识别档位计算占比）`
-          : "近 2 小时各模型推理强度选择比例"
+          : undefined
       }
       fetchedAt={effortState.snapshot?.fetchedAt}
       stale={effortState.snapshot?.stale}
@@ -848,7 +848,7 @@ export function OverviewModeCard({
     <RadarCardShell
       titleId="radar-overview-mode-title"
       title="付费模式提速对比（近 7 天）"
-      subtitle="同设备相对 Standard（1.00×）的加速倍率，均速单位 tok/s（含首字等待）"
+      subtitle="同设备相对 Standard（1.00×）的加速倍率，均速含首字等待"
       fetchedAt={modeState.snapshot?.fetchedAt}
       stale={modeState.snapshot?.stale}
       nowSeconds={nowSeconds}
