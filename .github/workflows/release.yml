@@ -135,7 +135,7 @@ jobs:
           if [[ -n "$ORIGINAL_KEYCHAIN" ]]; then security default-keychain -s "$ORIGINAL_KEYCHAIN"; fi
           if [[ -f "$RUNNER_TEMP/build.keychain-db" ]]; then security delete-keychain "$RUNNER_TEMP/build.keychain-db"; fi
 
-      - name: Build x64 installer and portable ZIP
+      - name: Build x64 MSI # MITUAN
         if: github.event_name == 'push' && runner.os == 'Windows'
         shell: pwsh
         env:
@@ -159,12 +159,9 @@ jobs:
             throw "MSI Property table must set REBOOT=ReallySuppress (found: '$reboot') - see #8534"
           }
           $name = "assets/Mituan-Switch-v$env:VERSION-Windows-x64"
-          New-Item -ItemType Directory -Path assets, portable | Out-Null
+          New-Item -ItemType Directory -Path assets | Out-Null # MITUAN: MSI and updater signature only.
           Copy-Item $msi.FullName "$name.msi"
           Copy-Item "$($msi.FullName).sig" "$name.msi.sig"
-          Copy-Item "$root/mituan-switch.exe" portable/
-          Set-Content portable/portable.ini 'portable=true'
-          Compress-Archive -Path portable/* -DestinationPath "$name-Portable.zip"
 
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'

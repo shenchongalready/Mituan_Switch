@@ -53,6 +53,6 @@ if (!target) {
   );
   writeFileSync(
     "release-notes.md",
-    `## Mituan Switch ${tag}\n\n${notes}\n\nmacOS 请下载通用版 DMG，Windows x64 请下载 MSI 或便携版 ZIP。首次使用需要米团账号。\n`,
+    `## Mituan Switch ${tag}\n\n${notes}\n\nmacOS 请下载通用版 DMG，Windows x64 请下载 MSI。首次使用需要米团账号。\n`,
   );
 }
