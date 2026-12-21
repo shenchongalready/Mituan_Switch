@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Download,
-  ExternalLink,
   Github,
   GraduationCap, // MITUAN
   Globe,
@@ -139,25 +138,6 @@ export function AboutSection({
       active = false;
     };
   }, []);
-
-  const handleOpenReleaseNotes = useCallback(async () => {
-    try {
-      const targetVersion = updateInfo?.availableVersion ?? version ?? "";
-      const displayVersion = targetVersion.startsWith("v")
-        ? targetVersion
-        : targetVersion
-          ? `v${targetVersion}`
-          : "";
-
-      // MITUAN: use the release tag, or the list if no version is available.
-      await settingsApi.openExternal(
-        `${REPOSITORY}/releases${displayVersion ? `/tag/${displayVersion}` : ""}`,
-      );
-    } catch (error) {
-      console.error("[AboutSection] Failed to open release notes", error);
-      toast.error(t("settings.openReleaseNotesFailed"));
-    }
-  }, [t, updateInfo?.availableVersion, version]);
 
   const handleOpenGithub = useCallback(() => {
     void settingsApi.openExternal(REPOSITORY); // MITUAN
@@ -372,15 +352,7 @@ export function AboutSection({
           <Globe className="h-3.5 w-3.5" />
           {t("settings.officialWebsite")}
         </Button>
-        <Button
-          type="button"
-          variant="neutral"
-          size="compact"
-          onClick={handleOpenReleaseNotes}
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-          {t("settings.releaseNotes")}
-        </Button>
+        {/* MITUAN: one local recent-updates dialog, including when GitHub is unreachable. */}
         {recentEntries.length > 0 && (
           <Button
             type="button"

@@ -82,7 +82,7 @@ function click(key: string) {
   fireEvent.click(screen.getByRole("button", { name: i18n.t(key) }));
 }
 
-it("links both star states, the website and versioned release to Mituan", async () => {
+it("links both star states and the website, keeping release notes local", async () => {
   render(<Installer />);
   expect(screen.getByText("Mituan Switch")).toBeVisible();
   expect(await screen.findByText(/v1\.0\.0/)).toBeVisible();
@@ -93,16 +93,14 @@ it("links both star states, the website and versioned release to Mituan", async 
   click("common.close");
   click("settings.github");
   click("settings.officialWebsite");
-  click("settings.releaseNotes");
+  expect(
+    screen.queryByText(i18n.t("settings.releaseNotes")),
+  ).not.toBeInTheDocument();
   expect(
     ipc.mock.calls
       .filter(([name]) => name === "open_external")
       .map(([, args]) => args),
-  ).toEqual(
-    [repo, repo, "https://token.ai6xer.cc", repo + "/releases/tag/v1.0.0"].map(
-      (url) => ({ url }),
-    ),
-  );
+  ).toEqual([repo, repo, "https://token.ai6xer.cc"].map((url) => ({ url })));
   expect(screen.getByText(i18n.t("tutorial.open"))).toBeVisible();
 });
 
@@ -157,10 +155,8 @@ it("checks the native mirror command on startup and when clicking About", async 
   expect(
     screen.getByText(i18n.t("settings.updateTo", { version: next })),
   ).toBeVisible();
-  click("settings.releaseNotes");
-  expect(ipc).toHaveBeenCalledWith("open_external", {
-    url: repo + "/releases/tag/v1.0.1",
-  });
+  expect(screen.getAllByText(i18n.t("whatsNew.recentTitle"))).toHaveLength(1);
+  expect(ipc).not.toHaveBeenCalledWith("open_external", expect.anything());
 });
 
 it("persists both automatic download states and only downloads when re-enabled", async () => {

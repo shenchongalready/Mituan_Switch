@@ -10,8 +10,10 @@ use std::panic;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-/// 应用版本号（从 Cargo.toml 读取）
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+// MITUAN: keep the upstream baseline visible in both startup and crash logs.
+pub(crate) const APP_VERSION: &str = concat!(
+    "Mituan Switch v", env!("MITUAN_VERSION"), "（基于 ", env!("CARGO_PKG_VERSION"), "）"
+);
 const CRASH_LOG_MAX_SIZE: u64 = 5 * 1024 * 1024;
 const CRASH_LOG_ARCHIVES_TO_KEEP: usize = 2;
 

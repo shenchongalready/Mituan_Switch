@@ -741,10 +741,10 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       routingInUse: false,
     };
     getVersionMock.mockResolvedValue("1.0.1");
-    vi.spyOn(whatsNewModule, "getMituanWhatsNewEntries").mockReturnValue([
-      ...SAMPLE_ENTRIES.filter((entry) => entry.version === "1.0.1"),
-      ...whatsNewModule.getMituanWhatsNewEntries(),
-    ]);
+    const shipped = whatsNewModule.getMituanWhatsNewEntries().find(
+      (entry) => entry.version === "1.0.1",
+    )!;
+    expect(shipped.items).toHaveLength(4);
 
     render(
       <QueryClientProvider client={makeTestQueryClient()}>
@@ -759,9 +759,9 @@ describe("Mituan 版本公告（WhatsNew）", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("已更新到 v1.0.1")).toBeInTheDocument();
-    expect(
-      within(dialog).getByText("卡片同步结果页将未安装工具合并折叠到底部"),
-    ).toBeInTheDocument();
+    for (const item of shipped.items) {
+      expect(within(dialog).getByText(item.text)).toBeInTheDocument();
+    }
 
     fireEvent.click(within(dialog).getByRole("button", { name: "知道了" }));
     await waitFor(() => {

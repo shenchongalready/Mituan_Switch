@@ -1,4 +1,13 @@
 fn main() {
+    // MITUAN: tauri.conf.json owns the version and bundle metadata. In tauri-build
+    // 2.5.6 the numeric resource uses config.version, but winres inherits Cargo's
+    // text version. Only change this build-script process, never the crate version.
+    let config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json")).unwrap();
+    let version = config["version"].as_str().expect("Mituan Switch version");
+    println!("cargo:rustc-env=MITUAN_VERSION={version}");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        std::env::set_var("CARGO_PKG_VERSION", version);
+    }
     tauri_build::build();
 
     // Windows: Embed Common Controls v6 manifest for test binaries

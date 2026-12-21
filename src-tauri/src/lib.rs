@@ -654,7 +654,7 @@ pub fn run() {
 
                 // 用户配置存在数据库中，数据库尚未打开时使用保守的 Info 级别。
                 log::set_max_level(log::LevelFilter::Info);
-                log::info!("=== Mituan Switch v{} started ===", env!("CARGO_PKG_VERSION"));
+                log::info!("=== {} started ===", panic_hook::APP_VERSION); // MITUAN
             }
 
             #[cfg(unix)]
