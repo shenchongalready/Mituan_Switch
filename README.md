@@ -49,7 +49,12 @@ Mituan Switch 基于 [CC Switch](https://github.com/farion1231/cc-switch) 二次
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/shenchongalready/Mituan_Switch/releases)，选择标有 **Latest** 的版本。首个稳定版发布前，页面可能还没有安装包。
+无法访问 GitHub 时，可以从米团文档站直接下载 Mituan Switch **v1.0.0**。
+
+- [macOS 通用版（DMG）](https://docs.ai6xer.cc/codex/mituan-switch/v1.0.0/Mituan-Switch-v1.0.0-macOS-universal.dmg)
+- [Windows x64（MSI）](https://docs.ai6xer.cc/codex/mituan-switch/v1.0.0/Mituan-Switch-v1.0.0-Windows-x64.msi)
+
+也可以前往 [GitHub Releases](https://github.com/shenchongalready/Mituan_Switch/releases)，选择标有 **Latest** 的版本。
 
 ### 系统要求
 
@@ -61,6 +66,8 @@ Mituan Switch 基于 [CC Switch](https://github.com/farion1231/cc-switch) 二次
 下载名称含 `Windows-x64` 的 `.msi`，双击运行安装向导。Windows 安装包没有代码签名，系统会提示「未知发布者」。请先确认文件来自上面的发布页。
 
 ### macOS 用户
+
+macOS 版本已通过 Apple 签名和公证。
 
 下载通用版 `.dmg`，打开磁盘映像，将 **Mituan Switch** 拖入「应用程序」，再从「应用程序」打开。更新时也请使用同一安装位置。
 
