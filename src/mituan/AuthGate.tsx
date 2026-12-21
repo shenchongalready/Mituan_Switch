@@ -17,6 +17,7 @@ import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { WindowControlsContext } from "@/components/shell/AppPageHeader";
 import { WindowControls } from "@/components/shell/WindowControls";
 import { Button } from "@/components/ui/button";
+import { startOnboardingTour } from "@/lib/onboardingTour";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isWindows } from "@/lib/platform";
 import { toast } from "@/lib/toast";
 import { discardUnsavedChanges } from "@/lib/unsavedChanges";
@@ -138,6 +139,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const isBackendUnlocked =
     session?.state === "signed_in" || session?.state === "offline";
   const canEnterMain = !autoSetupState && isBackendUnlocked;
+  const tourRequestedRef = useRef(false);
+
+  useEffect(() => {
+    if (!tourRequestedRef.current || !canEnterMain) return;
+    tourRequestedRef.current = false;
+    if (session?.state === "signed_in") {
+      startOnboardingTour();
+    }
+  }, [canEnterMain, session?.state]);
 
   useEffect(() => {
     if (canEnterMain) {
@@ -182,6 +192,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   const handleSessionLocked = useCallback(() => {
+    tourRequestedRef.current = false;
     discardUnsavedChanges();
     toast.dismiss();
     setAutoSetupState(null);
@@ -322,6 +333,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   };
 
   const handleLocalRestoreLogout = () => {
+    tourRequestedRef.current = false;
     logoutInFlightRef.current = true;
     void runTask("logout", async () => {
       await call<LogoutResult>("logout", {
@@ -337,6 +349,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   };
 
   const notifySignedOut = useCallback((nextNotice?: string) => {
+    tourRequestedRef.current = false;
     discardUnsavedChanges();
     toast.dismiss();
     setAutoSetupState(null);
@@ -384,7 +397,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
               busy={busy}
               error={error}
               onRetry={handleRetryDefaults}
-              onContinue={() => setAutoSetupState(null)}
+              onContinue={() => {
+                tourRequestedRef.current = true;
+                setAutoSetupState(null);
+              }}
             />
           ) : (
             <LoginCard

@@ -13,8 +13,10 @@ import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
 import { TOUR_STEPS } from "@/components/OnboardingTour";
 import i18n, { ensureLocaleLoaded, i18nReady } from "@/i18n";
 import { startOnboardingTour } from "@/lib/onboardingTour";
-import { Usage } from "./Account";
-import { AuthGate, resetGateReadyForTest } from "./AuthGate";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Account, Usage } from "./Account";
+import { AuthGate, OfflineBanner, resetGateReadyForTest } from "./AuthGate";
+import { resetOnboardingSeenForTest } from "./onboarding";
 import { MITUAN_WHATS_NEW_SEEN_STORAGE_KEY } from "./whatsNew";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
@@ -32,6 +34,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   resetGateReadyForTest();
+  resetOnboardingSeenForTest();
   localStorage.clear();
   vi.restoreAllMocks();
   vi.mocked(invoke).mockReset();
@@ -90,14 +93,238 @@ it("only accepts a request after the login result closes, then skips repeat requ
   act(() => startOnboardingTour());
   expect(localStorage.getItem(seen)).toBeNull();
   fireEvent.click(finish);
-  expect(screen.queryByText("欢迎使用 Mituan Switch")).toBeNull();
-  act(() => startOnboardingTour());
-  expect(screen.getByText("欢迎使用 Mituan Switch")).toBeVisible();
+  expect(await screen.findByText("欢迎使用 Mituan Switch")).toBeVisible();
+  expect(localStorage.getItem(seen)).toBe("1");
   fireEvent.keyDown(window, { key: "Escape" });
   act(() => startOnboardingTour());
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(localStorage.getItem(seen)).toBe("1");
   expect(ipc.mock.calls.every(([cmd]) => cmd === "mituan_account")).toBe(true);
+});
+
+it("does not trigger onboarding tour when locked/unauthenticated or when restoring an already signed-in session", async () => {
+  const seen = "mituan.onboarding.seen";
+  const ipc = vi.mocked(invoke);
+
+  for (const lockedSession of [
+    { state: "signed_out" as const },
+    { state: "expired" as const, username: "member" },
+    { state: "account_disabled" as const, username: "member" },
+  ]) {
+    ipc.mockResolvedValueOnce(lockedSession);
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthGate>
+          <FirstRunNoticeDialog />
+        </AuthGate>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("heading");
+    expect(screen.queryByText("欢迎使用 Mituan Switch")).toBeNull();
+    expect(localStorage.getItem(seen)).toBeNull();
+    view.unmount();
+    resetGateReadyForTest();
+  }
+
+  // 直接恢复已登录会话（非首次登录结果页关闭）同样不自动弹引导
+  ipc.mockResolvedValueOnce({ state: "signed_in", username: "member" });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthGate>
+        <div data-testid="restored-main">主界面</div>
+        <FirstRunNoticeDialog />
+      </AuthGate>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByTestId("restored-main")).toBeInTheDocument();
+  expect(screen.queryByText("欢迎使用 Mituan Switch")).toBeNull();
+  expect(localStorage.getItem(seen)).toBeNull();
+});
+
+it("triggers onboarding once on first-login result close and does not trigger again on re-login", async () => {
+  const seen = "mituan.onboarding.seen";
+  const ipc = vi.mocked(invoke);
+  const autoSetupReport = {
+    enabled: [
+      {
+        app: "codex" as const,
+        pool_title: "GPT",
+        pool_type: "gpt",
+        plan_id: "10",
+        model: "gpt-6.2-sol",
+        restart_required: true,
+      },
+    ],
+    skipped: [],
+    conflicts: [],
+  };
+
+  ipc.mockImplementation(async (cmd, args) => {
+    if (cmd === "mituan_account") {
+      const action = (args as { action?: string } | undefined)?.action;
+      if (action === "restore") return { state: "signed_out" };
+      if (action === "login") {
+        return {
+          state: "signed_in",
+          username: "member",
+          auto_setup: autoSetupReport,
+        };
+      }
+      if (action === "pools") return [];
+      if (action === "logout") return { remote: "confirmed" };
+    }
+    return null;
+  });
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+        <AuthGate>
+          <OfflineBanner />
+          <Account />
+          <FirstRunNoticeDialog />
+        </AuthGate>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  // 1) 首次登录 -> 结果页 -> 点击「完成」后引导弹出一次
+  await screen.findByPlaceholderText("用户名或邮箱");
+  fireEvent.change(screen.getByPlaceholderText("用户名或邮箱"), {
+    target: { value: "member" },
+  });
+  fireEvent.change(screen.getByPlaceholderText("密码"), {
+    target: { value: "secret" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+  const finishFirst = await screen.findByRole("button", { name: "完成" });
+  expect(screen.queryByText("欢迎使用 Mituan Switch")).toBeNull();
+  fireEvent.click(finishFirst);
+
+  expect(await screen.findByText("欢迎使用 Mituan Switch")).toBeVisible();
+  expect(localStorage.getItem(seen)).toBe("1");
+
+  // 关闭引导后无其他弹窗跟出来
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  // 2) 退出账号后重新登录 -> 再次出现结果页 -> 点击「完成」后不再弹引导
+  fireEvent.click(await screen.findByRole("button", { name: "退出米团账号" }));
+  const logoutDialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    Array.from(logoutDialog.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("确认退出"),
+    )!,
+  );
+
+  await screen.findByPlaceholderText("用户名或邮箱");
+  fireEvent.change(screen.getByPlaceholderText("用户名或邮箱"), {
+    target: { value: "member" },
+  });
+  fireEvent.change(screen.getByPlaceholderText("密码"), {
+    target: { value: "secret" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+  const finishSecond = await screen.findByRole("button", { name: "完成" });
+  fireEvent.click(finishSecond);
+
+  expect(
+    await screen.findByRole("button", { name: "退出米团账号" }),
+  ).toBeVisible();
+  expect(screen.queryByText("欢迎使用 Mituan Switch")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("does not trigger onboarding when closing manual sync or apply-defaults result view on Account page", async () => {
+  const seen = "mituan.onboarding.seen";
+  const tourSpy = vi.fn();
+  window.addEventListener("cc-switch:onboarding-tour-start", tourSpy);
+
+  const ipc = vi.mocked(invoke);
+  const samplePool = {
+    plan_id: "10",
+    pool_type: "gpt",
+    authorized: true,
+    title: "主力开发池",
+    status: "active",
+    total_quota: 250_000_000,
+    used_quota: 60_000_000,
+    allowed_models: ["gpt-6.2-sol"],
+  };
+  const syncReport = {
+    enabled: [],
+    updated: [
+      {
+        app: "codex" as const,
+        pool_title: "主力开发池",
+        pool_type: "gpt",
+        plan_id: "10",
+        model: "gpt-6.2-sol",
+        status: "updated" as const,
+        restart_required: false,
+      },
+    ],
+    skipped: [],
+    conflicts: [],
+  };
+
+  ipc.mockImplementation(async (cmd, args) => {
+    if (cmd === "mituan_account") {
+      const action = (args as { action?: string } | undefined)?.action;
+      if (action === "restore")
+        return { state: "signed_in", username: "member" };
+      if (action === "pools") return [samplePool];
+      if (action === "sync_cards" || action === "apply_defaults") {
+        return { auto_setup: syncReport };
+      }
+    }
+    return null;
+  });
+
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+          <AuthGate>
+            <Account />
+            <FirstRunNoticeDialog />
+          </AuthGate>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    // 1) 手动点「同步全部卡片」并关闭结果页：不触发引导
+    fireEvent.click(
+      await screen.findByRole("button", { name: "同步全部卡片" }),
+    );
+    const backFromSync = await screen.findByRole("button", {
+      name: /返回米团账号/,
+    });
+    fireEvent.click(backFromSync);
+    expect(
+      await screen.findByRole("button", { name: "同步全部卡片" }),
+    ).toBeVisible();
+    expect(tourSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText("欢迎使用 Mituan Switch")).toBeNull();
+    expect(localStorage.getItem(seen)).toBeNull();
+
+    // 2) 手动点「启用默认配置」并关闭结果页：同样不触发引导
+    fireEvent.click(screen.getByRole("button", { name: "启用默认配置" }));
+    const backFromDefaults = await screen.findByRole("button", {
+      name: "完成，进入米团账号",
+    });
+    fireEvent.click(backFromDefaults);
+    expect(
+      await screen.findByRole("button", { name: "同步全部卡片" }),
+    ).toBeVisible();
+    expect(tourSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText("欢迎使用 Mituan Switch")).toBeNull();
+    expect(localStorage.getItem(seen)).toBeNull();
+  } finally {
+    window.removeEventListener("cc-switch:onboarding-tour-start", tourSpy);
+  }
 });
 
 it("walks the complete tour on a parent post-login request without queuing an announcement", () => {

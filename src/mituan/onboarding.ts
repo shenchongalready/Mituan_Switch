@@ -39,3 +39,7 @@ export function claimTour(replay: boolean): boolean {
   }
   return true;
 }
+
+export function resetOnboardingSeenForTest(): void {
+  seenInMemory = false;
+}
