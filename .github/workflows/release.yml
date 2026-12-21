@@ -1,202 +1,767 @@
-name: Mituan Switch release
+name: Mituan Switch release # MITUAN
+
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - 'v*'
+  # 手动触发即干跑：完整编译、签名、公证，产物只留在 workflow 里，不建 GitHub Release
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: read # MITUAN: 仅发布任务需要写权限
+
 concurrency:
-  group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: false
+  # 带上事件名：手动干跑也能选 tag，和正式发布同组会把正在跑的发布取消掉
+  group: release-${{ github.event_name }}-${{ github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  # MITUAN: 版本和公告取自 tauri.conf.json 和 src/mituan/whats-new。
+  # 升级到这一版的用户什么也看不到；结构写坏的话弹窗渲染出错，整个应用落进错误页。
+  # 放在最前面查，不白跑编译。推 tag 和 push main 同时发生，不能指望 CI 先跑完单测，
+  # 所以这里自己跑一遍检查所有随包摘要的那份单测。
+  whats-new-check:
+    name: Check in-app what's new summaries
+    runs-on: ubuntu-22.04
+    # MITUAN: 干跑与正式发布使用同一版本和公告。
     outputs:
-      version: ${{ steps.metadata.outputs.version }}
+      tag: ${{ steps.summary.outputs.tag }}
+      notes: ${{ steps.summary.outputs.notes }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - id: metadata
-        run: |
-          version=$(node .github/scripts/release.mjs)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - run: corepack enable && pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run src/mituan/WhatsNew.test.tsx
+      - name: Checkout
+        uses: actions/checkout@v6
 
-  build:
-    needs: check
+      # MITUAN: 沿用米团的标签检查和发布说明。
+      - name: Require this version's summary
+        id: summary
+        run: |
+          set -euo pipefail
+          TAG=v$(jq -er .version src-tauri/tauri.conf.json)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$GITHUB_REF_NAME" = "$TAG"; fi
+          file="src/mituan/whats-new/${TAG#v}.json"
+          if [ ! -f "$file" ]; then
+            echo "::error file=$file::Missing $file for $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          jq -r '"notes=" + ([.items[] | "- " + ({new:"新增",fix:"修复",improve:"改进"}[.type]) + " · " + .text] | join("\n") | @json)' "$file" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+
+      - name: Setup pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          corepack install
+          pnpm --version
+
+      - name: Install frontend deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate all summaries
+        run: pnpm vitest run src/mituan/WhatsNew.test.tsx # MITUAN
+
+  release:
+    needs: whats-new-check
+    runs-on: ${{ matrix.os }}
+    environment: release
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2022]
-    runs-on: ${{ matrix.os }}
-    environment: ${{ github.event_name == 'push' && 'release' || 'dry-run' }}
-    env:
-      VERSION: ${{ needs.check.outputs.version }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - shell: bash
-        run: |
-          corepack enable
-          pnpm install --frozen-lockfile
-          rustup show active-toolchain
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          fi
+        include:
+          - os: windows-2022
+          # MITUAN: 仅保留 Windows x64。
 
-      # Manual runs exercise both builds without signing credentials or publication.
-      - name: Build unsigned packages for dry run
-        if: github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+
+      # rust-toolchain.toml 是编译器版本的唯一来源：直接装它，免得先装 stable 再被 rustup 换掉
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            args=(--target universal-apple-darwin --bundles app)
-          else
-            args=(--target x86_64-pc-windows-msvc --bundles msi)
-          fi
-          pnpm tauri build "${args[@]}" --no-sign
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
-      - name: Import Developer ID Application into temporary keychain
-        if: github.event_name == 'push' && runner.os == 'macOS'
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+
+      # MITUAN: 移除 Windows ARM64 和 Linux 依赖。
+      - name: Setup pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          corepack install
+          node --version
+          pnpm --version
+
+      # MITUAN: 无需 ARM64 交叉编译。
+      - name: Install frontend deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare Tauri signing key
+        uses: ./.github/actions/prepare-tauri-signing-key
+        with:
+          private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Build Tauri App (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # MITUAN: 只构建 x64 MSI。
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pnpm tauri build --bundles msi
+
+      - name: Prepare Windows Assets
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # MITUAN: 两种触发方式统一取应用版本。
+        env:
+          TAG: ${{ needs.whats-new-check.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $VERSION = $env:TAG
+          $targetRoot = 'src-tauri/target/release'
+
+          # 仅打包 MSI 安装器 + .sig（用于 Updater）
+          $msi = Get-ChildItem -Path (Join-Path $targetRoot 'bundle/msi') -Recurse -Include *.msi -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -eq $msi) {
+            # 兜底：全局搜索 .msi
+            $msi = Get-ChildItem -Path (Join-Path $targetRoot 'bundle') -Recurse -Include *.msi -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if ($null -ne $msi) {
+            # #8534：旧版本的应用内更新器以 `msiexec /passive /promptrestart` 安装、不带任何 REBOOT
+            # 选项，文件被占用时会不经提示直接重启系统，所以 MSI 自身必须带 REBOOT=ReallySuppress。
+            $installer = New-Object -ComObject WindowsInstaller.Installer
+            $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($msi.FullName, 0))
+            $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @('SELECT `Value` FROM `Property` WHERE `Property`=''REBOOT'''))
+            $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            $reboot = if ($null -ne $record) { $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1) } else { $null }
+            $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+            if ($reboot -ne 'ReallySuppress') {
+              throw "MSI Property table must set REBOOT=ReallySuppress (found: '$reboot') - see #8534"
+            }
+            Write-Host "MSI REBOOT property: $reboot"
+
+            $dest = "Mituan-Switch-$VERSION-Windows-x64.msi" # MITUAN
+            Copy-Item $msi.FullName (Join-Path release-assets $dest)
+            Write-Host "Installer copied: $dest"
+            $sigPath = "$($msi.FullName).sig"
+            if (Test-Path $sigPath) {
+              Copy-Item $sigPath (Join-Path release-assets ("$dest.sig"))
+              Write-Host "Signature copied: $dest.sig"
+            } else {
+              throw "Signature not found for $($msi.Name)"
+            }
+          } else {
+            throw "No Windows MSI installer found (x64)" # MITUAN
+          }
+
+      # MITUAN: 不收集便携版和 Linux 产物。
+      - name: List prepared assets
+        shell: bash
+        run: |
+          ls -la release-assets || true
+
+      - name: Collect Signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Collected signatures (if any alongside artifacts):"
+          ls -la release-assets/*.sig || echo "No signatures found"
+
+      - name: Upload release artifacts to workflow
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-${{ runner.os }}-${{ runner.arch }} # MITUAN
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: List generated bundles (debug)
+        if: always()
+        shell: bash
+        run: |
+          echo "Listing bundles in src-tauri/target..."
+          find src-tauri/target -maxdepth 4 -type f -name "*.*" 2>/dev/null || true
+
+  # macOS 两个架构分两台机器同时编译（以前在一台机器上串行），再由 macos-release 合并签名。
+  # 编译不需要任何 secret；挂 release environment 只是为了和其它平台在开头一起批准一次。
+  macos-binary:
+    name: Build macOS binary (${{ matrix.target }})
+    needs: whats-new-check
+    runs-on: macos-15
+    environment: release
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+
+      # rust-toolchain.toml 是编译器版本的唯一来源：直接装它，免得先装 stable 再被 rustup 换掉
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: ${{ matrix.target }}
+
+      - name: Setup pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          corepack install
+          node --version
+          pnpm --version
+
+      - name: Install frontend deps
+        run: pnpm install --frozen-lockfile
+
+      # 编译只做一次：编译失败是确定性的，重试没有意义。签名和公证依赖 Apple 的服务，
+      # 在 macos-release 里单独重试，不会再重编。
+      - name: Build Tauri App (${{ matrix.target }})
+        timeout-minutes: 60
+        run: pnpm tauri build --target ${{ matrix.target }} --no-bundle
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-binary-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/mituan-switch # MITUAN
+          if-no-files-found: error
+          retention-days: 1
+
+  # MITUAN: 合包签名凭据只存在 release 环境。
+  macos-release:
+    name: Bundle macOS release
+    runs-on: macos-15
+    needs: [macos-binary, whats-new-check]
+    environment: release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+
+      # rust-toolchain.toml 是编译器版本的唯一来源：直接装它，免得先装 stable 再被 rustup 换掉
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+
+      - name: Setup pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          corepack install
+          node --version
+          pnpm --version
+
+      - name: Install frontend deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare Tauri signing key
+        uses: ./.github/actions/prepare-tauri-signing-key
+        with:
+          private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Import Apple signing certificate
+        shell: bash
+        # MITUAN: 保留环境变量传参，避免把密码拼入 shell。
         env:
           CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
           set -euo pipefail
-          umask 077
-          file="$RUNNER_TEMP/certificate.p12"
-          trap 'rm -f "$file"' EXIT
-          printf '%s' "$CERTIFICATE" | base64 -D > "$file"
-          keychain="$RUNNER_TEMP/build.keychain-db"
-          original=$(security default-keychain -d user | tr -d '"' | xargs)
-          echo "ORIGINAL_KEYCHAIN=$original" >> "$GITHUB_ENV"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
-          security default-keychain -s "$keychain"
-          security import "$file" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
-          id=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/"Developer ID Application:/{print $2}')
-          [[ -n "$id" && "$id" != *$'\n'* ]]
-          echo "::add-mask::$id"
-          echo "APPLE_SIGNING_IDENTITY=$id" >> "$GITHUB_ENV"
+          # Decode .p12 certificate from base64
+          CERT_PATH="$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$CERTIFICATE" | (base64 --decode 2>/dev/null || base64 -D) > "$CERT_PATH"
 
-      - uses: ./.github/actions/prepare-tauri-signing-key
-        if: github.event_name == 'push'
+          # Save original default keychain for cleanup
+          ORIGINAL_DEFAULT_KEYCHAIN=$(security default-keychain -d user | tr -d '"' | xargs)
+          echo "ORIGINAL_DEFAULT_KEYCHAIN=$ORIGINAL_DEFAULT_KEYCHAIN" >> "$GITHUB_ENV"
+
+          # Create temporary keychain
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          # Import certificate
+          security import "$CERT_PATH" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$P12_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null # MITUAN
+
+          # Dynamically resolve signing identity (must be "Developer ID Application")
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | grep "Developer ID Application" | grep -oE '"[^"]+"' | head -1 | tr -d '"')
+          if [ -z "$IDENTITY" ]; then
+            echo "❌ No Developer ID Application identity found" >&2 # MITUAN
+            exit 1
+          fi
+          echo "::add-mask::$IDENTITY" # MITUAN: 保留身份遮罩
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+          # Cleanup certificate file
+          rm -f "$CERT_PATH"
+
+      - name: Download macOS binaries
+        uses: actions/download-artifact@v8
         with:
-          private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          pattern: macos-binary-*
+          path: macos-binaries
 
-      - name: Build and notarize universal application and disk image
-        if: github.event_name == 'push' && runner.os == 'macOS'
-        timeout-minutes: 75
+      # tauri bundle 只读这个 universal 二进制（和 tauri build --target universal-apple-darwin
+      # 的 lipo 结果相同），不需要各架构的 target 目录。
+      - name: Merge universal binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=src-tauri/target/universal-apple-darwin/release
+          mkdir -p "$out"
+          # MITUAN: 使用 mainBinaryName。
+          lipo -create -output "$out/mituan-switch" \
+            macos-binaries/macos-binary-aarch64-apple-darwin/mituan-switch \
+            macos-binaries/macos-binary-x86_64-apple-darwin/mituan-switch
+          chmod +x "$out/mituan-switch"
+          lipo -info "$out/mituan-switch"
+
+      # 只打 .app（连同 updater 的 .app.tar.gz 和 .sig）：发布用的 DMG 在下面由 create-dmg 制作，
+      # Tauri 自己的 DMG 从来不上传。失败只重试这一步，不会重编。
+      - name: Bundle, sign and notarize (macOS)
+        shell: bash
+        timeout-minutes: 45
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          max_attempts=3
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "=== macOS bundle/notarization attempt ${attempt}/${max_attempts} ==="
+            bundle_log="$RUNNER_TEMP/tauri-bundle-macos-${attempt}.log"
+            if pnpm tauri bundle --target universal-apple-darwin --bundles app 2>&1 | tee "$bundle_log"; then
+              echo "✅ macOS bundle/notarization succeeded"
+              exit 0
+            fi
+
+            # Apple 拒绝凭据或账号协议（401/403，例如 "A required agreement is missing or has expired"）
+            # 只能人工处理，重试没有意义。
+            if grep -qE 'HTTP status code: 40[13]' "$bundle_log"; then
+              echo "❌ Apple rejected the notarization request (HTTP 401/403); retrying cannot fix this." >&2
+              echo "   If it mentions an agreement, the Account Holder must accept it at developer.apple.com, then re-run this job." >&2
+              exit 1
+            fi
+
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "❌ macOS bundle/notarization failed after ${max_attempts} attempts" >&2
+              exit 1
+            fi
+
+            sleep_seconds=$((attempt * 60))
+            echo "⚠️ macOS bundle/notarization failed, retrying in ${sleep_seconds}s..."
+            sleep "$sleep_seconds"
+          done
+
+      - name: Prepare macOS Assets
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p release-assets
+          VERSION="${{ needs.whats-new-check.outputs.tag }}" # MITUAN
+
+          # Locate bundle artifacts
+          TAR_GZ=""; APP_PATH=""
+          for path in \
+            "src-tauri/target/universal-apple-darwin/release/bundle/macos" \
+            "src-tauri/target/aarch64-apple-darwin/release/bundle/macos" \
+            "src-tauri/target/x86_64-apple-darwin/release/bundle/macos" \
+            "src-tauri/target/release/bundle/macos"; do
+            if [ -d "$path" ]; then
+              [ -z "$TAR_GZ" ]   && TAR_GZ=$(find "$path" -maxdepth 1 -name "*.tar.gz" -type f | head -1 || true)
+              [ -z "$APP_PATH" ] && APP_PATH=$(find "$path" -maxdepth 1 -name "*.app" -type d | head -1 || true)
+            fi
+          done
+
+          if [ -z "$TAR_GZ" ]; then
+            echo "❌ No macOS .tar.gz updater artifact found" >&2
+            exit 1
+          fi
+          if [ -z "$APP_PATH" ]; then
+            echo "❌ No .app found" >&2
+            exit 1
+          fi
+
+          # stapler fetches the ticket from Apple's CloudKit, which sometimes drops
+          # the connection (NSURLError -1005, "Error 68"); retry instead of failing.
+          stapler_retry() {
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              if xcrun stapler "$@"; then
+                return 0
+              fi
+              echo "⚠️ xcrun stapler $1 failed (attempt ${attempt}/5)" >&2
+              [ "$attempt" -lt 5 ] && sleep $((attempt * 20))
+            done
+            return 1
+          }
+
+          # Staple notarization ticket to .app (Tauri already notarized it)
+          stapler_retry staple "$APP_PATH"
+          echo "✅ .app stapled"
+
+          # 1) Collect .tar.gz (updater artifact)
+          NEW_TAR_GZ="Mituan-Switch-${VERSION}-macOS-universal.app.tar.gz" # MITUAN
+          cp "$TAR_GZ" "release-assets/$NEW_TAR_GZ"
+          if [ ! -f "$TAR_GZ.sig" ]; then
+            echo "❌ Updater signature not found: $TAR_GZ.sig" >&2
+            exit 1
+          fi
+          cp "$TAR_GZ.sig" "release-assets/$NEW_TAR_GZ.sig"
+          echo "macOS updater artifact copied: $NEW_TAR_GZ"
+
+          # MITUAN: macOS 保留通用版 DMG 和更新包。
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "❌ APPLE_SIGNING_IDENTITY is missing before DMG creation" >&2
+            exit 1
+          fi
+
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install create-dmg
+          NEW_DMG="Mituan-Switch-${VERSION}-macOS-universal.dmg" # MITUAN
+          DMG_STAGE_DIR="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$DMG_STAGE_DIR"
+          mkdir -p "$DMG_STAGE_DIR"
+          # MITUAN: 卷标和应用包名使用 productName。
+          ditto "$APP_PATH" "$DMG_STAGE_DIR/Mituan Switch.app"
+
+          create-dmg \
+            --volname "Mituan Switch" \
+            --background "src-tauri/icons/dmg-background.png" \
+            --window-size 660 400 \
+            --window-pos 200 120 \
+            --icon-size 80 \
+            --icon "Mituan Switch.app" 180 220 \
+            --hide-extension "Mituan Switch.app" \
+            --app-drop-link 480 220 \
+            --codesign "$APPLE_SIGNING_IDENTITY" \
+            --no-internet-enable \
+            "release-assets/$NEW_DMG" \
+            "$DMG_STAGE_DIR"
+
+          rm -rf "$DMG_STAGE_DIR"
+          echo "✅ Styled DMG created: $NEW_DMG"
+
+      - name: Notarize macOS DMG
+        shell: bash
+        timeout-minutes: 30
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          pnpm tauri build --target universal-apple-darwin --bundles app
-          unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/Mituan Switch.app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/mituan-switch"
-          codesign --verify --deep --strict "$app"
-          xcrun stapler validate "$app"
-          spctl -a -t exec "$app"
-          mkdir assets
-          name="assets/Mituan-Switch-v$VERSION-macOS-universal"
-          cp "$app.tar.gz" "$name.app.tar.gz"
-          cp "$app.tar.gz.sig" "$name.app.tar.gz.sig"
-          folder=$(mktemp -d)
-          ditto "$app" "$folder/Mituan Switch.app"
-          ln -s /Applications "$folder/Applications"
-          hdiutil create -volname 'Mituan Switch' -srcfolder "$folder" -format UDZO "$name.dmg"
-          codesign --timestamp -s "$APPLE_SIGNING_IDENTITY" "$name.dmg"
-          xcrun notarytool submit "$name.dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" --wait
-          xcrun stapler staple "$name.dmg"
-          xcrun stapler validate "$name.dmg"
-          codesign --verify --strict "$name.dmg"
 
-      - name: Remove temporary keychain
-        if: always() && runner.os == 'macOS' && github.event_name == 'push'
-        run: |
-          if [[ -n "$ORIGINAL_KEYCHAIN" ]]; then security default-keychain -s "$ORIGINAL_KEYCHAIN"; fi
-          if [[ -f "$RUNNER_TEMP/build.keychain-db" ]]; then security delete-keychain "$RUNNER_TEMP/build.keychain-db"; fi
+          DMG_PATH=$(find release-assets -maxdepth 1 -name "*.dmg" -type f | head -1 || true)
+          if [ -z "$DMG_PATH" ]; then
+            echo "❌ No .dmg found in release-assets/ to notarize" >&2
+            exit 1
+          fi
 
-      - name: Build x64 MSI # MITUAN
-        if: github.event_name == 'push' && runner.os == 'Windows'
-        shell: pwsh
-        env:
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          pnpm tauri build --target x86_64-pc-windows-msvc --bundles msi
-          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
-          $root = 'src-tauri/target/x86_64-pc-windows-msvc/release'
-          $files = @(Get-ChildItem "$root/bundle/msi/*.msi")
-          if ($files.Count -ne 1) { throw 'Expected exactly one MSI' }
-          $msi = $files[0]
-          $installer = New-Object -ComObject WindowsInstaller.Installer
-          $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($msi.FullName, 0))
-          $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @('SELECT `Value` FROM `Property` WHERE `Property`=''REBOOT'''))
-          $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
-          $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
-          $reboot = if ($null -ne $record) { $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1) } else { $null }
-          $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
-          if ($reboot -ne 'ReallySuppress') {
-            throw "MSI Property table must set REBOOT=ReallySuppress (found: '$reboot') - see #8534"
+          # stapler fetches the ticket from Apple's CloudKit, which sometimes drops
+          # the connection (NSURLError -1005, "Error 68"); retry instead of failing.
+          stapler_retry() {
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              if xcrun stapler "$@"; then
+                return 0
+              fi
+              echo "⚠️ xcrun stapler $1 failed (attempt ${attempt}/5)" >&2
+              [ "$attempt" -lt 5 ] && sleep $((attempt * 20))
+            done
+            return 1
           }
-          $name = "assets/Mituan-Switch-v$env:VERSION-Windows-x64"
-          New-Item -ItemType Directory -Path assets | Out-Null # MITUAN: MSI and updater signature only.
-          Copy-Item $msi.FullName "$name.msi"
-          Copy-Item "$($msi.FullName).sig" "$name.msi.sig"
 
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push'
+          echo "=== Notarizing DMG: $DMG_PATH ==="
+          max_attempts=3
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "=== DMG notarization attempt ${attempt}/${max_attempts} ==="
+            if xcrun notarytool submit "$DMG_PATH" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait; then
+              echo "✅ DMG notarization succeeded"
+              stapler_retry staple "$DMG_PATH"
+              echo "✅ DMG stapled"
+              break
+            fi
+
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "❌ DMG notarization failed after ${max_attempts} attempts" >&2
+              exit 1
+            fi
+
+            sleep_seconds=$((attempt * 60))
+            echo "⚠️ DMG notarization failed, retrying in ${sleep_seconds}s..."
+            sleep "$sleep_seconds"
+          done
+
+      - name: Verify macOS code signing and notarization
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # stapler fetches the ticket from Apple's CloudKit, which sometimes drops
+          # the connection (NSURLError -1005, "Error 68"); retry instead of failing.
+          stapler_retry() {
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              if xcrun stapler "$@"; then
+                return 0
+              fi
+              echo "⚠️ xcrun stapler $1 failed (attempt ${attempt}/5)" >&2
+              [ "$attempt" -lt 5 ] && sleep $((attempt * 20))
+            done
+            return 1
+          }
+
+          # Verify .app (from Tauri bundle)
+          APP_PATH=""
+          for path in \
+            "src-tauri/target/universal-apple-darwin/release/bundle/macos" \
+            "src-tauri/target/aarch64-apple-darwin/release/bundle/macos" \
+            "src-tauri/target/x86_64-apple-darwin/release/bundle/macos" \
+            "src-tauri/target/release/bundle/macos"; do
+            if [ -d "$path" ]; then
+              [ -z "$APP_PATH" ] && APP_PATH=$(find "$path" -maxdepth 1 -name "*.app" -type d | head -1 || true)
+            fi
+          done
+
+          if [ -z "$APP_PATH" ]; then
+            echo "❌ No .app found for verification" >&2
+            exit 1
+          fi
+          echo "=== Verifying .app: $APP_PATH ==="
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          echo "✅ codesign verification passed"
+          spctl -a -t exec -vv "$APP_PATH"
+          echo "✅ spctl assessment passed"
+          stapler_retry validate "$APP_PATH"
+          echo "✅ .app stapler validation passed"
+
+          # Verify .dmg (from release-assets/, created by create-dmg + notarized)
+          DMG_PATH=$(find release-assets -maxdepth 1 -name "*.dmg" -type f | head -1 || true)
+          if [ -n "$DMG_PATH" ]; then
+            echo "=== Verifying .dmg: $DMG_PATH ==="
+            codesign --verify --verbose=2 "$DMG_PATH"
+            echo "✅ .dmg codesign verification passed"
+            spctl -a -t open --context context:primary-signature -vv "$DMG_PATH"
+            echo "✅ .dmg spctl assessment passed"
+            stapler_retry validate "$DMG_PATH"
+            echo "✅ .dmg stapler validation passed"
+          else
+            echo "❌ No .dmg found for verification — release would ship without verified DMG" >&2
+            exit 1
+          fi
+
+      - name: List prepared assets
+        shell: bash
+        run: |
+          ls -la release-assets || true
+
+      - name: Upload release artifacts to workflow
+        uses: actions/upload-artifact@v7
         with:
-          name: Mituan-Switch-${{ runner.os }}
-          path: assets/*
+          name: release-assets-macOS
+          path: release-assets/*
           if-no-files-found: error
 
-  publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [check, build]
-    runs-on: ubuntu-latest
+      - name: List generated bundles (debug)
+        if: always()
+        shell: bash
+        run: |
+          echo "Listing bundles in src-tauri/target..."
+          find src-tauri/target -maxdepth 4 -type f -name "*.*" 2>/dev/null || true
+
+      - name: Clean up Apple signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ]; then
+            security default-keychain -s "$ORIGINAL_DEFAULT_KEYCHAIN" || true
+          fi
+          if [ -f "$RUNNER_TEMP/build.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
+          fi
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-22.04
+    # MITUAN: 干跑也生成清单，只有最后一步可以创建发布。
+    needs: [release, macos-release, whats-new-check]
     environment: release
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - name: Download built release artifacts
+        uses: actions/download-artifact@v8
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: Mituan-Switch-*
+          pattern: release-assets-*
+          path: release-assets
           merge-multiple: true
-          path: assets
-      - name: Prepare signed updater references
+
+      - name: List downloaded release artifacts
+        shell: bash
         run: |
-          node .github/scripts/release.mjs assets
-          (cd assets && sha256sum Mituan-Switch-* latest.json > SHA256SUMS)
-      - name: Create prerelease for manual promotion
+          set -euo pipefail
+          ls -la release-assets
+
+      # 签名就在刚下载的产物里：latest.json 随安装包一起上传。缺平台时在建 release 之前就失败，
+      # 不会留下一个缺 latest.json 的半成品 release。
+      - name: Generate latest.json
         env:
-          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.whats-new-check.outputs.tag }} # MITUAN
+          NOTES: ${{ needs.whats-new-check.outputs.notes }}
         run: |
-          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
-            --title "Mituan Switch $GITHUB_REF_NAME" --notes-file release-notes.md \
-            --prerelease --latest=false
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          PUB_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          base_url="https://github.com/$REPO/releases/download/$TAG"
+          # 初始化空平台映射
+          mac_url=""; mac_sig=""
+          win_x64_url=""; win_x64_sig=""
+          # MITUAN: 仅收集通用版 macOS 和 Windows x64 的更新签名。
+          shopt -s nullglob
+          for sig in release-assets/*.sig; do
+            base=${sig%.sig}
+            fname=$(basename "$base")
+            url="$base_url/$fname"
+            sig_content=$(cat "$sig")
+            case "$fname" in
+              *.tar.gz)
+                # 视为 macOS updater artifact
+                mac_url="$url"; mac_sig="$sig_content";;
+              *-Windows-x64.msi) # MITUAN
+                win_x64_url="$url"; win_x64_sig="$sig_content";;
+            esac
+          done
+          # 缺任一平台都不能发：缺的那批用户会静默收不到更新
+          missing=""
+          [ -n "$mac_sig" ] || missing="$missing macOS"
+          [ -n "$win_x64_sig" ] || missing="$missing windows-x86_64"
+          # MITUAN: 不要求其他平台的签名。
+          if [ -n "$missing" ]; then
+            echo "❌ Missing updater signatures for:$missing" >&2
+            exit 1
+          fi
+          # 构造 JSON
+          tmp_json=$(mktemp)
+          {
+            echo '{'
+            echo "  \"version\": \"$VERSION\",";
+            echo "  \"notes\": $NOTES," # MITUAN
+            echo "  \"pub_date\": \"$PUB_DATE\",";
+            echo '  "platforms": {'
+            first=1
+            if [ -n "$mac_url" ] && [ -n "$mac_sig" ]; then
+              # 为兼容 arm64 / x64，重复写入两个键，指向同一 universal 包
+              for key in darwin-aarch64 darwin-x86_64; do
+                [ $first -eq 0 ] && echo ','
+                echo "    \"$key\": {\"signature\": \"$mac_sig\", \"url\": \"$mac_url\"}"
+                first=0
+              done
+            fi
+            if [ -n "$win_x64_url" ] && [ -n "$win_x64_sig" ]; then
+              [ $first -eq 0 ] && echo ','
+              echo "    \"windows-x86_64\": {\"signature\": \"$win_x64_sig\", \"url\": \"$win_x64_url\"}"
+              first=0
+            fi
+            # MITUAN: 清单只保留以上三个平台项。
+            echo '  }'
+            echo '}'
+          } > "$tmp_json"
+          echo "Generated latest.json:" && cat "$tmp_json"
+          mv "$tmp_json" release-assets/latest.json
+          # MITUAN: 保留校验文件，干跑也能下载同一份清单核验。
+          (cd release-assets && sha256sum Mituan-Switch-* latest.json > SHA256SUMS)
+
+      - name: Upload manifest to workflow
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-manifest
+          path: |
+            release-assets/latest.json
+            release-assets/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Upload Release Assets
+        if: github.event_name == 'push' && github.ref_type == 'tag' # MITUAN
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          # MITUAN: 沿用米团公告和下载说明，手动晋级。
+          name: Mituan Switch ${{ github.ref_name }}
+          prerelease: true
+          make_latest: 'false'
+          body: |
+            ## Mituan Switch ${{ github.ref_name }}
+
+            ${{ fromJSON(needs.whats-new-check.outputs.notes) }}
+
+            macOS 请下载通用版 DMG，Windows x64 请下载 MSI。首次使用需要米团账号。
+          files: release-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

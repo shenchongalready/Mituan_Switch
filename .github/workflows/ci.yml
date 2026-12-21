@@ -1,5 +1,8 @@
 name: Mituan Switch CI
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**'] # MITUAN: 标签推送只跑发版流程。
+  pull_request:
 permissions:
   contents: read
 jobs:
