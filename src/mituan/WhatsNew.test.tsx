@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,8 +11,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
+import { UpdateProvider } from "@/contexts/UpdateContext";
+import i18n, { i18nReady } from "@/i18n";
 import { settingsApi } from "@/lib/api/settings";
 import { useSettingsQuery } from "@/lib/query/settings";
+import type { AutoUpdateStatus, ReadyUpdate } from "@/lib/updater";
 import pkg from "../../package.json";
 import { AccountSignedInView } from "./AccountSignedInView";
 import { AuthGate, OfflineBanner, resetGateReadyForTest } from "./AuthGate";
@@ -36,8 +41,34 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 const invokeMock = vi.mocked(invoke);
 
+const eventListeners = vi.hoisted(
+  () => new Map<string, Set<(event: { payload: unknown }) => void>>(),
+);
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
+  listen: vi.fn(
+    async (event: string, cb: (event: { payload: unknown }) => void) => {
+      let bucket = eventListeners.get(event);
+      if (!bucket) {
+        bucket = new Set();
+        eventListeners.set(event, bucket);
+      }
+      bucket.add(cb);
+      return () => {
+        bucket?.delete(cb);
+      };
+    },
+  ),
+}));
+
+function emitTauriEvent(event: string, payload: unknown = null) {
+  for (const listener of [...(eventListeners.get(event) ?? [])]) {
+    listener({ payload });
+  }
+}
+
+vi.mock("@/lib/updater", () => ({
+  checkForUpdate: vi.fn(),
+  UPDATE_READY_EVENT: "app-update-ready",
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -180,8 +211,12 @@ afterEach(() => {
   invokeMock.mockReset();
   getVersionMock.mockReset();
   getVersionMock.mockResolvedValue("1.0.0");
+  eventListeners.clear();
   try {
     window.localStorage.removeItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY);
+    window.localStorage.removeItem(
+      "ccswitch:autoUpdate:promptDismissedVersion",
+    );
   } catch {
     // ignore if test replaced localStorage
   }
@@ -263,7 +298,8 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
         if (action === "restore") return { state: "signed_out" };
-        if (action === "login") return { state: "signed_in", username: "member" };
+        if (action === "login")
+          return { state: "signed_in", username: "member" };
         return [];
       }
       if (cmd === "get_settings") {
@@ -330,7 +366,8 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
         if (action === "restore") return { state: "signed_out" };
-        if (action === "login") return { state: "signed_in", username: "member" };
+        if (action === "login")
+          return { state: "signed_in", username: "member" };
         return [];
       }
       if (cmd === "get_settings") {
@@ -625,5 +662,113 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       "在米团账号页一键同步全部卡片，不切换正在用的卡片",
     );
     expect(dialog).toHaveTextContent(`基于 CC Switch ${pkg.version}`);
+  });
+
+  it("更新安装并重启后，版本公告弹窗在新版本登录后正常弹出新版本内容", async () => {
+    await i18nReady;
+    // 1) 当前运行 1.0.0，已读版本记录为 1.0.0
+    window.localStorage.setItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY, "1.0.0");
+    getVersionMock.mockResolvedValue("1.0.0");
+
+    const ready: ReadyUpdate = { version: "1.0.1", notes: null };
+    let statusSnapshot: AutoUpdateStatus = {
+      supported: true,
+      enabled: true,
+      downloading: false,
+      ready,
+      routingInUse: false,
+    };
+
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "mituan_account") {
+        const action = (args as { action?: string } | undefined)?.action;
+        if (action === "restore") {
+          return { state: "signed_in", username: "member" };
+        }
+        return [];
+      }
+      if (cmd === "get_auto_update_status") {
+        return statusSnapshot;
+      }
+      if (cmd === "install_update_and_restart") {
+        return true;
+      }
+      return null;
+    });
+
+    const beforeRestart = render(
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <UpdateProvider>
+          <AuthGate>
+            <OfflineBanner />
+            <AutoUpdatePrompt />
+          </AuthGate>
+        </UpdateProvider>
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      emitTauriEvent("app-update-ready", ready);
+    });
+    expect(
+      await screen.findByText(i18n.t("autoUpdate.readyBody")),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("autoUpdate.installNow") }),
+    );
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.filter(
+          ([cmd]) => cmd === "install_update_and_restart",
+        ),
+      ).toHaveLength(1);
+    });
+    // 安装重启前不应提前改写已看版本记录
+    expect(window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY)).toBe(
+      "1.0.0",
+    );
+
+    // 2) 模拟进程重启进入 v1.0.1
+    beforeRestart.unmount();
+    resetGateReadyForTest();
+    statusSnapshot = {
+      supported: true,
+      enabled: true,
+      downloading: false,
+      ready: null,
+      routingInUse: false,
+    };
+    getVersionMock.mockResolvedValue("1.0.1");
+    vi.spyOn(whatsNewModule, "getMituanWhatsNewEntries").mockReturnValue([
+      ...SAMPLE_ENTRIES.filter((entry) => entry.version === "1.0.1"),
+      ...whatsNewModule.getMituanWhatsNewEntries(),
+    ]);
+
+    render(
+      <QueryClientProvider client={makeTestQueryClient()}>
+        <UpdateProvider>
+          <AuthGate>
+            <OfflineBanner />
+            <AutoUpdatePrompt />
+          </AuthGate>
+        </UpdateProvider>
+      </QueryClientProvider>,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("已更新到 v1.0.1")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("卡片同步结果页将未安装工具合并折叠到底部"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "知道了" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(window.localStorage.getItem(MITUAN_WHATS_NEW_SEEN_STORAGE_KEY)).toBe(
+      "1.0.1",
+    );
   });
 });
