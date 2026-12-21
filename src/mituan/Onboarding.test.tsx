@@ -166,6 +166,15 @@ it("retains translated controls and original shared steps while providing Chines
         if (key) expect(t(key)).not.toBe(key);
       }
     }
+    const original = await import(`../i18n/locales/${lng}.json`);
+    expect(t(TOUR_STEPS[4].titleKey)).toBe(
+      lng === "zh" ? "连接模式" : original.default.tutorial.modes.title,
+    );
+    expect(t(TOUR_STEPS[7].titleKey)).toBe(
+      lng === "zh"
+        ? "共享配置、插件与会话"
+        : original.default.tutorial.shared.title,
+    );
     expect(t("mituanTour.account")).toContain("同步全部卡片");
     expect(t("mituanTour.noModes")).toContain(t("tutorial.modes.unavailable"));
     expect(t("mituanTour.noModes")).toContain("MiniMax");

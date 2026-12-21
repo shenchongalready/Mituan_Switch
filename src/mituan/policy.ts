@@ -25,7 +25,7 @@ export type MituanToolId = (typeof tools)[number];
 export const upstreamExtras = false;
 
 // Apply to translated values only. Leave upstream's lazy imports, keys and files intact.
-export function brandLocale<T>(resource: T): T {
+export function brandLocale<T>(resource: T, language: string): T {
   const branded = JSON.parse(
     JSON.stringify(resource, (_, value) =>
       typeof value === "string"
@@ -34,6 +34,10 @@ export function brandLocale<T>(resource: T): T {
     ),
   );
   if (branded?.tutorial) {
+    if (language === "zh") {
+      branded.tutorial.modes.title = "连接模式";
+      branded.tutorial.shared.title = "共享配置、插件与会话";
+    }
     branded.mituanTour = {
       ...mituanTour,
       noModes: [branded.tutorial.modes?.unavailable, mituanTour.minimax]

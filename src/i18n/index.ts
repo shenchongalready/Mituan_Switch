@@ -28,7 +28,7 @@ const loadLocaleResource = (language: Language): Promise<ResourceKey> => {
   const existing = inFlightLoads.get(language);
   if (existing) return existing;
   const promise = LOCALE_LOADERS[language]()
-    .then((module) => brandLocale(module.default)) // MITUAN
+    .then((module) => brandLocale(module.default, language)) // MITUAN
     .finally(() => {
       inFlightLoads.delete(language);
     });
