@@ -6,7 +6,8 @@
 
 **登录米团账号后，自动为已安装的 AI 工具配置可用号池，集中管理模型切换和用量。**
 
-[![版本](https://img.shields.io/badge/version-1.0.0-blue)](https://github.com/shenchongalready/Mituan_Switch/releases)
+<!-- MITUAN: stable release and installer links -->
+[![版本](https://img.shields.io/github/v/release/shenchongalready/Mituan_Switch)](https://github.com/shenchongalready/Mituan_Switch/releases/latest)
 [![平台](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)](https://github.com/shenchongalready/Mituan_Switch/releases)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-orange)](https://github.com/shenchongalready/Mituan_Switch/tree/main/src-tauri)
 [![下载量](https://img.shields.io/github/downloads/shenchongalready/Mituan_Switch/total)](https://github.com/shenchongalready/Mituan_Switch/releases)
@@ -49,10 +50,10 @@ Mituan Switch 基于 [CC Switch](https://github.com/farion1231/cc-switch) 二次
 
 ## 下载安装
 
-无法访问 GitHub 时，可以从米团文档站直接下载 Mituan Switch **v1.0.0**。
+无法访问 GitHub 时，可以从米团文档站直接下载最新稳定版。
 
-- [macOS 通用版（DMG）](https://docs.ai6xer.cc/codex/mituan-switch/v1.0.0/Mituan-Switch-v1.0.0-macOS-universal.dmg)
-- [Windows x64（MSI）](https://docs.ai6xer.cc/codex/mituan-switch/v1.0.0/Mituan-Switch-v1.0.0-Windows-x64.msi)
+- [macOS 通用版（DMG）](https://docs.ai6xer.cc/codex/mituan-switch-macos.dmg)
+- [Windows x64（MSI）](https://docs.ai6xer.cc/codex/mituan-switch-windows-x64.msi)
 
 也可以前往 [GitHub Releases](https://github.com/shenchongalready/Mituan_Switch/releases)，选择标有 **Latest** 的版本。
 
@@ -63,7 +64,7 @@ Mituan Switch 基于 [CC Switch](https://github.com/farion1231/cc-switch) 二次
 
 ### Windows 用户
 
-下载名称含 `Windows-x64` 的 `.msi`，双击运行安装向导。Windows 安装包没有代码签名，系统会提示「未知发布者」。请先确认文件来自上面的发布页。
+下载上面的 Windows x64 安装包，双击运行安装向导。Windows 安装包没有代码签名，系统会提示「未知发布者」。请先确认文件来自米团文档站或本仓库的发布页。
 
 ### macOS 用户
 
@@ -197,13 +198,13 @@ macOS 版本已通过 Apple 签名和公证。
 <details>
 <summary><strong>怎么检查和安装更新？</strong></summary>
 
-到「设置 → 关于」点击「检查更新」。可以在这里切换「自动下载更新」，也可以打开「更新日志」查看对应版本的发布说明。安装前先等正在转发的请求完成。自动安装失败时，可从本仓库的发布页手动下载安装包。
+到「设置 → 关于」点击「检查更新」。可以在这里切换「自动下载更新」，也可以打开「近期更新」直接查看版本说明。安装前先等正在转发的请求完成。自动安装失败时，可从本仓库的发布页手动下载安装包。
 </details>
 
 <details>
 <summary><strong>Windows 提示未知发布者怎么办？</strong></summary>
 
-当前 MSI 没有代码签名。请从本仓库的发布页核对来源、版本和文件名。无法确认来源时请停止安装，无需关闭系统防护。
+当前 MSI 没有代码签名。请核对下载来源是米团文档站或本仓库的发布页。无法确认来源时请停止安装，无需关闭系统防护。
 </details>
 
 ## 参与贡献

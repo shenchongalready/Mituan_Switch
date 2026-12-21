@@ -1,3 +1,6 @@
+<!-- MITUAN -->
+> 以下是上游 CC Switch 的更新记录。Mituan Switch 的版本说明请见 [Releases](https://github.com/shenchongalready/Mituan_Switch/releases)。
+
 # Changelog
 
 All notable changes to CC Switch will be documented in this file.
