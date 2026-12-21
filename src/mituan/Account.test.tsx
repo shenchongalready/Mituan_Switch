@@ -750,24 +750,18 @@ it("resets the opt-out on cancellation", async () => {
   expect(mock).toHaveBeenCalledTimes(2);
 });
 
-it("does not start the upstream updater after mounting", async () => {
+it("does not check for updates before the login gate opens", async () => {
   vi.useFakeTimers();
   try {
-    let controls!: ReturnType<typeof useUpdate>;
-    function Probe() {
-      controls = useUpdate();
-      return null;
-    }
+    updateCheck.mockClear();
     render(
       <UpdateProvider>
-        <Probe />
+        <span />
       </UpdateProvider>,
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(65_000);
     });
-    expect(await controls.checkUpdate()).toBe(false);
-    await controls.startAutoDownload();
     expect(updateCheck).not.toHaveBeenCalled();
     expect(mock).not.toHaveBeenCalled();
   } finally {
@@ -775,9 +769,10 @@ it("does not start the upstream updater after mounting", async () => {
   }
 });
 
-it("shows a verified background download without a settings dot", async () => {
+it("shows a verified background download with a settings dot", async () => {
   const { default: i18n, i18nReady } = await import("@/i18n");
   await i18nReady;
+  updateCheck.mockResolvedValue({ status: "up-to-date" });
   const ready = { version: "1.0.1", notes: null };
   const status = vi
     .spyOn(settingsApi, "getAutoUpdateStatus")
@@ -810,7 +805,7 @@ it("shows a verified background download without a settings dot", async () => {
     expect(
       await screen.findByText(i18n.t("autoUpdate.readyBody")),
     ).toBeTruthy();
-    expect(screen.queryByText("settings-dot")).toBeNull();
+    expect(screen.getByText("settings-dot")).toBeVisible();
     expect(install).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText(i18n.t("autoUpdate.installNow")));
     await waitFor(() => expect(install).toHaveBeenCalledTimes(1));
@@ -834,6 +829,8 @@ it("brands all eight languages on load, including fallback resources", async () 
     await ensureLocaleLoaded(id);
     const loaded = i18n.getResourceBundle(id, "translation");
     expect(loaded.app.title).toBe("Mituan Switch");
+    expect(loaded.settings.starPrompt).toContain("Mituan Switch");
+    expect(loaded.autoUpdate.toggleHelp).not.toMatch(/portable|便携|ccswitch\.io/i);
     expect(loaded.autoUpdate.readyBody).toContain("Mituan Switch");
     expect(loaded.autoUpdate.readyBodyRouting).toContain("Mituan Switch");
     expect(JSON.stringify(loaded)).not.toContain("CC Switch");
