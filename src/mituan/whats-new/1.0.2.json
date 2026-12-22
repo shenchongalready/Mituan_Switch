@@ -6,16 +6,16 @@
       "text": "切换后可重启 Codex、Claude Desktop、Antigravity"
     },
     {
+      "type": "improve",
+      "text": "卡片和托盘的额度改为显示剩余百分比和重置倒计时"
+    },
+    {
       "type": "fix",
       "text": "修复 Codex 通过路由压缩上下文时可能失败的问题"
     },
     {
       "type": "fix",
       "text": "会话详情中的图片现在可以正常显示"
-    },
-    {
-      "type": "improve",
-      "text": "后台下载更新时，关于页会显示下载状态"
     }
   ]
 }

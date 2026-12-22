@@ -20,7 +20,42 @@ export interface PoolQuotaOptions {
   now?: number;
 }
 
-function detectLanguage(): "zh" | "zh-TW" | "en" {
+export type PoolQuotaLocale = "zh" | "zh-TW" | "en";
+
+export const POOL_QUOTA_TEMPLATES = {
+  zh: {
+    "quota.tierShort": "{{label}} {{value}}%",
+    "quota.tierLeft": "{{labelSp}}剩余 {{value}}%",
+    "quota.tierUsedUp": "{{labelSp}}已用完",
+    "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
+    "quota.left": "剩余 {{value}}%",
+    "quota.used": "已用 {{value}}%",
+    "quota.usedUp": "已用完",
+    "subscription.resetsIn": "{{time}}后重置",
+  },
+  "zh-TW": {
+    "quota.tierShort": "{{label}} {{value}}%",
+    "quota.tierLeft": "{{labelSp}}剩餘 {{value}}%",
+    "quota.tierUsedUp": "{{labelSp}}已用完",
+    "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
+    "quota.left": "剩餘 {{value}}%",
+    "quota.used": "已用 {{value}}%",
+    "quota.usedUp": "已用完",
+    "subscription.resetsIn": "{{time}} 後重設",
+  },
+  en: {
+    "quota.tierShort": "{{label}} {{value}}%",
+    "quota.tierLeft": "{{label}} {{value}}% left",
+    "quota.tierUsedUp": "{{label}} used up",
+    "quota.tierUsed": "{{label}} {{value}}% used",
+    "quota.left": "{{value}}% left",
+    "quota.used": "{{value}}% used",
+    "quota.usedUp": "Used up",
+    "subscription.resetsIn": "Resets in {{time}}",
+  },
+} as const;
+
+function detectLanguage(): PoolQuotaLocale {
   const docLang =
     typeof document !== "undefined"
       ? document.documentElement?.lang?.toLowerCase()
@@ -39,80 +74,35 @@ function detectLanguage(): "zh" | "zh-TW" | "en" {
   return "en";
 }
 
-function resolveTranslator(override?: TFunction): TFunction {
-  if (override) return override;
-  const lang = detectLanguage();
+export function createPoolQuotaTranslator(
+  lang: PoolQuotaLocale,
+  options?: { strict?: boolean },
+): TFunction {
+  const dict = POOL_QUOTA_TEMPLATES[lang];
   const fn = (key: string, params?: Record<string, unknown>): string => {
-    const value = params?.value ?? "";
+    if (!(key in dict)) {
+      if (options?.strict) {
+        throw new Error(`Unexpected poolQuota translation key: ${key}`);
+      }
+      return key;
+    }
     const label = String(params?.label ?? "");
-    const labelSp = String(params?.labelSp ?? "");
-    const time = String(params?.time ?? "");
-    if (lang === "en") {
-      switch (key) {
-        case "quota.tierShort":
-          return `${label} ${value}%`.trim();
-        case "quota.tierLeft":
-          return `${label} ${value}% left`.trim();
-        case "quota.tierUsed":
-          return `${label} ${value}% used`.trim();
-        case "quota.tierUsedUp":
-          return label ? `${label} used up` : "Used up";
-        case "quota.left":
-          return `${value}% left`;
-        case "quota.used":
-          return `${value}% used`;
-        case "quota.usedUp":
-          return "Used up";
-        case "subscription.resetsIn":
-          return `Resets in ${time}`;
-        default:
-          return key;
-      }
+    if (lang === "en" && key === "quota.tierUsedUp" && !label) {
+      return dict["quota.usedUp"];
     }
-    if (lang === "zh-TW") {
-      switch (key) {
-        case "quota.tierShort":
-          return `${label} ${value}%`.trim();
-        case "quota.tierLeft":
-          return `${labelSp}剩餘 ${value}%`;
-        case "quota.tierUsed":
-          return `${labelSp}已用 ${value}%`;
-        case "quota.tierUsedUp":
-          return `${labelSp}已用完`;
-        case "quota.left":
-          return `剩餘 ${value}%`;
-        case "quota.used":
-          return `已用 ${value}%`;
-        case "quota.usedUp":
-          return "已用完";
-        case "subscription.resetsIn":
-          return `${time} 後重設`;
-        default:
-          return key;
-      }
-    }
-    switch (key) {
-      case "quota.tierShort":
-        return `${label} ${value}%`.trim();
-      case "quota.tierLeft":
-        return `${labelSp}剩余 ${value}%`;
-      case "quota.tierUsed":
-        return `${labelSp}已用 ${value}%`;
-      case "quota.tierUsedUp":
-        return `${labelSp}已用完`;
-      case "quota.left":
-        return `剩余 ${value}%`;
-      case "quota.used":
-        return `已用 ${value}%`;
-      case "quota.usedUp":
-        return "已用完";
-      case "subscription.resetsIn":
-        return `${time}后重置`;
-      default:
-        return key;
-    }
+    const template = dict[key as keyof typeof dict];
+    return template
+      .replace(/\{\{(\w+)\}\}/g, (_, token: string) =>
+        String(params?.[token] ?? ""),
+      )
+      .trim();
   };
   return fn as unknown as TFunction;
+}
+
+function resolveTranslator(override?: TFunction): TFunction {
+  if (override) return override;
+  return createPoolQuotaTranslator(detectLanguage());
 }
 
 function resolveDisplayMode(override?: QuotaDisplayMode): QuotaDisplayMode {
@@ -197,8 +187,9 @@ export function poolQuotaLine(
   }
 
   const remaining = Math.max(0, data.remaining!);
-  const utilization =
-    remaining <= 0 ? 100 : Math.min(100, Math.max(0, (used / total) * 100));
+  const leftPercent =
+    remaining <= 0 ? 0 : Math.max(0, Math.min(100, (remaining / total) * 100));
+  const utilization = 100 - leftPercent;
 
   const now = options?.now ?? Date.now();
   const resetSec =
@@ -235,7 +226,7 @@ export function poolQuotaLine(
     "剩余 " + format(remaining),
     "总额度 " + format(total),
     "已用 " + format(used),
-    resetLabel && resetLabel + " 重置",
+    resetLabel,
   ]
     .filter(Boolean)
     .join(" · ");

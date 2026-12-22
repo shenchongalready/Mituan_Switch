@@ -1,5 +1,8 @@
 import { extractErrorMessage } from "@/utils/errorUtils";
-import type { QuotaTone } from "@/components/quota/quotaRules";
+import {
+  WARN_BELOW_PERCENT,
+  type QuotaTone,
+} from "@/components/quota/quotaRules";
 import type { CardChip } from "@/components/providers/presentation";
 import type { Pool } from "./types";
 
@@ -248,7 +251,7 @@ export function computePoolQuota(pool: Pool): {
   const tone: QuotaTone =
     pool.status === "exhausted" || remaining <= 0 || leftPercent <= 0
       ? "danger"
-      : pool.status === "low" || leftPercent < 10
+      : pool.status === "low" || leftPercent < WARN_BELOW_PERCENT
         ? "warning"
         : "normal";
   return {

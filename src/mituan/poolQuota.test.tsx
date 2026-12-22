@@ -3,13 +3,26 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import UsageFooter from "@/components/UsageFooter";
+import { TONE_FILL, TONE_TEXT } from "@/components/quota/QuotaLines";
+import { lineHint, tierLine } from "@/components/quota/quotaRules";
 import i18n, { ensureLocaleLoaded, i18nReady } from "@/i18n";
+import enLocale from "@/i18n/locales/en.json";
+import zhTwLocale from "@/i18n/locales/zh-TW.json";
+import zhLocale from "@/i18n/locales/zh.json";
 import { queryClient as appQueryClient } from "@/lib/query/queryClient";
 import { TrayPanel } from "@/tray-panel/TrayPanel";
 import { trayPanelApi, type PanelPlacement } from "@/tray-panel/api";
 import type { Provider, Settings, UsageData } from "@/types";
 import { AccountSignedInView } from "./AccountSignedInView";
-import { poolQuotaLine, poolInlineBalance } from "./poolQuota";
+import { LedgerView } from "./LedgerView";
+import { computePoolQuota, resolvePoolStatusChip } from "./errors";
+import {
+  POOL_QUOTA_TEMPLATES,
+  createPoolQuotaTranslator,
+  poolInlineBalance,
+  poolQuotaLine,
+  type PoolQuotaLocale,
+} from "./poolQuota";
 import { formatSummaryQuotaWithUnit, resolveCurrencyConfig } from "./currency";
 import type { QuotaDisplay } from "./types";
 
@@ -217,17 +230,18 @@ it.each(cases)(
     const expectedTotal = formatSummaryQuotaWithUnit(1000000, currency);
     const expectedUsed = formatSummaryQuotaWithUnit(810000, currency);
 
-    // 6. 账号页保持完整金额 + 百分比 + 重置时间
+    // 6. 账号页保持完整金额 + 百分比 + 重置时间，且 19%（<20%）显示「快用完」
     const account = view.getByTestId("account");
     expect(account).toHaveTextContent(
       expectedRemaining.replace(" 额度单位", ""),
     );
     expect(account).toHaveTextContent("19%");
+    expect(account).toHaveTextContent("快用完");
     if (!display.quota_display_type) {
       expect(account).toHaveTextContent("额度单位");
     }
 
-    // 2 & 3. 卡片显示「剩余 19%」+ 上游重置倒计时（6d05h / 6d06h），金额在悬停 title 中
+    // 2 & 3. 卡片显示「剩余 19%」+ 上游重置倒计时（6d05h / 6d06h），金额在悬停 title 中，重置只说一次
     const cardInline = view.getByTestId("card-inline");
     expect(cardInline).toHaveTextContent("剩余 19%");
     expect(cardInline).toHaveTextContent(/6d0[56]h/);
@@ -237,15 +251,16 @@ it.each(cases)(
     expect(cardHover).toContain(`剩余 ${expectedRemaining}`);
     expect(cardHover).toContain(`总额度 ${expectedTotal}`);
     expect(cardHover).toContain(`已用 ${expectedUsed}`);
-    expect(cardHover).toMatch(/\d+\/\d+ \d{2}:\d{2} 重置/);
-    expect(cardHover).toMatch(/6d0[56]h后重置/);
+    expect(cardHover).toMatch(/\d+\/\d+ \d{2}:\d{2} · 6d0[56]h后重置/);
+    expect(cardHover).not.toContain("重置 ·");
+    expect(cardHover.match(/重置/g)).toHaveLength(1);
 
     // QuotaBars（展开模式）同样显示百分比与上游重置倒计时
     const cardBars = view.getByTestId("card-bars");
     expect(cardBars).toHaveTextContent("剩余 19%");
     expect(cardBars).toHaveTextContent(/6d0[56]h后重置/);
 
-    // 4. 托盘行内仅显示百分比（19%，<20% 橙色），不挤入倒计时；悬停 title 含金额与重置倒计时
+    // 4. 托盘行内仅显示百分比（19%，<20% 橙色），不挤入倒计时；悬停 title 含金额与重置倒计时，重置只说一次
     const tray = view.getByTestId("tray");
     await waitFor(() => expect(tray).toHaveTextContent("19%"));
     expect(tray).toHaveTextContent("米团 · GPT · 直连");
@@ -258,8 +273,9 @@ it.each(cases)(
     expect(trayHover).toContain(`剩余 ${expectedRemaining}`);
     expect(trayHover).toContain(`总额度 ${expectedTotal}`);
     expect(trayHover).toContain(`已用 ${expectedUsed}`);
-    expect(trayHover).toMatch(/\d+\/\d+ \d{2}:\d{2} 重置/);
-    expect(trayHover).toMatch(/6d0[56]h后重置/);
+    expect(trayHover).toMatch(/\d+\/\d+ \d{2}:\d{2} · 6d0[56]h后重置/);
+    expect(trayHover).not.toContain("重置 ·");
+    expect(trayHover.match(/重置/g)).toHaveLength(1);
   },
 );
 
@@ -484,4 +500,223 @@ it("handles unlimited, missing fields, and zero remaining cleanly", () => {
   expect(poolInlineBalance(zeroRaw).text).toContain(
     "剩余 0 额度单位 · 总额度 3 额度单位 · 已用 3 额度单位",
   );
+});
+
+it("computes identical percentage from remaining / total on card, tray, and account page when remaining < total - used (open holds)", async () => {
+  // 总额 100M，已结算已用 10M，另有 25M 预扣未结算 -> 剩余 65M（< 总额减已用 90M）
+  const pool = {
+    title: "预扣测试池",
+    pool_type: "gpt",
+    plan_id: "17",
+    status: "active",
+    authorized: true,
+    allowed_models: ["gpt-5.4"],
+    total_quota: 100_000_000,
+    used_quota: 10_000_000,
+    remaining_quota: 65_000_000,
+    quota_per_unit: 500_000,
+    quota_display_type: "USD" as const,
+  };
+  const data: UsageData = {
+    planName: pool.title,
+    isValid: true,
+    total: pool.total_quota,
+    used: pool.used_quota,
+    remaining: pool.remaining_quota,
+    extra: JSON.stringify({
+      quota_per_unit: pool.quota_per_unit,
+      quota_display_type: pool.quota_display_type,
+    }),
+  };
+
+  expect(computePoolQuota(pool).leftPercent).toBe(65);
+  expect(poolQuotaLine(data).left).toBe(65);
+  expect(poolQuotaLine(data).text).toBe("剩余 65%");
+  expect(poolInlineBalance(data).emphasis).toBe("65%");
+
+  usage.mockReturnValue({
+    data: { success: true, data: [data] },
+    refetch: noop,
+  });
+  mockTrayWithSingleUsage(data);
+
+  const view = render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <TooltipProvider>
+        <section data-testid="hold-account">
+          <AccountSignedInView
+            pools={[pool]}
+            busy={false}
+            error={null}
+            notice=""
+            onSyncAllCards={noop}
+            onApplyDefaults={noop}
+            onReload={noop}
+            onOpenLogout={noop}
+          />
+        </section>
+        <section data-testid="hold-card">
+          <UsageFooter
+            provider={provider}
+            appId="claude"
+            providerId={provider.id}
+            inline
+            usageEnabled
+          />
+        </section>
+        <section data-testid="hold-tray">
+          <TrayPanel />
+        </section>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  const account = view.getByTestId("hold-account");
+  const card = view.getByTestId("hold-card");
+  const tray = view.getByTestId("hold-tray");
+
+  expect(account).toHaveTextContent("65%");
+  expect(account).not.toHaveTextContent("90%");
+  expect(card).toHaveTextContent("剩余 65%");
+  expect(card).not.toHaveTextContent("90%");
+  await waitFor(() => expect(tray).toHaveTextContent("65%"));
+});
+
+it("unifies account and ledger low-quota warning threshold at 20% matching card and tray", () => {
+  const basePool = {
+    title: "阈值测试池",
+    pool_type: "gpt",
+    plan_id: "17",
+    status: "active",
+    authorized: true,
+    allowed_models: ["gpt-5.4"],
+    total_quota: 100_000_000,
+    quota_per_unit: 500_000,
+    quota_display_type: "USD" as const,
+  };
+
+  // 20% -> 正常态
+  const poolAt20 = {
+    ...basePool,
+    used_quota: 80_000_000,
+    remaining_quota: 20_000_000,
+  };
+  expect(computePoolQuota(poolAt20).tone).toBe("normal");
+  expect(resolvePoolStatusChip(poolAt20)).toMatchObject({
+    label: "可用",
+    tone: "success",
+  });
+
+  // 15%（旧阈值 10% 下为正常，现 20% 下账号页与账本页均为警告态）
+  const poolAt15 = {
+    ...basePool,
+    used_quota: 85_000_000,
+    remaining_quota: 15_000_000,
+  };
+  expect(computePoolQuota(poolAt15).tone).toBe("warning");
+  expect(resolvePoolStatusChip(poolAt15)).toMatchObject({
+    label: "快用完",
+    tone: "warning",
+  });
+
+  const ledger = render(
+    <LedgerView
+      session={{ state: "signed_in", username: "member" }}
+      pools={[poolAt15]}
+      bills={{
+        "17": {
+          total_quota: 100_000_000,
+          used_quota: 85_000_000,
+          models: [],
+          days: [],
+        },
+      }}
+      billErrors={{}}
+      busy={false}
+      error={null}
+      onReload={noop}
+    />,
+  );
+  const meter = ledger.getByRole("meter", { name: "阈值测试池 周期剩余额度" });
+  expect(meter.innerHTML).toContain(TONE_FILL.warning);
+  expect(ledger.getByText("15%").className).toContain(TONE_TEXT.warning);
+});
+
+it("guards built-in quota translations against upstream locale drift and unhandled keys", () => {
+  const upstreamLocales: Record<PoolQuotaLocale, Record<string, unknown>> = {
+    zh: zhLocale as Record<string, unknown>,
+    "zh-TW": zhTwLocale as Record<string, unknown>,
+    en: enLocale as Record<string, unknown>,
+  };
+
+  const lookupDotKey = (
+    obj: Record<string, unknown>,
+    dotKey: string,
+  ): unknown =>
+    dotKey.split(".").reduce<unknown>((acc, segment) => {
+      if (acc && typeof acc === "object" && segment in acc) {
+        return (acc as Record<string, unknown>)[segment];
+      }
+      return undefined;
+    }, obj);
+
+  const zhKeys = Object.keys(POOL_QUOTA_TEMPLATES.zh).sort();
+
+  // 1) 与上游 zh / zh-TW / en 三个语言文件的真实文案逐条严格比对
+  for (const lang of ["zh", "zh-TW", "en"] as const) {
+    const table = POOL_QUOTA_TEMPLATES[lang];
+    expect(Object.keys(table).sort()).toEqual(zhKeys);
+    for (const [key, expectedTemplate] of Object.entries(table)) {
+      const upstreamValue = lookupDotKey(upstreamLocales[lang], key);
+      expect(upstreamValue, `${lang}:${key}`).toBe(expectedTemplate);
+    }
+  }
+
+  // 2) 用「遇到未收录 key 即抛错」的翻译函数跑遍 tierLine 与 lineHint 的所有分支
+  for (const lang of ["zh", "zh-TW", "en"] as const) {
+    const strictT = createPoolQuotaTranslator(lang, { strict: true });
+    expect(() => strictT("quota.unexpectedRenamedKey" as never)).toThrow(
+      /Unexpected poolQuota translation key/,
+    );
+
+    const nowMs = 1_800_000_000_000;
+    const futureIso = new Date(nowMs + 3 * 3600 * 1000).toISOString();
+    const pastIso = new Date(nowMs - 3600 * 1000).toISOString();
+
+    for (const label of ["", "每周"]) {
+      for (const display of ["left", "used"] as const) {
+        for (const compact of [false, true]) {
+          const activeLine = tierLine(
+            strictT,
+            { name: "mituan-pool", utilization: 24, resetsAt: futureIso },
+            label,
+            { display, compact, short: "周", paceDisabled: true },
+          );
+          expect(activeLine.text.length).toBeGreaterThan(0);
+          expect(
+            lineHint(
+              strictT,
+              { ...activeLine, detail: "测试池 · 12/28 16:46" },
+              nowMs,
+            ).length,
+          ).toBeGreaterThan(0);
+
+          const exhaustedLine = tierLine(
+            strictT,
+            { name: "mituan-pool", utilization: 100, resetsAt: pastIso },
+            label,
+            { display, compact, short: "周", paceDisabled: true },
+          );
+          expect(exhaustedLine.text.length).toBeGreaterThan(0);
+          expect(lineHint(strictT, exhaustedLine, nowMs)).toBe(
+            exhaustedLine.text,
+          );
+        }
+      }
+    }
+  }
 });
