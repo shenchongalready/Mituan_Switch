@@ -693,7 +693,7 @@ pub struct AppSettings {
     pub visible_apps: Option<VisibleApps>,
     // MITUAN: recorded locally with the corresponding visibility changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) mituan_visible_handled: Option<std::collections::BTreeSet<String>>,
+    pub mituan_visible_handled: Option<std::collections::BTreeSet<String>>,
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
@@ -785,7 +785,7 @@ pub struct AppSettings {
     /// 当前 Antigravity CLI 供应商 ID
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_agy: Option<String>,
-    /// 当前 GitHub Copilot CLI 供应商 ID（卡片只用于打开终端，保持结构一致）
+    /// 当前 GitHub Copilot CLI 供应商 ID（官方登录卡用于打开终端，BYOK 模型卡以累加模式管理在 `~/.copilot/providers.json`，保持结构一致）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_copilot: Option<String>,
     /// 当前 ZCode 供应商 ID（本地存储，保持结构一致）

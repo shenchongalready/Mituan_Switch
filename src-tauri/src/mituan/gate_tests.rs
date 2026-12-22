@@ -51,6 +51,8 @@ fn locked_ipc_rejects_main_and_panel_before_dispatch() {
         "import_from_deeplink_unified",
         "peek_pending_deeplink",
         "merge_deeplink_config",
+        "get_desktop_app_status",
+        "restart_desktop_app",
         "a_future_upstream_command",
     ] {
         assert_eq!(send(&main, cmd, json!({})), denied, "{cmd}");
