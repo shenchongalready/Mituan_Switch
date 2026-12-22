@@ -23,6 +23,7 @@ import {
 import { LedgerView } from "./LedgerView";
 import { LoginCard } from "./LoginCard";
 import { LogoutDialog } from "./LogoutDialog";
+import { invalidateMituanProviderCaches } from "./policy";
 import {
   clearMituanLedgerCache,
   ledgerKeys,
@@ -112,10 +113,7 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
 
   const refreshCards = async () => {
     await Promise.all([
-      cache.invalidateQueries({ queryKey: ["settings"] }),
-      cache.invalidateQueries({ queryKey: ["providers"] }),
-      cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
-      cache.invalidateQueries({ queryKey: ["zcode", "liveProviderIds"] }),
+      invalidateMituanProviderCaches(cache),
       invoke("update_tray_menu").catch(() => false),
     ]);
   };
@@ -156,15 +154,17 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
     const next = await call<Session>(action, args);
     updateSession(next);
     if (next.state === "signed_in") {
+      const isSignInTransition = action === "login" || action === "verify";
       const hasFirstLoginPayload =
-        (action === "login" || action === "verify") &&
-        Boolean(next.auto_setup || next.setup?.length);
+        isSignInTransition && Boolean(next.auto_setup || next.setup?.length);
       if (hasFirstLoginPayload) {
         setAutoSetupState({
           report: next.auto_setup,
           fallbackLines: next.setup,
         });
         await refreshCards();
+      } else if (isSignInTransition) {
+        await invalidateMituanProviderCaches(cache);
       }
       if (!billing) {
         await refresh(next);
@@ -288,10 +288,11 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
     setConfirmOpen(false);
     setDisableTokens(true);
     clearMituanLedgerCache(cache);
-    cache.clear();
     if (auth) {
+      cache.clear();
       auth.notifySignedOut(nextNotice);
     } else {
+      cache.removeQueries({ type: "inactive" });
       setNotice(nextNotice);
     }
   };

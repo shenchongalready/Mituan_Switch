@@ -23,6 +23,8 @@ import i18n from "@/i18n";
 import zh from "@/i18n/locales/zh.json";
 import { settingsApi } from "@/lib/api/settings";
 import { parseView } from "@/lib/navigation";
+import { useAddToFailoverQueue } from "@/lib/query/failover";
+import { useProvidersQuery } from "@/lib/query/queries";
 import { queryClient } from "@/lib/query/queryClient";
 import {
   formatDetailQuota,
@@ -2625,4 +2627,281 @@ it("omits redundant explanatory subtitles on LoginCard, Account, and LedgerView 
     screen.queryByText(/展示当前计费周期内此米团账号下所有设备的实际扣费/),
   ).toBeNull();
   ledgerView.unmount();
+});
+
+it("refreshes active tool provider list and current selection across first setup, sync, route member change, logout, and re-login without mutating cache objects", async () => {
+  let currentId = "default";
+  let providersSnapshot: Record<string, Record<string, unknown>> = {
+    default: {
+      id: "default",
+      name: "default",
+      sortIndex: 0,
+      settingsConfig: {},
+    },
+  };
+  let getProvidersCount = 0;
+  let getCurrentCount = 0;
+
+  mock.mockImplementation(async (cmd, payload) => {
+    if (cmd === "get_providers") {
+      getProvidersCount += 1;
+      return structuredClone(providersSnapshot);
+    }
+    if (cmd === "get_current_provider") {
+      getCurrentCount += 1;
+      return currentId;
+    }
+    if (cmd === "add_to_failover_queue") {
+      currentId = "mituan-device-4-codex-gpt-17";
+      return true;
+    }
+    if (cmd === "update_tray_menu") {
+      return true;
+    }
+    if (cmd === "mituan_account") {
+      const { action } = payload as { action: string };
+      if (action === "restore") {
+        return { state: "signed_out" };
+      }
+      if (action === "login") {
+        // 第 1 次登录（带首次自动接入）：保留正在直连的旧配置并生成米团卡
+        if (getProvidersCount <= 1) {
+          providersSnapshot = {
+            default: {
+              id: "default",
+              name: "default",
+              sortIndex: 0,
+              settingsConfig: {},
+              meta: { mituanOrigin: "legacy_mituan" },
+            },
+            "mituan-device-4-codex-gpt-17": {
+              id: "mituan-device-4-codex-gpt-17",
+              name: "米团 · GPT",
+              sortIndex: 1,
+              settingsConfig: {},
+            },
+          };
+          currentId = "default";
+          return {
+            state: "signed_in",
+            username: "member",
+            auto_setup: {
+              enabled: [
+                {
+                  app: "codex",
+                  pool_title: "GPT",
+                  model: "gpt-5.4",
+                  plan_id: "17",
+                  restart_required: true,
+                },
+              ],
+              skipped: [],
+              conflicts: [],
+              restart_tools: ["codex"],
+            },
+          };
+        }
+        // 第 2 次普通重新登录（无 auto_setup）：同样刷新列表与当前选中项
+        providersSnapshot = {
+          default: {
+            id: "default",
+            name: "OpenAI 官方（原有配置）",
+            websiteUrl: "https://chatgpt.com",
+            sortIndex: 0,
+            settingsConfig: {},
+            meta: { mituanOrigin: "official_original" },
+          },
+          "mituan-device-4-codex-gpt-17": {
+            id: "mituan-device-4-codex-gpt-17",
+            name: "米团 · GPT",
+            sortIndex: 1,
+            settingsConfig: {},
+          },
+        };
+        currentId = "mituan-device-4-codex-gpt-17";
+        return {
+          state: "signed_in",
+          username: "member",
+        };
+      }
+      if (action === "pools") {
+        return [sample];
+      }
+      if (action === "sync_cards") {
+        providersSnapshot = {
+          ...providersSnapshot,
+          "mituan-device-4-codex-gpt-18": {
+            id: "mituan-device-4-codex-gpt-18",
+            name: "米团 · GPT Pro",
+            sortIndex: 2,
+            settingsConfig: {},
+          },
+        };
+        return {
+          auto_setup: {
+            updated: [
+              {
+                app: "codex",
+                pool_title: "GPT Pro",
+                model: "gpt-5.4",
+                plan_id: "18",
+                status: "updated",
+                code: "UPDATED",
+                retryable: false,
+                restart_required: false,
+              },
+            ],
+            enabled: [],
+            skipped: [],
+            conflicts: [],
+            restart_tools: [],
+          },
+        };
+      }
+      if (action === "logout") {
+        providersSnapshot = {
+          default: {
+            id: "default",
+            name: "default",
+            sortIndex: 0,
+            settingsConfig: {},
+          },
+        };
+        currentId = "default";
+        return { remote: "confirmed" };
+      }
+    }
+    return null;
+  });
+
+  function ActiveCodexObserver() {
+    const { data } = useProvidersQuery("codex");
+    const addQueue = useAddToFailoverQueue();
+    return (
+      <div>
+        <span data-testid="observer-current">
+          {data?.currentProviderId ?? ""}
+        </span>
+        <span data-testid="observer-ids">
+          {Object.keys(data?.providers ?? {}).join(",")}
+        </span>
+        <button
+          type="button"
+          onClick={() =>
+            addQueue.mutate({
+              appType: "codex",
+              providerId: "mituan-device-4-codex-gpt-17",
+            })
+          }
+        >
+          加入路由队列
+        </button>
+      </div>
+    );
+  }
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = mount(
+    <>
+      <ActiveCodexObserver />
+      <Account />
+    </>,
+    client,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByTestId("observer-ids")).toHaveTextContent("default"),
+  );
+  expect(getProvidersCount).toBe(1);
+  expect(getCurrentCount).toBe(1);
+
+  // 1) 首次接入登录：刷新列表与选中项，且查询缓存内不改写 legacy_mituan 的原名和 sortIndex
+  fireEvent.change(await screen.findByLabelText("账号"), {
+    target: { value: "member" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "secret" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+
+  await waitFor(() =>
+    expect(screen.getByTestId("observer-ids").textContent).toContain(
+      "mituan-device-4-codex-gpt-17",
+    ),
+  );
+  expect(getProvidersCount).toBe(2);
+  expect(getCurrentCount).toBe(2);
+  const cachedAfterSetup = client.getQueryData<{
+    providers: Record<string, { name: string; sortIndex?: number }>;
+  }>(["providers", "codex"]);
+  expect(cachedAfterSetup?.providers.default.name).toBe("default");
+  expect(cachedAfterSetup?.providers.default.sortIndex).toBe(0);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "完成，进入米团账号" }),
+  );
+
+  // 2) 同步卡片：刷新列表与当前选中项
+  fireEvent.click(await screen.findByRole("button", { name: "同步全部卡片" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("observer-ids").textContent).toContain(
+      "mituan-device-4-codex-gpt-18",
+    ),
+  );
+  expect(getProvidersCount).toBe(3);
+  expect(getCurrentCount).toBe(3);
+  fireEvent.click(await screen.findByRole("button", { name: "返回米团账号" }));
+
+  // 3) 路由成员变化：刷新列表与当前选中项
+  fireEvent.click(screen.getByRole("button", { name: "加入路由队列" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("observer-current")).toHaveTextContent(
+      "mituan-device-4-codex-gpt-17",
+    ),
+  );
+  expect(getProvidersCount).toBe(4);
+  expect(getCurrentCount).toBe(4);
+
+  // 4) 退出账号：刷新列表与当前选中项（恢复回 default）
+  fireEvent.click(await screen.findByRole("button", { name: "退出米团账号" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认退出" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("observer-current")).toHaveTextContent("default"),
+  );
+  expect(screen.getByTestId("observer-ids")).toHaveTextContent(/^default$/);
+  expect(getProvidersCount).toBe(5);
+  expect(getCurrentCount).toBe(5);
+
+  // 5) 普通重新登录（无 auto_setup）：同样刷新列表与当前选中项
+  fireEvent.change(await screen.findByLabelText("账号"), {
+    target: { value: "member" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "secret" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("observer-current")).toHaveTextContent(
+      "mituan-device-4-codex-gpt-17",
+    ),
+  );
+  expect(getProvidersCount).toBe(6);
+  expect(getCurrentCount).toBe(6);
+  const cachedAfterRelogin = client.getQueryData<{
+    providers: Record<string, { name: string }>;
+  }>(["providers", "codex"]);
+  expect(cachedAfterRelogin?.providers.default.name).toBe(
+    "OpenAI 官方（原有配置）",
+  );
+
+  // 全程未触发任何保存或改写排序的命令
+  expect(
+    mock.mock.calls.some(([cmd]) =>
+      ["update_provider", "update_providers_sort_order"].includes(cmd),
+    ),
+  ).toBe(false);
+
+  view.unmount();
 });

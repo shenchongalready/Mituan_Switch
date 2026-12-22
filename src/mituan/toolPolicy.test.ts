@@ -6,11 +6,16 @@ import { KNOWN_APP_TYPES } from "@/types/usage";
 import { APP_IDS, APP_IDS_WITH } from "@/config/appSpecs";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { TOOL_APP_IDS, TOOL_NAMES } from "@/components/apps/useToolManagement";
+import type { Provider } from "@/types";
 import {
   DATA_DIR_NAME,
+  LEGACY_MITUAN_CARD_NAME,
   brandLocale,
   canConnect,
+  cardDisplayName,
   displayTools,
+  isLegacyMituanCard,
+  orderCardsForDisplay,
   tools,
 } from "./policy";
 
@@ -197,5 +202,134 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
         }
       }
     }
+  });
+});
+
+describe("cardDisplayName and orderCardsForDisplay pure helpers", () => {
+  it("formats legacy_mituan as 旧的米团配置, preserves official_original and untagged cards, and never guesses origin", () => {
+    const legacyCard: Provider = Object.freeze({
+      id: "default",
+      name: "default",
+      sortIndex: 0,
+      settingsConfig: {},
+      meta: Object.freeze({ mituanOrigin: "legacy_mituan" as const }),
+    });
+    const officialDefaultCard: Provider = Object.freeze({
+      id: "default",
+      name: "OpenAI 官方（原有配置）",
+      websiteUrl: "https://chatgpt.com",
+      settingsConfig: {},
+      meta: Object.freeze({ mituanOrigin: "official_original" as const }),
+    });
+    const officialRenamedCard: Provider = Object.freeze({
+      id: "default",
+      name: "成员自定义官方名",
+      websiteUrl: "https://claude.ai",
+      settingsConfig: {},
+      meta: Object.freeze({ mituanOrigin: "official_original" as const }),
+    });
+    const untaggedDefaultLookingCard: Provider = Object.freeze({
+      id: "default",
+      name: "default",
+      websiteUrl: "https://api.mituan.example/v1",
+      settingsConfig: Object.freeze({
+        auth: { OPENAI_API_KEY: "sk-mituan-legacy-looking" },
+      }),
+    });
+
+    expect(isLegacyMituanCard(legacyCard)).toBe(true);
+    expect(cardDisplayName(legacyCard)).toBe(LEGACY_MITUAN_CARD_NAME);
+    expect(cardDisplayName(legacyCard)).toBe("旧的米团配置");
+    expect(legacyCard.name).toBe("default");
+
+    expect(isLegacyMituanCard(officialDefaultCard)).toBe(false);
+    expect(cardDisplayName(officialDefaultCard)).toBe(
+      "OpenAI 官方（原有配置）",
+    );
+    expect(cardDisplayName(officialRenamedCard)).toBe("成员自定义官方名");
+
+    // 无 mituanOrigin 字段时绝不按 id、name、网址或令牌猜测来源
+    expect(isLegacyMituanCard(untaggedDefaultLookingCard)).toBe(false);
+    expect(cardDisplayName(untaggedDefaultLookingCard)).toBe("default");
+  });
+
+  it("stably moves legacy_mituan cards to the end without mutating the input array or any card object", () => {
+    const legacyFirst: Provider = Object.freeze({
+      id: "default",
+      name: "default",
+      sortIndex: 0,
+      settingsConfig: {},
+      meta: Object.freeze({ mituanOrigin: "legacy_mituan" as const }),
+    });
+    const mituanGpt: Provider = Object.freeze({
+      id: "mituan-device-4-codex-gpt-17",
+      name: "米团 · GPT",
+      sortIndex: 1,
+      settingsConfig: {},
+    });
+    const officialOriginal: Provider = Object.freeze({
+      id: "official-seed",
+      name: "Claude 官方（原有配置）",
+      sortIndex: 2,
+      settingsConfig: {},
+      meta: Object.freeze({ mituanOrigin: "official_original" as const }),
+    });
+    const legacySecond: Provider = Object.freeze({
+      id: "legacy-backup",
+      name: "历史米团",
+      sortIndex: 3,
+      settingsConfig: {},
+      meta: Object.freeze({ mituanOrigin: "legacy_mituan" as const }),
+    });
+    const untaggedDefault: Provider = Object.freeze({
+      id: "default-untagged",
+      name: "default",
+      sortIndex: 4,
+      settingsConfig: {},
+    });
+
+    const alreadySorted = Object.freeze([
+      legacyFirst,
+      mituanGpt,
+      officialOriginal,
+      legacySecond,
+      untaggedDefault,
+    ]);
+
+    const ordered = orderCardsForDisplay(alreadySorted);
+
+    expect(ordered).not.toBe(alreadySorted);
+    expect(ordered.map((card) => card.id)).toEqual([
+      "mituan-device-4-codex-gpt-17",
+      "official-seed",
+      "default-untagged",
+      "default",
+      "legacy-backup",
+    ]);
+
+    // 原对象引用、名称与 sortIndex 均未被改写
+    expect(ordered[0]).toBe(mituanGpt);
+    expect(ordered[1]).toBe(officialOriginal);
+    expect(ordered[2]).toBe(untaggedDefault);
+    expect(ordered[3]).toBe(legacyFirst);
+    expect(ordered[4]).toBe(legacySecond);
+    expect(legacyFirst.name).toBe("default");
+    expect(legacyFirst.sortIndex).toBe(0);
+    expect(legacySecond.name).toBe("历史米团");
+    expect(legacySecond.sortIndex).toBe(3);
+
+    // 无 legacy_mituan 卡片时保持原顺序且返回新数组
+    const noLegacyInput = Object.freeze([
+      untaggedDefault,
+      mituanGpt,
+      officialOriginal,
+    ]);
+    const noLegacyOrdered = orderCardsForDisplay(noLegacyInput);
+    expect(noLegacyOrdered).not.toBe(noLegacyInput);
+    expect(noLegacyOrdered).toEqual([
+      untaggedDefault,
+      mituanGpt,
+      officialOriginal,
+    ]);
   });
 });

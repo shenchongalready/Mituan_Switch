@@ -153,7 +153,64 @@ export const toolNames = {
   zcode: "ZCode",
 };
 
+import type { QueryClient } from "@tanstack/react-query";
 import type { CardPresentation } from "@/components/providers/presentation";
+import type { Provider } from "@/types";
+import type {} from "./types";
+
+export const LEGACY_MITUAN_CARD_NAME = "旧的米团配置";
+
+export const isLegacyMituanCard = (provider: Pick<Provider, "meta">): boolean =>
+  provider.meta?.mituanOrigin === "legacy_mituan";
+
+export function cardDisplayName(
+  provider: Pick<Provider, "name" | "meta">,
+): string {
+  return isLegacyMituanCard(provider) ? LEGACY_MITUAN_CARD_NAME : provider.name;
+}
+
+export function orderCardsForDisplay<T extends Pick<Provider, "meta">>(
+  cards: readonly T[],
+): T[] {
+  const regular: T[] = [];
+  const legacy: T[] = [];
+  for (const card of cards) {
+    if (isLegacyMituanCard(card)) {
+      legacy.push(card);
+    } else {
+      regular.push(card);
+    }
+  }
+  return legacy.length > 0 ? [...regular, ...legacy] : [...regular];
+}
+
+const PROVIDER_STATE_QUERY_KEYS = [
+  ["providers"],
+  ["failoverQueue"],
+  ["availableProvidersForFailover"],
+  ["claudeDesktopStatus"],
+  ["proxyStatus"],
+  ["proxyTakeoverStatus"],
+  ["opencodeLiveProviderIds"],
+  ["zcode", "liveProviderIds"],
+] as const;
+
+export async function invalidateMituanProviderCaches(
+  cache: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    cache.invalidateQueries({ queryKey: ["settings"] }),
+    ...PROVIDER_STATE_QUERY_KEYS.map((queryKey) =>
+      cache.invalidateQueries({ queryKey: [...queryKey] }),
+    ),
+  ]);
+}
+
+export function clearMituanProviderCaches(cache: QueryClient): void {
+  for (const queryKey of PROVIDER_STATE_QUERY_KEYS) {
+    cache.removeQueries({ queryKey: [...queryKey] });
+  }
+}
 
 export const managed = (id: string) => id.startsWith("mituan-device-");
 export const routeOnly = (id: string) =>

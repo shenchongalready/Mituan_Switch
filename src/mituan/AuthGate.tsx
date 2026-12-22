@@ -29,6 +29,10 @@ import {
 } from "./errors";
 import { LoginCard } from "./LoginCard";
 import { MituanWhatsNewNotice } from "./MituanWhatsNewDialog";
+import {
+  clearMituanProviderCaches,
+  invalidateMituanProviderCaches,
+} from "./policy";
 import { clearMituanLedgerCache } from "./useLedgerQueries";
 import type { AutoSetupReport, LogoutResult, Session } from "./types";
 
@@ -197,6 +201,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     discardUnsavedChanges();
     toast.dismiss();
     clearMituanLedgerCache(cache);
+    clearMituanProviderCaches(cache);
     setAutoSetupState(null);
     setError(null);
     setBusy(false);
@@ -239,14 +244,23 @@ export function AuthGate({ children }: { children: ReactNode }) {
     };
   }, [handleSessionLocked]);
 
-  const invalidateProviderCaches = useCallback(async () => {
-    await Promise.all([
-      cache.invalidateQueries({ queryKey: ["settings"] }),
-      cache.invalidateQueries({ queryKey: ["providers"] }),
-      cache.invalidateQueries({ queryKey: ["opencodeLiveProviderIds"] }),
-      cache.invalidateQueries({ queryKey: ["zcode", "liveProviderIds"] }),
-    ]);
-  }, [cache]);
+  const invalidateProviderCaches = useCallback(
+    () => invalidateMituanProviderCaches(cache),
+    [cache],
+  );
+
+  const prevGateSessionRef = useRef<Session | undefined>(undefined);
+  useEffect(() => {
+    const prev = prevGateSessionRef.current;
+    prevGateSessionRef.current = session;
+    if (
+      prev !== undefined &&
+      prev.state !== "signed_in" &&
+      session?.state === "signed_in"
+    ) {
+      void invalidateProviderCaches();
+    }
+  }, [session, invalidateProviderCaches]);
 
   const runTask = useCallback(
     async <T,>(
@@ -360,6 +374,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       discardUnsavedChanges();
       toast.dismiss();
       clearMituanLedgerCache(cache);
+      clearMituanProviderCaches(cache);
       setAutoSetupState(null);
       setError(null);
       setSession({ state: "signed_out" });
@@ -410,6 +425,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               onContinue={() => {
                 tourRequestedRef.current = true;
                 setAutoSetupState(null);
+                void invalidateProviderCaches();
               }}
             />
           ) : (
