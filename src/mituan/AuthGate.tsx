@@ -29,6 +29,7 @@ import {
 } from "./errors";
 import { LoginCard } from "./LoginCard";
 import { MituanWhatsNewNotice } from "./MituanWhatsNewDialog";
+import { clearMituanLedgerCache } from "./useLedgerQueries";
 import type { AutoSetupReport, LogoutResult, Session } from "./types";
 
 function hasTauriRuntime(): boolean {
@@ -195,6 +196,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     tourRequestedRef.current = false;
     discardUnsavedChanges();
     toast.dismiss();
+    clearMituanLedgerCache(cache);
     setAutoSetupState(null);
     setError(null);
     setBusy(false);
@@ -208,7 +210,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       }
       return prev ? { state: "expired" } : { state: "signed_out" };
     });
-  }, []);
+  }, [cache]);
 
   useEffect(() => {
     let disposed = false;
@@ -287,6 +289,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     await runTask(action, async () => {
       const next = await call<Session>(action, args);
       if (next.state === "signed_in") {
+        if (session?.username !== next.username) {
+          clearMituanLedgerCache(cache);
+        }
         const hasAutoSetup = Boolean(next.auto_setup || next.setup?.length);
         if (hasAutoSetup) {
           setAutoSetupState({
@@ -349,15 +354,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
     });
   };
 
-  const notifySignedOut = useCallback((nextNotice?: string) => {
-    tourRequestedRef.current = false;
-    discardUnsavedChanges();
-    toast.dismiss();
-    setAutoSetupState(null);
-    setError(null);
-    setSession({ state: "signed_out" });
-    setNotice(nextNotice ?? "");
-  }, []);
+  const notifySignedOut = useCallback(
+    (nextNotice?: string) => {
+      tourRequestedRef.current = false;
+      discardUnsavedChanges();
+      toast.dismiss();
+      clearMituanLedgerCache(cache);
+      setAutoSetupState(null);
+      setError(null);
+      setSession({ state: "signed_out" });
+      setNotice(nextNotice ?? "");
+    },
+    [cache],
+  );
 
   const contextValue = useMemo<MituanAuthContextValue>(
     () => ({

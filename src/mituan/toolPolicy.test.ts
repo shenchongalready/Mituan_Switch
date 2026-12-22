@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
+import enLocale from "@/i18n/locales/en.json";
+import zhTwLocale from "@/i18n/locales/zh-TW.json";
+import zhLocale from "@/i18n/locales/zh.json";
 import { KNOWN_APP_TYPES } from "@/types/usage";
 import { APP_IDS, APP_IDS_WITH } from "@/config/appSpecs";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { TOOL_APP_IDS, TOOL_NAMES } from "@/components/apps/useToolManagement";
-import { canConnect, displayTools, tools } from "./policy";
+import {
+  DATA_DIR_NAME,
+  brandLocale,
+  canConnect,
+  displayTools,
+  tools,
+} from "./policy";
 
 describe("visible tools are independent of Mituan device cards", () => {
   it("includes the 13 tools, supported usage filters and both Qoder installers", () => {
@@ -70,6 +79,109 @@ describe("visible tools are independent of Mituan device cards", () => {
       for (const kind of ["gpt", "claude"])
         for (const mode of ["direct", "route", "stack"])
           expect(canConnect(app, kind, mode)).toBe(false);
+    }
+  });
+});
+
+function collectStrings(
+  obj: unknown,
+  prefix = "",
+  out: Array<[string, string]> = [],
+): Array<[string, string]> {
+  if (typeof obj === "string") {
+    out.push([prefix, obj]);
+    return out;
+  }
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    for (const [k, v] of Object.entries(obj)) {
+      collectStrings(v, prefix ? `${prefix}.${k}` : k, out);
+    }
+  }
+  return out;
+}
+
+function extractPlaceholders(text: string): string[] {
+  return [...text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].map((m) => m[1]);
+}
+
+describe("brandLocale overrides and DATA_DIR_NAME", () => {
+  it("exports DATA_DIR_NAME as .mituan-switch and overrides zh, zh-TW, and en cleanly with matching placeholder counts", () => {
+    expect(DATA_DIR_NAME).toBe(".mituan-switch");
+
+    const locales = [
+      ["zh", zhLocale],
+      ["zh-TW", zhTwLocale],
+      ["en", enLocale],
+    ] as const;
+
+    // 第三方商户优惠码（如填写 "cc-switch" 优惠码）不属于客户端自身标识，保持原样以免失效
+    const allowedCcSwitchKeys = new Set([
+      "providerForm.partnerPromotion.packycode",
+      "providerForm.partnerPromotion.openmodel",
+    ]);
+
+    for (const [lang, rawLocale] of locales) {
+      const branded = brandLocale(rawLocale, lang) as Record<string, any>;
+
+      // 1) 插件页首次读取耗时提示
+      expect(branded.pluginsPage.loading).toContain("{{app}}");
+      if (lang === "zh") {
+        expect(branded.pluginsPage.loading).toContain(
+          "首次读取可能需要一两分钟",
+        );
+      } else if (lang === "zh-TW") {
+        expect(branded.pluginsPage.loading).toContain(
+          "首次讀取可能需要一兩分鐘",
+        );
+      } else {
+        expect(branded.pluginsPage.loading).toMatch(/first load.*minute/i);
+      }
+
+      // 2) 配置目录输入框示例引用 DATA_DIR_NAME
+      expect(branded.settings.browsePlaceholderApp).toContain(
+        `C:\\Users\\Administrator\\${DATA_DIR_NAME}`,
+      );
+      expect(branded.settings.browsePlaceholderApp).not.toMatch(/cc-switch/i);
+
+      // 3) 更新检查失败提示去掉 dl.ccswitch.io / github.com，保留 {{detail}} 占位符
+      expect(branded.backgroundTask.updateCheckFailed.description).not.toMatch(
+        /ccswitch\.io|github\.com/i,
+      );
+      expect(branded.backgroundTask.updateCheckFailed.description).toContain(
+        "{{detail}}",
+      );
+
+      // 4) 后端 2568bcddb 已将诊断日志改名为 mituan-switch.log，三语说明同步更新
+      expect(branded.settings.advanced.logConfig.enabledDescription).toContain(
+        "mituan-switch.log",
+      );
+      expect(
+        branded.settings.advanced.logConfig.enabledDescription,
+      ).not.toMatch(/cc-switch/i);
+
+      // 全量扫描：无 ccswitch.io，除暂缓的日志键与第三方优惠码外无 cc-switch，且每条文案占位符数量与名称同原文一致
+      const rawMap = new Map(collectStrings(rawLocale));
+      for (const [keyPath, text] of collectStrings(branded)) {
+        expect(text, `${lang}:${keyPath} ccswitch.io`).not.toMatch(
+          /ccswitch\.io/i,
+        );
+        if (!allowedCcSwitchKeys.has(keyPath)) {
+          expect(text, `${lang}:${keyPath} cc-switch`).not.toMatch(
+            /cc-switch/i,
+          );
+        }
+        const rawText = rawMap.get(keyPath);
+        if (rawText !== undefined && keyPath !== "mituanTour.noModes") {
+          const rawTokens = extractPlaceholders(rawText);
+          const brandedTokens = extractPlaceholders(text);
+          expect(brandedTokens.length, `${lang}:${keyPath} count`).toBe(
+            rawTokens.length,
+          );
+          expect([...brandedTokens].sort(), `${lang}:${keyPath} names`).toEqual(
+            [...rawTokens].sort(),
+          );
+        }
+      }
     }
   });
 });

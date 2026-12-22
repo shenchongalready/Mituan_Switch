@@ -30,10 +30,40 @@ export function brandLocale<T>(resource: T, language: string): T {
   const branded = JSON.parse(
     JSON.stringify(resource, (_, value) =>
       typeof value === "string"
-        ? value.replace(/CC Switch/g, "Mituan Switch")
+        ? value
+            .replace(/CC Switch/g, "Mituan Switch")
+            .replace(/\.cc-switch\b/g, DATA_DIR_NAME)
+            .replace(/\bcc-switch\.log\b/g, "mituan-switch.log")
+            .replace(/\bcc-switch\.exe\b/g, "mituan-switch.exe")
+            .replace(/\bmy-cc-switch-bucket\b/g, "my-mituan-switch-bucket")
+            .replace(/\bcc-switch-\{\{key\}\}/g, "mituan-switch-{{key}}")
         : value,
     ),
   );
+  if (branded?.pluginsPage) {
+    if (language === "zh") {
+      branded.pluginsPage.loading =
+        "正在读取 {{app}} 的插件，首次读取可能需要一两分钟…";
+    } else if (language === "zh-TW") {
+      branded.pluginsPage.loading =
+        "正在讀取 {{app}} 的外掛，首次讀取可能需要一兩分鐘…";
+    } else if (language === "en") {
+      branded.pluginsPage.loading =
+        "Reading {{app}} plugins (first load may take a minute or two)…";
+    }
+  }
+  if (branded?.backgroundTask?.updateCheckFailed) {
+    if (language === "zh") {
+      branded.backgroundTask.updateCheckFailed.description =
+        "检查更新没有成功：{{detail}}。不影响其他功能。";
+    } else if (language === "zh-TW") {
+      branded.backgroundTask.updateCheckFailed.description =
+        "檢查更新沒有成功：{{detail}}。不影響其他功能。";
+    } else if (language === "en") {
+      branded.backgroundTask.updateCheckFailed.description =
+        "Update check failed: {{detail}}. Other features are unaffected.";
+    }
+  }
   if (branded?.tutorial) {
     if (language === "zh") {
       branded.tutorial.modes.title = "连接模式";

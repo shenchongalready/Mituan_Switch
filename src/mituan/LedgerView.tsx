@@ -41,11 +41,14 @@ import type { Bill, Pool, Session } from "./types";
 interface LedgerViewProps {
   session?: Session;
   pools: Pool[];
+  hasCachedPools?: boolean;
   bills: Record<string, Bill>;
   billErrors: Record<string, FriendlyError>;
+  billLoading?: Record<string, boolean>;
   busy: boolean;
   error: FriendlyError | null;
   onReload: () => void;
+  onRetryPlan?: (planId: string) => void;
   modeSwitcher?: ReactNode;
 }
 
@@ -65,11 +68,14 @@ function formatShare(part: number, total: number): string {
 export function LedgerView({
   session,
   pools,
+  hasCachedPools = false,
   bills,
   billErrors,
+  billLoading,
   busy,
   error,
   onReload,
+  onRetryPlan,
   modeSwitcher,
 }: LedgerViewProps) {
   const [selectedKey, setSelectedKey] = useState<string>("");
@@ -91,12 +97,16 @@ export function LedgerView({
   const activePlanId = activePool?.plan_id ?? undefined;
   const activeBill = activePlanId ? bills[activePlanId] : undefined;
   const activeBillError = activePlanId ? billErrors[activePlanId] : undefined;
+  const activeBillLoading = activePlanId
+    ? (billLoading?.[activePlanId] ?? (!activeBill && !activeBillError && busy))
+    : false;
 
   const signed = session?.state === "signed_in";
   const isOffline = session?.state === "offline";
   const initialLoading =
-    busy && (!session || (signed && pools.length === 0 && !error));
-  const readError = error ?? activeBillError ?? null;
+    busy &&
+    (!session || (signed && !hasCachedPools && pools.length === 0 && !error));
+  const pageReadError = pools.length === 0 ? error : null;
 
   const headerActions = (
     <div className="flex items-center gap-2">
@@ -105,6 +115,7 @@ export function LedgerView({
         type="button"
         variant="neutral"
         size="compact"
+        data-ledger-refreshing={busy ? "true" : "false"}
         disabled={busy}
         onClick={onReload}
       >
@@ -132,13 +143,13 @@ export function LedgerView({
       );
     }
 
-    if (isOffline || readError) {
+    if (isOffline || pageReadError) {
       const failureTitle = isOffline
         ? "暂时无法连接米团账本"
-        : (readError?.title ?? "读取账本数据失败");
+        : (pageReadError?.title ?? "读取账本数据失败");
       const failureDetail = isOffline
         ? "当前网络无法连接米团服务。离线时不显示本地估算金额，请检查网络连接后重试。"
-        : `${readError?.detail ?? "请求账本数据时出现异常，请稍后重试。"}离线或读取失败时不显示本地推算金额。`;
+        : `${pageReadError?.detail ?? "请求账本数据时出现异常，请稍后重试。"}离线或读取失败时不显示本地推算金额。`;
 
       return (
         <SettingsBody className="max-w-[860px]">
@@ -235,27 +246,23 @@ export function LedgerView({
       );
     }
 
-    if (activePlanId && !activeBill && busy) {
-      return (
-        <SettingsBody className="max-w-[860px]">
-          <div role="status" className={usageTable.skeleton} />
-        </SettingsBody>
-      );
-    }
-
     const usedQuota = activeBill?.used_quota ?? activePool.used_quota ?? 0;
     const totalQuota = activeBill?.total_quota ?? activePool.total_quota ?? 0;
     const detailsUnavailable = Boolean(activeBill?.details_unavailable);
     const unattributedQuota = activeBill?.unattributed_quota ?? 0;
     const overAttributedQuota = activeBill?.over_attributed_quota ?? 0;
 
-    const modelRows = [...(activeBill?.models ?? [])].sort(
-      (a, b) => b.quota - a.quota || b.count - a.count,
+    // 仅展示实际有扣费或有调用的记录；按天用 !== 0 以保留负数冲正记录；顶部总额与占比仍按接口返回总数算
+    const modelRows = (activeBill?.models ?? [])
+      .filter((m) => m.quota !== 0 || m.count !== 0)
+      .sort((a, b) => b.quota - a.quota || b.count - a.count);
+    const dayRows = (activeBill?.days ?? [])
+      .filter((d) => d.quota !== 0)
+      .sort((a, b) => b.start - a.start);
+    const totalRequests = (activeBill?.models ?? []).reduce(
+      (sum, m) => sum + m.count,
+      0,
     );
-    const dayRows = [...(activeBill?.days ?? [])].sort(
-      (a, b) => b.start - a.start,
-    );
-    const totalRequests = modelRows.reduce((sum, m) => sum + m.count, 0);
 
     const currency =
       resolveCurrencyConfig(activeBill) ?? resolveCurrencyConfig(activePool);
@@ -269,12 +276,21 @@ export function LedgerView({
     const leftPctText = wholePercentFromPercent(poolQuota.leftPercent);
     const resetLabel = formatResetTime(activePool.reset_at);
 
+    const billPendingFirstLoad = Boolean(
+      activePlanId && !activeBill && !activeBillError && activeBillLoading,
+    );
+    const billFailedWithoutCache = Boolean(
+      activePlanId && !activeBill && activeBillError,
+    );
+
     const isCycleEmpty =
-      !activePlanId ||
-      (!detailsUnavailable &&
-        usedQuota === 0 &&
-        modelRows.length === 0 &&
-        dayRows.length === 0);
+      !billPendingFirstLoad &&
+      !billFailedWithoutCache &&
+      (!activePlanId ||
+        (!detailsUnavailable &&
+          usedQuota === 0 &&
+          modelRows.length === 0 &&
+          dayRows.length === 0));
 
     return (
       <SettingsBody className="max-w-[860px]">
@@ -353,12 +369,25 @@ export function LedgerView({
               <div className="px-4 py-3.5">
                 <div className="text-caption text-fg-2">计费请求次数</div>
                 <div className="mt-1 text-metric tabular-nums text-fg-1">
-                  {detailsUnavailable ? "—" : units(totalRequests)}
+                  {billPendingFirstLoad ||
+                  billFailedWithoutCache ||
+                  detailsUnavailable
+                    ? "—"
+                    : units(totalRequests)}
                 </div>
                 <div className="mt-0.5 text-caption tabular-nums text-fg-3">
-                  {detailsUnavailable
-                    ? "分项明细暂不可用"
-                    : `涉及 ${modelRows.length} 个模型 · ${dayRows.length} 个计费日`}
+                  {billPendingFirstLoad ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      正在加载明细…
+                    </span>
+                  ) : billFailedWithoutCache ? (
+                    "明细读取失败"
+                  ) : detailsUnavailable ? (
+                    "分项明细暂不可用"
+                  ) : (
+                    `涉及 ${modelRows.length} 个模型 · ${dayRows.length} 个计费日`
+                  )}
                 </div>
               </div>
             </div>
@@ -422,7 +451,60 @@ export function LedgerView({
           )}
         </SettingsBlock>
 
-        {isCycleEmpty ? (
+        {activeBill && (error || activeBillError) && (
+          <div role="alert">
+            <Notice
+              tone="warning"
+              title={
+                (activeBillError ?? error)?.title ??
+                "后台刷新未成功，当前显示上次记录"
+              }
+            >
+              {(activeBillError ?? error)?.detail}
+            </Notice>
+          </div>
+        )}
+
+        {billPendingFirstLoad ? (
+          <div
+            role="status"
+            aria-label="正在加载账本明细"
+            className={usageTable.skeleton}
+          />
+        ) : billFailedWithoutCache && activeBillError ? (
+          <div
+            role="alert"
+            className="flex flex-col items-center justify-center rounded-panel border border-border bg-surface px-6 py-12 text-center"
+          >
+            <span
+              aria-hidden="true"
+              className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-danger-soft text-danger-text"
+            >
+              <CircleAlert className="h-5 w-5" strokeWidth={1.5} />
+            </span>
+            <h3 className="m-0 text-section text-fg-1">
+              {activeBillError.title || "读取账本数据失败"}
+            </h3>
+            <p className="mt-1.5 max-w-md text-body text-fg-2">
+              {`${activeBillError.detail ?? "请求账本数据时出现异常，请稍后重试。"}离线或读取失败时不显示本地推算金额。`}
+            </p>
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              className="mt-4"
+              disabled={activeBillLoading}
+              onClick={() =>
+                activePlanId && onRetryPlan
+                  ? onRetryPlan(activePlanId)
+                  : onReload()
+              }
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              重新读取
+            </Button>
+          </div>
+        ) : isCycleEmpty ? (
           <div className="flex flex-col items-center justify-center rounded-panel border border-border bg-surface px-6 py-12 text-center">
             <span
               aria-hidden="true"

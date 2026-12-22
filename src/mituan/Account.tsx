@@ -23,13 +23,13 @@ import {
 import { LedgerView } from "./LedgerView";
 import { LoginCard } from "./LoginCard";
 import { LogoutDialog } from "./LogoutDialog";
-import type {
-  AutoSetupReport,
-  Bill,
-  LogoutResult,
-  Pool,
-  Session,
-} from "./types";
+import {
+  clearMituanLedgerCache,
+  ledgerKeys,
+  resolveLedgerAccountKey,
+  useLedgerQueries,
+} from "./useLedgerQueries";
+import type { AutoSetupReport, LogoutResult, Pool, Session } from "./types";
 
 export { AuthGate, gateReady, OfflineBanner };
 
@@ -63,12 +63,8 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
   };
 
   const [pools, setPools] = useState<Pool[]>([]);
-  const [bills, setBills] = useState<Record<string, Bill>>({});
-  const [billErrors, setBillErrors] = useState<Record<string, FriendlyError>>(
-    {},
-  );
   const [busy, setBusy] = useState(() =>
-    auth ? auth.session?.state === "signed_in" : true,
+    auth ? !billing && auth.session?.state === "signed_in" : true,
   );
   const [notice, setNotice] = useState("");
   const [error, setError] = useState<FriendlyError | null>(null);
@@ -90,6 +86,30 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
     }
   };
 
+  const restoreStandaloneSession = async (): Promise<Session | undefined> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await call<Session>("restore");
+      updateSession(next);
+      return next;
+    } catch (err) {
+      syncTerminalAuthError(err);
+      setError(formatMituanError(err, "restore"));
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ledger = useLedgerQueries({
+    enabled: billing,
+    session,
+    sessionLoading: billing && !auth && busy,
+    onTerminalAuthError: syncTerminalAuthError,
+    onForceRestoreSession: !auth ? restoreStandaloneSession : undefined,
+  });
+
   const refreshCards = async () => {
     await Promise.all([
       cache.invalidateQueries({ queryKey: ["settings"] }),
@@ -100,28 +120,15 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
     ]);
   };
 
-  const refresh = async () => {
+  const refresh = async (targetSession: Session | undefined = session) => {
     setPools([]);
-    setBills({});
-    setBillErrors({});
     const rows = await call<Pool[]>("pools");
     setPools(rows);
-    if (billing) {
-      for (const pool of rows) {
-        if (pool.plan_id) {
-          const plan = pool.plan_id;
-          try {
-            const bill = await call<Bill>("usage", { plan });
-            setBills((prev) => ({ ...prev, [plan]: bill }));
-          } catch (err) {
-            syncTerminalAuthError(err);
-            setBillErrors((prev) => ({
-              ...prev,
-              [plan]: formatMituanError(err, "usage"),
-            }));
-          }
-        }
-      }
+    if (targetSession?.state === "signed_in") {
+      cache.setQueryData(
+        ledgerKeys.pools(resolveLedgerAccountKey(targetSession)),
+        rows,
+      );
     }
   };
 
@@ -159,34 +166,47 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
         });
         await refreshCards();
       }
-      await refresh();
+      if (!billing) {
+        await refresh(next);
+      }
     }
   };
 
   const reload = () =>
-    runTask(billing ? "usage" : "restore", () => applySessionAction("restore"));
+    billing
+      ? ledger.reload()
+      : runTask("restore", () => applySessionAction("restore"));
 
   useEffect(() => {
     if (billing || auth?.session?.state !== "signed_in") return;
     let active = true;
+    const accountKey = resolveLedgerAccountKey(auth.session);
     const off = listen<Pool[]>("mituan-pools-updated", ({ payload }) => {
-      if (active) setPools(payload);
+      if (!active) return;
+      setPools(payload);
+      cache.setQueryData(ledgerKeys.pools(accountKey), payload);
     });
     return () => {
       active = false;
       void off.then((stop) => stop()).catch(() => {});
     };
-  }, [billing, auth?.session?.state]);
+  }, [billing, auth?.session, cache]);
 
   const prevAuthStateRef = useRef(auth?.session?.state);
 
   useEffect(() => {
+    if (billing) {
+      if (!auth) {
+        void restoreStandaloneSession();
+      }
+      return;
+    }
     if (!auth) {
       void reload();
       return;
     }
     if (auth.session?.state === "signed_in") {
-      void runTask(billing ? "usage" : "pools", () => refresh());
+      void runTask("pools", () => refresh(auth.session));
     } else {
       setBusy(false);
     }
@@ -194,15 +214,15 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
   }, []);
 
   useEffect(() => {
-    if (!auth) return;
+    if (!auth || billing) return;
     const prev = prevAuthStateRef.current;
     const curr = auth.session?.state;
     prevAuthStateRef.current = curr;
     if (prev !== "signed_in" && curr === "signed_in") {
-      void runTask(billing ? "usage" : "pools", () => refresh());
+      void runTask("pools", () => refresh(auth.session));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [auth?.session?.state]);
+  }, [auth?.session?.state, billing]);
 
   const handleLogin = (username: string, password: string) => {
     void runTask("login", () =>
@@ -263,12 +283,11 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
 
   const finishSignOut = (nextNotice: string) => {
     setPools([]);
-    setBills({});
-    setBillErrors({});
     setAutoSetupState(null);
     setLocalSession({ state: "signed_out" });
     setConfirmOpen(false);
     setDisableTokens(true);
+    clearMituanLedgerCache(cache);
     cache.clear();
     if (auth) {
       auth.notifySignedOut(nextNotice);
@@ -328,12 +347,15 @@ export function Account({ billing = false, modeSwitcher }: AccountProps) {
     return (
       <LedgerView
         session={session}
-        pools={pools}
-        bills={bills}
-        billErrors={billErrors}
-        busy={busy}
-        error={error}
+        pools={ledger.pools}
+        hasCachedPools={ledger.hasCachedPools}
+        bills={ledger.bills}
+        billErrors={ledger.billErrors}
+        billLoading={ledger.billLoading}
+        busy={ledger.busy}
+        error={error ?? ledger.poolsError}
         onReload={() => void reload()}
+        onRetryPlan={(planId) => void ledger.retryPlan(planId)}
         modeSwitcher={modeSwitcher}
       />
     );
