@@ -114,14 +114,28 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
       ["en", enLocale],
     ] as const;
 
-    // 第三方商户优惠码（如填写 "cc-switch" 优惠码）不属于客户端自身标识，保持原样以免失效
+    // 豁免非米团本机目录/日志/程序文件名的上游字样：
+    // - hermes.form.providerKeyBuiltin*：描述写入 Hermes 配置的供应商标识示例，后端未改名，文案不得自行替换
+    // - providerForm.partnerPromotion.*：第三方商户充值优惠码（"cc-switch"），改动会导致优惠码失效
+    // - settings.s3Sync.bucketPlaceholder：外部云端存储桶名称示例，非米团本机目录、日志或程序文件名
     const allowedCcSwitchKeys = new Set([
+      "hermes.form.providerKeyBuiltin",
+      "hermes.form.providerKeyBuiltinLocked",
       "providerForm.partnerPromotion.packycode",
       "providerForm.partnerPromotion.openmodel",
+      "settings.s3Sync.bucketPlaceholder",
     ]);
 
     for (const [lang, rawLocale] of locales) {
       const branded = brandLocale(rawLocale, lang) as Record<string, any>;
+
+      // Hermes 供应商标识示例保持上游原样，不被前端替换
+      expect(branded.hermes.form.providerKeyBuiltin).toContain(
+        "cc-switch-{{key}}",
+      );
+      expect(branded.hermes.form.providerKeyBuiltinLocked).toContain(
+        "cc-switch-{{key}}",
+      );
 
       // 1) 插件页首次读取耗时提示
       expect(branded.pluginsPage.loading).toContain("{{app}}");

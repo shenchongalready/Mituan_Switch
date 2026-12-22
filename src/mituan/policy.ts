@@ -35,8 +35,6 @@ export function brandLocale<T>(resource: T, language: string): T {
             .replace(/\.cc-switch\b/g, DATA_DIR_NAME)
             .replace(/\bcc-switch\.log\b/g, "mituan-switch.log")
             .replace(/\bcc-switch\.exe\b/g, "mituan-switch.exe")
-            .replace(/\bmy-cc-switch-bucket\b/g, "my-mituan-switch-bucket")
-            .replace(/\bcc-switch-\{\{key\}\}/g, "mituan-switch-{{key}}")
         : value,
     ),
   );

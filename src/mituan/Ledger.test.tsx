@@ -446,6 +446,8 @@ it("filters zero-charge and future days/models while preserving negative reversa
   expect(dayBodyRows[0]).toHaveTextContent("$0.6000");
   expect(dayBodyRows[0]).toHaveTextContent("60.0%"); // 300k / 500k（按接口总额算）
   expect(dayBodyRows[1]).toHaveTextContent("-$0.1000"); // 负数冲正保留
+  expect(dayBodyRows[1]).toHaveTextContent("—"); // 冲正行占总额比例显示「—」，不显示 0.0%
+  expect(dayBodyRows[1]).not.toHaveTextContent("0.0%");
   expect(dayBodyRows[2]).toHaveTextContent("$0.5000");
   expect(dayBodyRows[2]).toHaveTextContent("50.0%"); // 250k / 500k
 

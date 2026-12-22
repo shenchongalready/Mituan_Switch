@@ -53,12 +53,10 @@ interface LedgerViewProps {
 }
 
 function formatShare(part: number, total: number): string {
-  if (
-    !Number.isFinite(part) ||
-    !Number.isFinite(total) ||
-    total <= 0 ||
-    part <= 0
-  ) {
+  if (!Number.isFinite(part) || part < 0) {
+    return "—";
+  }
+  if (!Number.isFinite(total) || total <= 0 || part === 0) {
     return "0.0%";
   }
   const pct = Math.min(100, (part / total) * 100);
