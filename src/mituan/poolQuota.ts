@@ -186,6 +186,7 @@ export function poolQuotaLine(
     };
   }
 
+  // Use the panel's remaining_quota for both display modes, as the account page does.
   const remaining = Math.max(0, data.remaining!);
   const leftPercent =
     remaining <= 0 ? 0 : Math.max(0, Math.min(100, (remaining / total) * 100));
