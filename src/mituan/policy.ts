@@ -1,6 +1,7 @@
 import { mituanTour } from "./onboarding";
 
 // MITUAN: product entry points, kept separate from upstream capabilities.
+export const DATA_DIR_NAME = ".mituan-switch";
 export const displayTools = [
   "claude",
   "claude-desktop",
