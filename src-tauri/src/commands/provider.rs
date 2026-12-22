@@ -41,7 +41,7 @@ pub async fn get_providers<R: tauri::Runtime>(
         official_account_cards::retain_local_accounts(&mut providers, &app_type, |id| {
             local.contains(id)
         });
-        crate::mituan::imports::present(&app_type, &mut providers); // MITUAN
+        crate::mituan::imports::present(&state.db, &app_type, &mut providers); // MITUAN
         Ok::<_, AppError>(providers)
     })
     .await

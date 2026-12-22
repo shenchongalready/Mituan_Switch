@@ -191,13 +191,13 @@ fn gateway(app: &AppType, p: &Provider) -> bool {
 }
 
 // DTO only: this property is discarded on input. All switching and logout paths use the full DB.
-pub fn present(app: &AppType, rows: &mut IndexMap<String, Provider>) {
+pub fn present(db: &Database, app: &AppType, rows: &mut IndexMap<String, Provider>) {
     let Some(p) = rows.get(ID) else { return };
     if gateway(app, p) {
         if gate::locked() {
             return;
         }
-        legacy_view(app, rows, coexist::live().as_ref());
+        legacy_view(db, app, rows, coexist::live().as_ref());
     } else if matches!(app, AppType::Codex | AppType::Claude)
         && p.has_official_category()
         && official(app, p)
@@ -216,11 +216,18 @@ pub fn is_legacy(row: &Provider) -> bool {
         == Some("legacy_mituan")
 }
 
-fn legacy_view(a: &AppType, rows: &mut IndexMap<String, Provider>, live: Option<&LiveState>) {
+fn legacy_view(
+    db: &Database,
+    a: &AppType,
+    rows: &mut IndexMap<String, Provider>,
+    live: Option<&LiveState>,
+) {
     let Some(p) = rows.get(ID) else { return };
     let safe = live.is_some_and(|l| {
         !associated(l, a, ID)
             && !p.in_failover_queue
+            && current::provider_for(db, a, Purpose::Direct)
+                .is_ok_and(|direct| direct.as_deref() != Some(ID))
             && rows.values().any(|other| {
                 reserved(&other.id)
                     && (!matches!(a, AppType::GrokBuild | AppType::Codex)
@@ -262,7 +269,7 @@ mod tests {
             db.save_provider(&app, &p).unwrap();
             db.init_default_official_providers().unwrap();
             let mut rows = db.get_all_providers(&app).unwrap();
-            present(&app, &mut rows);
+            present(&db, &app, &mut rows);
             assert_eq!(rows.len(), if custom { 2 } else { 1 });
             assert_eq!(rows[ID].settings_config, cfg);
             if !custom {
@@ -321,7 +328,54 @@ mod tests {
         }
     }
     #[test]
+    #[serial_test::serial]
+    fn legacy_direct_selection_stays_visible_until_switched_to_managed() {
+        let _home = crate::test_support::TestHome::new();
+        let db = Database::memory().unwrap();
+        let state = LiveState::default();
+        for a in [
+            AppType::Codex,
+            AppType::Claude,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::Agy,
+        ] {
+            let managed = make_card(
+                &a,
+                4,
+                &super::super::tests::pool(true),
+                &Secret::new("fake"),
+            )
+            .unwrap();
+            let old =
+                Provider::with_id(ID.into(), ID.into(), managed.settings_config.clone(), None);
+            assert!(gateway(&a, &old));
+            db.save_provider(&a, &old).unwrap();
+            db.save_provider(&a, &managed).unwrap();
+            db.set_current_provider(&a, ID).unwrap();
+            let view = || {
+                let mut rows = db.get_all_providers(&a).unwrap();
+                legacy_view(&db, &a, &mut rows, Some(&state));
+                rows
+            };
+            // A fresh device falls back to the database. Its local selection then wins.
+            let rows = view();
+            assert_eq!(rows.len(), 2);
+            assert!(is_legacy(&rows[ID]));
+            assert_eq!(rows.last().unwrap().0, ID);
+            crate::settings::set_current_provider(&a, Some(&managed.id)).unwrap();
+            assert!(!view().contains_key(ID));
+            assert!(db.provider_exists(ID, &a).unwrap());
+            crate::settings::set_current_provider(&a, Some(ID)).unwrap();
+            assert!(is_legacy(&view()[ID]));
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn legacy_view_keeps_dependencies_and_never_edits_import() {
+        let _home = crate::test_support::TestHome::new();
+        let db = Database::memory().unwrap();
         for a in [
             AppType::Codex,
             AppType::Claude,
@@ -343,11 +397,11 @@ mod tests {
             assert!(gateway(&a, &old), "{a}");
             let mut rows = IndexMap::from([(ID.to_string(), old.clone())]);
             let mut state = LiveState::default();
-            legacy_view(&a, &mut rows, Some(&state));
+            legacy_view(&db, &a, &mut rows, Some(&state));
             assert_eq!(json!(&rows[ID])["meta"]["mituanOrigin"], "legacy_mituan");
             rows.insert(managed.id.clone(), managed);
             state.apps.entry(a.as_str().into()).or_default().proxy_route = Some(ID.into());
-            legacy_view(&a, &mut rows, Some(&state));
+            legacy_view(&db, &a, &mut rows, Some(&state));
             assert!(rows.contains_key(ID));
             state.apps.get_mut(a.as_str()).unwrap().proxy_route = None;
             state
@@ -357,10 +411,10 @@ mod tests {
                 .stack
                 .members
                 .push(ID.into());
-            legacy_view(&a, &mut rows, Some(&state));
+            legacy_view(&db, &a, &mut rows, Some(&state));
             assert!(rows.contains_key(ID));
             state.apps.clear();
-            legacy_view(&a, &mut rows, Some(&state));
+            legacy_view(&db, &a, &mut rows, Some(&state));
             assert!(!rows.contains_key(ID));
             assert_eq!(old.name, ID);
             assert!(old.meta.is_none());
