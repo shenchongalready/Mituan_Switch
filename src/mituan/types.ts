@@ -1,5 +1,12 @@
 import type { MituanToolId } from "./policy";
 
+// View-only marker provided by the backend for imported defaults.
+declare module "@/types" {
+  interface ProviderMeta {
+    mituanOrigin?: "official_original" | "legacy_mituan";
+  }
+}
+
 /** Public /api/status values. null when unavailable, optional for older hosts. */
 export interface QuotaDisplay {
   quota_per_unit?: number | null;
