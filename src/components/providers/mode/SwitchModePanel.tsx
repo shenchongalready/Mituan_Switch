@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { cardDisplayName } from "@/mituan/policy"; // MITUAN
 import { badgeVariants } from "@/components/ui/badge";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
@@ -194,7 +195,7 @@ export function SwitchModePanel({
 
   const providerList = useMemo(() => Object.values(providers), [providers]);
   const nameOf = (id: string | null) =>
-    (id && providers[id]?.name) || t("mode.noProvider");
+    (id && providers[id] && cardDisplayName(providers[id])) || t("mode.noProvider"); // MITUAN
 
   const stackMembers = useMemo(() => {
     const members = new Map<string, number>();
