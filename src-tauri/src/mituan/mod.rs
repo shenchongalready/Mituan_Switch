@@ -1,5 +1,6 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
 mod additive;
+pub(crate) mod coexist;
 mod error;
 mod extended;
 mod first_login;
@@ -127,6 +128,8 @@ pub fn secure(state: &AppState) -> Result<()> {
     if yes != 1 {
         return Err("未能开启安全删除".into());
     }
+    drop(db);
+    coexist::port(&state.db);
     Ok(())
 }
 pub fn before_switch(s: &AppState, app: &AppType, id: &str) -> std::result::Result<(), AppError> {

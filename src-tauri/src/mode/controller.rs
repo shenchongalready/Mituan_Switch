@@ -1133,6 +1133,7 @@ async fn stop_server_if_unused(state: &AppState) {
             log::warn!("停止代理服务失败: {error}");
         }
     }
+    if !state.proxy_service.is_running().await { crate::mituan::coexist::port(&state.db); } // MITUAN
 }
 
 /// 「关闭本地路由」：全部退回直连，再停掉代理服务。
@@ -1156,6 +1157,7 @@ pub async fn exit_all(state: &AppState) -> Result<(), String> {
         log::warn!("重置健康状态失败: {error}");
     }
     if errors.is_empty() {
+        if !state.proxy_service.is_running().await { crate::mituan::coexist::port(&state.db); } // MITUAN
         Ok(())
     } else {
         Err(errors.join("；"))

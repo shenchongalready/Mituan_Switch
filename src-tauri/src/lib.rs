@@ -640,8 +640,8 @@ pub fn run() {
                         .targets([
                             Target::new(TargetKind::Stdout),
                             Target::new(TargetKind::Folder {
+                                file_name: Some(mituan::coexist::log_name(&log_dir)), // MITUAN
                                 path: log_dir,
-                                file_name: Some("cc-switch".into()),
                             }),
                         ])
                         // KeepSome(4) 保留 4 个轮转归档，加上当前文件最多约 100 MiB。
