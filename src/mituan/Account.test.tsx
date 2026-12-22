@@ -1152,7 +1152,7 @@ it("matches panel currency conversion across USD, CNY, TOKENS, CUSTOM and empty 
   mount(<Account billing />);
   expect((await screen.findAllByText("$743")).length).toBeGreaterThan(0);
   expect(screen.getAllByText("$257").length).toBeGreaterThan(0);
-  expect(screen.getByText("$192.8000")).toBeTruthy();
+  expect(await screen.findByText("$192.8000")).toBeTruthy();
   expect(screen.getByText("$64.1000")).toBeTruthy();
   expect(screen.getByText("$256.9000")).toBeTruthy();
 });
