@@ -103,7 +103,7 @@ fn cards_have_expected_shape() {
 fn isolated_logout() {
     // Use a fresh process for each case so the upstream global settings cache cannot leak.
     let Some(case) = std::env::var_os("MITUAN_LOGOUT_CASE") else {
-        for v in ["direct", "route", "stack", "fresh", "conflict"] {
+        for v in ["direct", "route", "stack", "fresh", "conflict", "legacy"] {
             let tmp = tempfile::tempdir().unwrap();
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["mituan::tests::isolated_logout", "--exact", "--nocapture"])
@@ -155,18 +155,29 @@ fn isolated_logout() {
     for app in TOOLS.iter().filter(|app| !CARD_TOOLS.contains(app)) {
         s.db.save_provider(app, &unmanaged).unwrap();
     }
+    let prior = if case == "legacy" { "default" } else { "prior" };
+    let mut legacy_configs = std::collections::HashMap::new();
     for app in STANDARD {
         if case != "fresh" && app != AppType::OpenCode {
             let orig = make_card(&app, 99, &pool(true), &Secret::new("sk-original")).unwrap();
             let mut orig = Provider::with_id(
-                "prior".into(),
+                prior.into(),
                 "My original".into(),
                 orig.settings_config,
                 None,
             );
             orig.notes = Some("keep".into());
             ProviderService::add_without_switching(&s, app.clone(), orig).unwrap();
-            ProviderService::switch(&s, app.clone(), "prior").unwrap();
+            ProviderService::switch(&s, app.clone(), prior).unwrap();
+            if case == "legacy" {
+                legacy_configs.insert(
+                    app.as_str().to_owned(),
+                    s.db.get_provider_by_id(prior, &app)
+                        .unwrap()
+                        .unwrap()
+                        .settings_config,
+                );
+            }
         }
         let first = make_card(&app, 4, &pool(true), &key).unwrap();
         let second = make_card(&app, 4, &pool(false), &key).unwrap();
@@ -236,8 +247,17 @@ fn isolated_logout() {
                 current::provider_for(&s.db, &a, Purpose::Direct)
                     .unwrap()
                     .as_deref(),
-                Some("prior")
-            )
+                Some(prior)
+            );
+            if case == "legacy" {
+                assert_eq!(
+                    s.db.get_provider_by_id(prior, &a)
+                        .unwrap()
+                        .unwrap()
+                        .settings_config,
+                    legacy_configs[a.as_str()]
+                );
+            }
         }
     }
     assert!(s.db.provider_exists(&other_id, &AppType::Claude).unwrap());

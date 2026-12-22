@@ -46,14 +46,28 @@ fn migrate(db: &Database, live: &LiveState) -> rusqlite::Result<()> {
     {
         return Ok(());
     }
+    // See controller::startup_app: legacy enabled flags apply only before a local mode exists.
+    if super::TOOLS.iter().any(|app| {
+        app.spec().route_mode
+            && live
+                .apps
+                .get(app.as_str())
+                .and_then(|s| s.mode.as_ref())
+                .is_none()
+            && db.get_proxy_flags_sync(app).0
+    }) {
+        return Ok(());
+    }
     let Ok(mut conn) = db.conn.lock() else {
         return Ok(());
     };
     let tx = conn.transaction()?;
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='mituan.port.v1')
-                       OR EXISTS(SELECT 1 FROM proxy_live_backup)
-                       OR EXISTS(SELECT 1 FROM proxy_config WHERE enabled != 0 OR proxy_enabled != 0)",
-                      [], |r| r.get::<_,bool>(0))? {
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key='mituan.port.v1')
+                       OR EXISTS(SELECT 1 FROM proxy_live_backup)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
         return Ok(());
     }
     tx.execute(
@@ -112,6 +126,11 @@ mod tests {
         migrate(&db, &live).unwrap();
         assert_eq!(ports(15721), 0);
         live.apps.clear();
+        db.set_proxy_flags_sync(&crate::AppType::Claude, true, false)
+            .unwrap();
+        migrate(&db, &live).unwrap();
+        assert_eq!(ports(15721), 0);
+        live.apps.entry("claude".into()).or_default().mode = Some(crate::mode::state::Mode::Direct);
         migrate(&db, &live).unwrap();
         assert_eq!(ports(PORT), 0);
         db.conn

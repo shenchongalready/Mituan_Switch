@@ -18,6 +18,7 @@ fn official(app: &AppType, p: &Provider) -> bool {
             let text = config["config"].as_str().unwrap_or_default();
             // A retained ChatGPT login next to a custom endpoint is not proof of an official card.
             p.has_official_category()
+                && crate::codex_config::extract_codex_base_url(text).is_none()
                 && text.parse::<toml::Table>().is_ok_and(|doc| {
                     doc.get("model_provider")
                         .is_none_or(|v| v.as_str() == Some("openai"))
@@ -33,6 +34,8 @@ fn official(app: &AppType, p: &Provider) -> bool {
                     "ANTHROPIC_BASE_URL",
                     "ANTHROPIC_API_KEY",
                     "ANTHROPIC_AUTH_TOKEN",
+                    "OPENROUTER_API_KEY",
+                    "GOOGLE_API_KEY",
                     "CLAUDE_CODE_USE_BEDROCK",
                     "CLAUDE_CODE_USE_VERTEX",
                     "CLAUDE_CODE_USE_FOUNDRY",
@@ -161,7 +164,27 @@ fn gateway(app: &AppType, p: &Provider) -> bool {
     if p.id != ID || app.spec().additive || *app == AppType::ClaudeDesktop {
         return false;
     }
-    let (base, _) = p.resolve_usage_credentials(app);
+    let cfg = &p.settings_config;
+    let base = match app {
+        AppType::Codex => cfg["config"].as_str().and_then(|text| {
+            crate::codex_config::extract_codex_base_url(text).or_else(|| {
+                text.parse::<toml::Table>()
+                    .ok()?
+                    .get("openai_base_url")?
+                    .as_str()
+                    .map(str::to_owned)
+            })
+        }),
+        AppType::Claude => cfg["env"]["ANTHROPIC_BASE_URL"].as_str().map(str::to_owned),
+        AppType::Gemini | AppType::Agy => cfg["env"]["GOOGLE_GEMINI_BASE_URL"]
+            .as_str()
+            .map(str::to_owned),
+        AppType::GrokBuild => cfg["config"]
+            .as_str()
+            .and_then(crate::grok_config::extract_base_url),
+        _ => None,
+    };
+    let Some(base) = base else { return false };
     url::Url::parse(base.trim()).is_ok_and(|u| {
         u.origin().ascii_serialization() == API && u.username().is_empty() && u.password().is_none()
     })
@@ -186,6 +209,13 @@ pub fn present(app: &AppType, rows: &mut IndexMap<String, Provider>) {
     }
 }
 
+pub fn is_legacy(row: &Provider) -> bool {
+    row.meta
+        .as_ref()
+        .and_then(|meta| meta.mituan_origin.as_deref())
+        == Some("legacy_mituan")
+}
+
 fn legacy_view(a: &AppType, rows: &mut IndexMap<String, Provider>, live: Option<&LiveState>) {
     let Some(p) = rows.get(ID) else { return };
     let safe = live.is_some_and(|l| {
@@ -203,9 +233,10 @@ fn legacy_view(a: &AppType, rows: &mut IndexMap<String, Provider>, live: Option<
     if safe {
         rows.shift_remove(ID);
     } else {
-        let old = &mut rows[ID];
+        // Reorder this response only. A later edit must not persist a synthetic sort index.
+        let mut old = rows.shift_remove(ID).expect("import was present");
         old.meta.get_or_insert_with(Default::default).mituan_origin = Some("legacy_mituan".into());
-        old.sort_index = Some(i32::MAX as usize);
+        rows.insert(ID.into(), old);
     }
 }
 

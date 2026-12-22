@@ -1782,6 +1782,7 @@ fn sort_providers(providers: &indexmap::IndexMap<String, Provider>) -> Vec<(&Str
 
         a.name.cmp(&b.name)
     });
+    sorted.sort_by_key(|(_, row)| crate::mituan::imports::is_legacy(row)); // MITUAN
     sorted
 }
 
@@ -1987,7 +1988,7 @@ fn provider_entry(
 ) -> ProviderEntry {
     ProviderEntry {
         id: provider.id.clone(),
-        name: provider.name.clone(),
+        name: if crate::mituan::imports::is_legacy(provider) { "旧的米团配置".into() } else { provider.name.clone() }, // MITUAN
         hint: provider_hint(app, provider, accounts),
         needs_routing: provider_needs_routing(app, provider),
         official: is_official_account(app, provider),

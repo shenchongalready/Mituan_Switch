@@ -508,6 +508,7 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
   const {
     data: quota,
     isFetching: loading,
+    isError, // MITUAN
     refetch,
     manualIdle,
   } = useSubscriptionQuota(
@@ -517,7 +518,7 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
     autoQueryInterval,
   );
 
-  if (!isCurrent || (quiet && !quota?.success)) return null; // MITUAN
+  if (!isCurrent || (quiet && (isError || !quota?.success))) return null; // MITUAN
 
   return (
     <SubscriptionQuotaView

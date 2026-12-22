@@ -120,7 +120,13 @@ impl Drop for Reset {
     }
 }
 
-pub fn secure(state: &AppState) -> Result<()> {
+pub fn initialize(state: &AppState) -> Result<()> {
+    secure(state)?;
+    coexist::port(&state.db);
+    Ok(())
+}
+
+fn secure(state: &AppState) -> Result<()> {
     let db = state.db.conn.lock().map_err(|_| "数据库正忙")?;
     db.execute_batch("PRAGMA secure_delete=ON").map_err(err)?;
     let yes: i64 = db
@@ -129,8 +135,6 @@ pub fn secure(state: &AppState) -> Result<()> {
     if yes != 1 {
         return Err("未能开启安全删除".into());
     }
-    drop(db);
-    coexist::port(&state.db);
     Ok(())
 }
 pub fn before_switch(s: &AppState, app: &AppType, id: &str) -> std::result::Result<(), AppError> {
