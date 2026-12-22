@@ -645,3 +645,27 @@ async fn radar_body_limits_and_json_are_enforced_on_loopback() {
         }
     }
 }
+
+#[tokio::test]
+async fn concurrent_refresh_reuses_rotation_and_late_read_cannot_revert_it() {
+    let mut fresh = session();
+    fresh["access_token"] = json!("new_access");
+    let c = client(&[
+        ("/api/status", status()),
+        (LOGIN, session()),
+        ("/api/user/auth/refresh", fresh),
+    ]);
+    let _auth = login(&c).await;
+    let old = c.desktop_session().unwrap();
+    let (mut a, mut b) = (old.clone(), old.clone());
+    let (one, two) = tokio::join!(c.refresh_session(&mut a), c.refresh_session(&mut b));
+    one.unwrap();
+    two.unwrap();
+    assert!(a == b && a != old);
+    c.persist_session_result(c.store.as_ref(), &a, Ok(()))
+        .unwrap();
+    c.persist_session_result(c.store.as_ref(), &old, Ok(()))
+        .unwrap();
+    assert!(c.desktop_session().unwrap() == a);
+    assert!(c.replies.lock().unwrap().is_empty());
+}

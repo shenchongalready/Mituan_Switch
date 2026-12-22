@@ -85,9 +85,28 @@ fn restore_slot(a: &AppType) -> String {
 #[derive(Default)]
 pub struct Account(
     tokio::sync::Mutex<DesktopAuth>,
-    mituan_account::DisplayCache,
+    std::sync::OnceLock<Client>,
     Mutex<quota::Cache>,
+    tokio::sync::Mutex<()>,  // single flight for the pool snapshot only
+    tokio::sync::RwLock<()>, // don't change owners during a request
 );
+
+tokio::task_local! { static WAIT_MS: u128; }
+
+impl Account {
+    fn client(&self) -> &Client {
+        self.1.get_or_init(|| Client::new(PANEL, format!("{API}/v1")).with_trace(
+            |stage, result, status, ms| {
+                let wait = WAIT_MS.try_with(|v| *v).unwrap_or(0);
+                log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms} lock_wait_ms={wait}");
+            },
+        ))
+    }
+    async fn read(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.4.read().await
+    }
+}
+
 // Upstream provider writes are synchronous. A separate gate covers observation of logout.
 static CLOSING: Mutex<bool> = Mutex::new(false);
 struct Reset;
@@ -576,29 +595,59 @@ pub async fn mituan_account(
     action: String,
     args: Option<Value>,
 ) -> AccountResult<Value> {
+    let started = std::time::Instant::now();
+    let args = account_args(&action, args)?;
+    let client = account.client();
+    if matches!(action.as_str(), "radar" | "usage" | "pools") {
+        let _session = account.read().await;
+        if !gate::account_allowed(&action) {
+            return Err(AccountError::Unauthorized);
+        }
+        let result = WAIT_MS
+            .scope(started.elapsed().as_millis(), async {
+                match action.as_str() {
+                    "pools" => quota::snapshot(&app, &state, &account, client)
+                        .await
+                        .map(|(_, pools)| pools),
+                    "radar" => {
+                        let request = mituan_account::RadarRequest::parse(&args)
+                            .ok_or(AccountError::InvalidRequest)?;
+                        Ok(client.radar(request).await?)
+                    }
+                    _ => Ok(json!(
+                        client
+                            .display_usage(
+                                args["plan"].as_str().ok_or(AccountError::InvalidRequest)?
+                            )
+                            .await?
+                    )),
+                }
+            })
+            .await;
+        gate::sync(&app, &action, &result);
+        return result;
+    }
     let mut auth = account.0.lock().await;
+    let _session = if matches!(action.as_str(), "restore" | "login" | "verify" | "logout") {
+        Some(account.4.write().await)
+    } else {
+        None
+    };
     if !gate::account_allowed(&action) {
         return Err(AccountError::Unauthorized);
     }
-    let args = account_args(&action, args)?;
-    let client = Client::new(PANEL, format!("{API}/v1"))
-        .with_display_cache(account.1.clone())
-        .with_trace(|stage, result, status, ms| {
-            log::info!("[MITUAN] http stage={stage} result={result} status={status} ms={ms}");
-        });
-    let result = if action == "pools" {
-        quota::snapshot(&app, &state, &account, &client)
-            .await
-            .map(|(_, pools)| pools)
-    } else {
-        if matches!(
-            action.as_str(),
-            "login" | "verify" | "logout" | "restore" | "sync_cards" | "apply_defaults"
-        ) {
-            quota::clear(&account);
-        }
-        run_account(&state, &mut auth, &client, &action, args).await
-    };
+    if matches!(
+        action.as_str(),
+        "login" | "verify" | "logout" | "restore" | "sync_cards" | "apply_defaults"
+    ) {
+        quota::clear(&account);
+    }
+    let result = WAIT_MS
+        .scope(
+            started.elapsed().as_millis(),
+            run_account(&state, &mut auth, client, &action, args),
+        )
+        .await;
     if matches!(
         action.as_str(),
         "sync_cards" | "detect_apps" | "apply_defaults"
@@ -672,12 +721,6 @@ async fn run_account(
                 .attach(&mut view);
             Ok(view)
         }
-        "radar" => {
-            let request =
-                mituan_account::RadarRequest::parse(&args).ok_or(AccountError::InvalidRequest)?;
-            Ok(client.radar(request).await?)
-        }
-        "usage" => Ok(json!(client.display_usage(field("plan")?).await?)),
         "logout" => {
             let owner = client.owner()?;
             if let Some(id) = owner {

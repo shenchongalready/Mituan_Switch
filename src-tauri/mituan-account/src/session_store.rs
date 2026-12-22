@@ -109,6 +109,7 @@ impl Client {
         session: &Session,
         result: Result<T>,
     ) -> Result<T> {
+        let _persist = self.persist.lock().map_err(|_| store_error())?;
         let current = self.load_session(store)?;
         if !current.as_ref().is_some_and(|s| {
             s.user_id == session.user_id && s.sid == session.sid && s.origin == session.origin
@@ -133,6 +134,19 @@ impl Client {
                 .delete(&credentials::account_entry(&account, Kind::Session))
                 .map_err(|_| store_error())?;
         } else if current.as_ref() != Some(session) {
+            // A slower GET must never restore the cookie preceding a parallel refresh.
+            let Ok(latest) = self.refreshed.try_lock() else {
+                // The newer refresh owns persistence, even if its HTTP call is still in flight.
+                return result;
+            };
+            if latest.as_ref().is_some_and(|new| {
+                new.sid == session.sid
+                    && new.user_id == session.user_id
+                    && (new.access_token != session.access_token
+                        || new.refresh_cookie != session.refresh_cookie)
+            }) {
+                return result;
+            }
             self.save_session(store, session)?;
         }
         result

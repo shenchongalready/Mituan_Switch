@@ -1,5 +1,5 @@
 //! One authenticated managed-subscriptions snapshot for the account, cards and tray.
-//! The account command mutex serializes fetches with each other and with logout.
+//! Pool reads coalesce independently of radar and ledger queries.
 use super::*;
 use crate::provider::{UsageData, UsageResult};
 use std::time::{Duration, Instant};
@@ -138,14 +138,18 @@ pub(super) async fn snapshot(
     account: &Account,
     client: &Client,
 ) -> Rows {
+    let start = Instant::now();
+    let _flight = account.3.lock().await;
+    let waited = WAIT_MS.try_with(|v| *v).unwrap_or(0) + start.elapsed().as_millis();
     if let Some(rows) = account.2.lock().unwrap_or_else(|e| e.into_inner()).get() {
         return rows;
     }
-    let rows: Rows = async {
-        let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
-        Ok((owner, json!(client.display_pools().await?)))
-    }
-    .await;
+    let rows: Rows = WAIT_MS
+        .scope(waited, async {
+            let owner = client.owner()?.ok_or(AccountError::Unauthorized)?;
+            Ok((owner, json!(client.display_pools().await?)))
+        })
+        .await;
     account.2.lock().unwrap_or_else(|e| e.into_inner()).0 = Some((Instant::now(), rows.clone()));
     for (name, id) in card_ids(state).unwrap_or_default() {
         let Ok(tool) = name.parse::<AppType>() else {
@@ -176,7 +180,8 @@ pub(crate) async fn query(
     id: &str,
 ) -> UsageResult {
     let account = app.state::<Account>();
-    let _guard = account.0.lock().await;
+    let start = Instant::now();
+    let _session = account.read().await;
     if !reserved(id) || !supported(tool) {
         return unavailable("号池未授权");
     }
@@ -187,8 +192,12 @@ pub(crate) async fn query(
             "离线，无法查询额度"
         });
     }
-    let client = Client::new(PANEL, format!("{API}/v1")).with_display_cache(account.1.clone());
-    let rows = snapshot(app, state, &account, &client).await;
+    let rows = WAIT_MS
+        .scope(
+            start.elapsed().as_millis(),
+            snapshot(app, state, &account, account.client()),
+        )
+        .await;
     if let Err(error) = rows {
         gate::sync(app, "pools", &Err(error));
     }

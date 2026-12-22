@@ -31,6 +31,7 @@ pub struct Client {
     http: std::result::Result<reqwest::Client, reqwest::Error>,
     encryption_key: Mutex<Option<password::CachedKey>>,
     refreshed: Mutex<Option<Session>>,
+    persist: std::sync::Mutex<()>,
 
     #[cfg(test)]
     clock: Option<i64>,
@@ -56,6 +57,7 @@ impl Client {
                 .build(),
             encryption_key: Mutex::new(None),
             refreshed: Mutex::new(None),
+            persist: std::sync::Mutex::new(()),
 
             #[cfg(test)]
             clock: None,

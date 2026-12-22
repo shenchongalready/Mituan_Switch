@@ -621,3 +621,13 @@ fn radar_pool_lookup_can_omit_args_without_defaulting_other_actions() {
         );
     }
 }
+
+#[tokio::test]
+async fn queries_share_one_http_client_without_taking_the_mutation_lock() {
+    let a = super::Account::default();
+    let _write = a.0.lock().await;
+    let _radar = a.read().await;
+    let _bill = a.4.try_read().unwrap();
+    assert!(a.4.try_write().is_err());
+    assert!(std::ptr::eq(a.client(), a.client()));
+}

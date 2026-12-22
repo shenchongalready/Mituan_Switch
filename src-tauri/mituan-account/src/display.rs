@@ -35,7 +35,7 @@ impl Display {
     }
 }
 
-// Commands create a fresh Client each time. Share only this public, short-lived snapshot.
+// The shared account client caches only public display settings here.
 #[derive(Clone, Default)]
 pub struct DisplayCache(Arc<Mutex<Option<(Instant, Display)>>>);
 
