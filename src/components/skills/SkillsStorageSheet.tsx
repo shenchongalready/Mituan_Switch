@@ -23,7 +23,8 @@ interface SkillsStorageSheetProps {
   onOpenChange: (open: boolean) => void;
 }
 
-const DEFAULT_CC_SWITCH_DIR = "~/.cc-switch/skills";
+import { DATA_DIR_NAME } from "@/mituan/policy"; // MITUAN
+const DEFAULT_CC_SWITCH_DIR = `~/${DATA_DIR_NAME}/skills`; // MITUAN
 const UNIFIED_DIR = "~/.agents/skills";
 
 /** 和后端 SyncMethod（auto / symlink / copy）一一对应。 */

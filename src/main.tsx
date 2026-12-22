@@ -1,3 +1,4 @@
+import { DATA_DIR_NAME } from "@/mituan/policy"; // MITUAN
 import { gateReady } from "@/mituan/Account"; // MITUAN
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -63,7 +64,7 @@ interface ConfigLoadErrorPayload {
 async function handleConfigLoadError(
   payload: ConfigLoadErrorPayload | null,
 ): Promise<void> {
-  const path = payload?.path ?? "~/.cc-switch/cc-switch.db";
+  const path = payload?.path ?? `~/${DATA_DIR_NAME}/cc-switch.db`; // MITUAN
   const detail = payload?.error ?? "Unknown error";
 
   await message(

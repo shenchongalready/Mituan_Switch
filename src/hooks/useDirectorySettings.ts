@@ -1,3 +1,4 @@
+import { DATA_DIR_NAME } from "@/mituan/policy"; // MITUAN
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
@@ -105,7 +106,7 @@ function loadInitialDirectorySnapshot(): Promise<DirectoryLoadSnapshot> {
 const computeDefaultAppConfigDir = async (): Promise<string | undefined> => {
   try {
     const home = await getHomeDir();
-    return joinHomePath(home, ".cc-switch");
+    return joinHomePath(home, DATA_DIR_NAME); // MITUAN
   } catch (error) {
     console.error(
       "[useDirectorySettings] Failed to resolve default app config dir",
@@ -228,7 +229,7 @@ export function useDirectorySettings({
         const defaults = emptyDirectories();
         const resolved = emptyDirectories();
         defaults.appConfig =
-          home !== undefined ? joinHomePath(home, ".cc-switch") : "";
+          home !== undefined ? joinHomePath(home, DATA_DIR_NAME) : ""; // MITUAN
         resolved.appConfig = normalizedOverride ?? defaults.appConfig;
         DIRECTORY_APPS.forEach(({ app }, i) => {
           defaults[app] =
