@@ -87,6 +87,7 @@ fn summary(snapshot: &Rows, app: &AppType, id: &str) -> UsageResult {
     ) else {
         return unavailable("额度查询失败");
     };
+    // Keep amounts in raw quota units and reset_at in Unix seconds for poolQuotaLine.
     let mut display = json!({});
     for k in [
         "reset_at",
