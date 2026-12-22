@@ -2133,6 +2133,7 @@ fn collect_app_snapshot(
         app,
         |id| accounts.contains(app, id),
     );
+    crate::mituan::imports::present(app, &mut rows); // MITUAN
     let providers: Vec<ProviderEntry> = sort_providers(&rows)
         .into_iter()
         .map(|(_, provider)| provider_entry(app, provider, accounts))

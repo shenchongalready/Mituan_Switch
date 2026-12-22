@@ -1,0 +1,345 @@
+//! MITUAN: imported default profiles retain their upstream id and live payload.
+use super::*;
+use crate::{
+    database::{official_seed_for_app, Database},
+    mode::state::LiveState,
+};
+use indexmap::IndexMap;
+
+const ID: &str = "default";
+
+fn official(app: &AppType, p: &Provider) -> bool {
+    if p.id != ID || !p.settings_config.is_object() {
+        return false;
+    }
+    let config = &p.settings_config;
+    match app {
+        AppType::Codex => {
+            let text = config["config"].as_str().unwrap_or_default();
+            // A retained ChatGPT login next to a custom endpoint is not proof of an official card.
+            p.has_official_category()
+                && text.parse::<toml::Table>().is_ok_and(|doc| {
+                    doc.get("model_provider")
+                        .is_none_or(|v| v.as_str() == Some("openai"))
+                        && !doc.contains_key("openai_base_url")
+                })
+                && crate::codex_config::extract_codex_api_key(config.get("auth"), Some(text))
+                    .is_none()
+        }
+        AppType::Claude => {
+            if config.get("apiKeyHelper").is_some()
+                || config.get("env").is_some_and(|v| !v.is_object())
+                || [
+                    "ANTHROPIC_BASE_URL",
+                    "ANTHROPIC_API_KEY",
+                    "ANTHROPIC_AUTH_TOKEN",
+                    "CLAUDE_CODE_USE_BEDROCK",
+                    "CLAUDE_CODE_USE_VERTEX",
+                    "CLAUDE_CODE_USE_FOUNDRY",
+                ]
+                .iter()
+                .any(|k| {
+                    config["env"]
+                        .get(*k)
+                        .is_some_and(|v| v.as_str().is_none_or(|s| !s.trim().is_empty()))
+                })
+            {
+                return false;
+            }
+            p.has_official_category()
+                || std::fs::read(crate::config::get_claude_mcp_path())
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|doc| {
+                        crate::services::claude_account::identity::identity_from_profile(&doc)
+                    })
+                    .is_some()
+        }
+        _ => false,
+    }
+}
+
+fn associated(live: &LiveState, a: &AppType, id: &str) -> bool {
+    live.apps.get(a.as_str()).is_some_and(|s| {
+        s.pending.is_some() || s.proxy_route.as_deref() == Some(id) || s.stack.is_member(id)
+    })
+}
+
+// Only the stock, unreferenced template adjacent to an import is eligible. Never re-evaluate a
+// retained card on a later run when a reference or historical usage entry may have disappeared.
+fn remove_unused(
+    db: &Database,
+    app: &AppType,
+    live: &LiveState,
+) -> std::result::Result<(), AppError> {
+    let Some(seed) = official_seed_for_app(app) else {
+        return Ok(());
+    };
+    let id = seed.id;
+    let Some(p) = db.get_provider_by_id(id, app)? else {
+        return Ok(());
+    };
+    if p.name != seed.name
+        || p.category.as_deref() != Some("official")
+        || p.website_url.as_deref() != Some(seed.website_url)
+        || p.icon.as_deref() != Some(seed.icon)
+        || p.icon_color.as_deref() != Some(seed.icon_color)
+        || p.created_at.is_none()
+        || p.sort_index != Some(0)
+        || p.notes.is_some()
+        || p.in_failover_queue
+        || Some(&p.settings_config)
+            != serde_json::from_str::<Value>(seed.settings_config_json)
+                .ok()
+                .as_ref()
+        || current::local_direct_pointer(app).as_deref() == Some(id)
+        || associated(live, app, id)
+        || db.get_setting(&restore_slot(app))?.as_deref() == Some(id)
+    {
+        return Ok(());
+    }
+    let pristine = db
+        .conn
+        .lock()
+        .map_err(|_| AppError::Database("数据库正忙".into()))?
+        .query_row(
+            "SELECT meta=?3 AND NOT is_current AND
+         NOT EXISTS(SELECT 1 FROM provider_endpoints WHERE app_type=?1 AND provider_id=?2) AND
+         NOT EXISTS(SELECT 1 FROM provider_health WHERE app_type=?1 AND provider_id=?2) AND
+         NOT EXISTS(SELECT 1 FROM proxy_request_logs WHERE app_type=?1 AND provider_id=?2) AND
+         NOT EXISTS(SELECT 1 FROM stream_check_logs WHERE app_type=?1 AND provider_id=?2) AND
+         NOT EXISTS(SELECT 1 FROM usage_daily_rollups WHERE app_type=?1 AND provider_id=?2)
+         FROM providers WHERE app_type=?1 AND id=?2",
+            rusqlite::params![
+                app,
+                id,
+                json!(crate::provider::ProviderMeta::default()).to_string()
+            ],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    if pristine {
+        db.delete_provider(app, id)?;
+    }
+    Ok(())
+}
+
+pub fn prepare(db: &Database) -> std::result::Result<Vec<AppType>, AppError> {
+    let mut originals = vec![];
+    for (app, name) in [
+        (AppType::Claude, "Claude 官方（原有配置）"),
+        (AppType::Codex, "OpenAI 官方（原有配置）"),
+    ] {
+        let Some(p) = db.get_provider_by_id(ID, &app)? else {
+            continue;
+        };
+        if !official(&app, &p) {
+            continue;
+        }
+        let flag = format!("mituan.original.{}", app.as_str());
+        if db.get_setting(&flag)?.is_none() {
+            let seed = official_seed_for_app(&app).expect("Claude and Codex have upstream seeds");
+            let script = json!({"enabled":true,"language":"javascript","code":"","templateType":"official_subscription","autoQueryInterval":5});
+            // Patch SQLite metadata only. No live write or serialization of auth/config.
+            db.conn.lock().map_err(|_|AppError::Database("数据库正忙".into()))?.execute(
+                "UPDATE providers SET category='official', name=CASE WHEN name='default' THEN ?2 ELSE name END,
+                 website_url=coalesce(nullif(website_url,''),?3), icon=coalesce(icon,?4),
+                 meta=json_insert(meta,'$.usage_script',json(?5)) WHERE app_type=?1 AND id='default'",
+                rusqlite::params![app,name,seed.website_url,seed.icon,script.to_string()]
+            ).map_err(|e|AppError::Database(e.to_string()))?;
+            if let Some(live) = coexist::live() {
+                remove_unused(db, &app, &live)?;
+                db.set_setting(&flag, "true")?;
+            }
+        }
+        originals.push(app);
+    }
+    Ok(originals)
+}
+
+fn gateway(app: &AppType, p: &Provider) -> bool {
+    if p.id != ID || app.spec().additive || *app == AppType::ClaudeDesktop {
+        return false;
+    }
+    let (base, _) = p.resolve_usage_credentials(app);
+    url::Url::parse(base.trim()).is_ok_and(|u| {
+        u.origin().ascii_serialization() == API && u.username().is_empty() && u.password().is_none()
+    })
+}
+
+// DTO only: this property is discarded on input. All switching and logout paths use the full DB.
+pub fn present(app: &AppType, rows: &mut IndexMap<String, Provider>) {
+    let Some(p) = rows.get(ID) else { return };
+    if gateway(app, p) {
+        if gate::locked() {
+            return;
+        }
+        legacy_view(app, rows, coexist::live().as_ref());
+    } else if matches!(app, AppType::Codex | AppType::Claude)
+        && p.has_official_category()
+        && official(app, p)
+    {
+        rows[ID]
+            .meta
+            .get_or_insert_with(Default::default)
+            .mituan_origin = Some("official_original".into());
+    }
+}
+
+fn legacy_view(a: &AppType, rows: &mut IndexMap<String, Provider>, live: Option<&LiveState>) {
+    let Some(p) = rows.get(ID) else { return };
+    let safe = live.is_some_and(|l| {
+        !associated(l, a, ID)
+            && !p.in_failover_queue
+            && rows.values().any(|other| {
+                reserved(&other.id)
+                    && (!matches!(a, AppType::GrokBuild | AppType::Codex)
+                        || !other.id.contains("-claude-")
+                        || l.apps
+                            .get(a.as_str())
+                            .is_some_and(|s| s.mode_state().is_proxy()))
+            })
+    });
+    if safe {
+        rows.shift_remove(ID);
+    } else {
+        let old = &mut rows[ID];
+        old.meta.get_or_insert_with(Default::default).mituan_origin = Some("legacy_mituan".into());
+        old.sort_index = Some(i32::MAX as usize);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[serial_test::serial]
+    fn claude_login_only_not_custom_endpoint() {
+        let home = crate::test_support::TestHome::new();
+        let path = crate::config::get_claude_mcp_path();
+        assert!(path.starts_with(home.path()));
+        std::fs::write(path, r#"{"oauthAccount":{"accountUuid":"fixture"}}"#).unwrap();
+        let app = AppType::Claude;
+        for custom in [false, true] {
+            let db = Database::memory().unwrap();
+            let cfg = if custom {
+                json!({"env":{"ANTHROPIC_BASE_URL":"https://other.invalid"}})
+            } else {
+                json!({"env":{}})
+            };
+            let p = Provider::with_id(ID.into(), ID.into(), cfg.clone(), None);
+            db.save_provider(&app, &p).unwrap();
+            db.init_default_official_providers().unwrap();
+            let mut rows = db.get_all_providers(&app).unwrap();
+            present(&app, &mut rows);
+            assert_eq!(rows.len(), if custom { 2 } else { 1 });
+            assert_eq!(rows[ID].settings_config, cfg);
+            if !custom {
+                let v = json!(&rows[ID]);
+                assert_eq!(v["meta"]["mituanOrigin"], "official_original");
+                assert_eq!(
+                    v["meta"]["usage_script"]["templateType"],
+                    "official_subscription"
+                );
+                assert_eq!(v["meta"]["usage_script"]["enabled"], true);
+                assert!(v["websiteUrl"].is_string());
+            }
+        }
+    }
+    #[test]
+    #[serial_test::serial]
+    fn upgrade_only_drops_pristine_unused_seed() {
+        let _home = crate::test_support::TestHome::new();
+        let a = AppType::Codex;
+        let seed = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
+        for case in ["pristine", "changed", "selected", "restore", "used"] {
+            let db = Database::memory().unwrap();
+            let mut p = Provider::with_id(
+                ID.into(),
+                ID.into(),
+                json!({"auth":{"tokens":{"id_token":"fixture"}},"config":""}),
+                None,
+            );
+            p.category = Some("official".into());
+            db.save_provider(&a, &p).unwrap();
+            db.ensure_official_seed_by_id(seed, a.clone()).unwrap();
+            db.set_setting("official_providers_seeded", "true").unwrap();
+            match case {
+                "changed" => {
+                    let mut seed = db.get_provider_by_id(seed, &a).unwrap().unwrap();
+                    seed.notes = Some("member edit".into());
+                    db.save_provider(&a, &seed).unwrap()
+                }
+                "selected" => db.set_current_provider(&a, seed).unwrap(),
+                "restore" => db.set_setting(&restore_slot(&a), seed).unwrap(),
+                "used" => {
+                    db.conn.lock().unwrap().execute("INSERT INTO usage_daily_rollups(date,app_type,provider_id,model) VALUES('2026-01-01','codex',?1,'fixture')",[seed]).unwrap();
+                }
+                _ => {}
+            }
+            db.init_default_official_providers().unwrap();
+            assert_eq!(
+                db.provider_exists(seed, &a).unwrap(),
+                case != "pristine",
+                "{case}"
+            );
+            let row = db.get_provider_by_id(ID, &a).unwrap().unwrap();
+            assert_eq!(row.name, "OpenAI 官方（原有配置）");
+            assert_eq!(row.settings_config, p.settings_config);
+            assert!(row.meta.unwrap().usage_script.unwrap().enabled);
+        }
+    }
+    #[test]
+    fn legacy_view_keeps_dependencies_and_never_edits_import() {
+        for a in [
+            AppType::Codex,
+            AppType::Claude,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::Agy,
+        ] {
+            let managed = make_card(
+                &a,
+                4,
+                &super::super::tests::pool(true),
+                &Secret::new("fake"),
+            )
+            .unwrap();
+            let mut old = managed.clone();
+            old.id = ID.into();
+            old.name = ID.into();
+            old.meta = None;
+            assert!(gateway(&a, &old), "{a}");
+            let mut rows = IndexMap::from([(ID.to_string(), old.clone())]);
+            let mut state = LiveState::default();
+            legacy_view(&a, &mut rows, Some(&state));
+            assert_eq!(json!(&rows[ID])["meta"]["mituanOrigin"], "legacy_mituan");
+            rows.insert(managed.id.clone(), managed);
+            state.apps.entry(a.as_str().into()).or_default().proxy_route = Some(ID.into());
+            legacy_view(&a, &mut rows, Some(&state));
+            assert!(rows.contains_key(ID));
+            state.apps.get_mut(a.as_str()).unwrap().proxy_route = None;
+            state
+                .apps
+                .get_mut(a.as_str())
+                .unwrap()
+                .stack
+                .members
+                .push(ID.into());
+            legacy_view(&a, &mut rows, Some(&state));
+            assert!(rows.contains_key(ID));
+            state.apps.clear();
+            legacy_view(&a, &mut rows, Some(&state));
+            assert!(!rows.contains_key(ID));
+            assert_eq!(old.name, ID);
+            assert!(old.meta.is_none());
+            old.settings_config = serde_json::from_str(
+                &old.settings_config
+                    .to_string()
+                    .replace(API, "https://api.ai6xer.cc.invalid"),
+            )
+            .unwrap();
+            assert!(!gateway(&a, &old));
+        }
+    }
+}

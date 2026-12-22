@@ -279,7 +279,7 @@ fn codex_file_login_roundtrip() {
         keychain: Box::new(|| panic!("must not read keychain")),
         now: Box::new(|| 100),
     });
-    for preserve in [false, true] {
+    for (preserve, import) in [(false, false), (true, false), (true, true)] {
         let _home = crate::test_support::TestHome::new();
         crate::settings::update_settings(crate::settings::AppSettings {
             preserve_codex_official_auth_on_switch: preserve,
@@ -287,11 +287,7 @@ fn codex_file_login_roundtrip() {
         })
         .unwrap();
         let s = AppState::new(Arc::new(Database::memory().unwrap()));
-        s.db.init_default_official_providers().unwrap();
         let app = AppType::Codex;
-        let official = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
-        s.db.set_current_provider(&app, official).unwrap();
-        crate::settings::set_current_provider(&app, Some(official)).unwrap();
         let login = json!({"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fake","account_id":"fixture","access_token":"local-only","refresh_token":"fixture-refresh"},"last_refresh":"2026-09-01T00:00:00Z"});
         let auth = crate::codex_config::get_codex_auth_path();
         let config = crate::codex_config::get_codex_config_path();
@@ -299,6 +295,22 @@ fn codex_file_login_roundtrip() {
         fs::create_dir_all(auth.parent().unwrap()).unwrap();
         fs::write(&config, "cli_auth_credentials_store = 'file'\n").unwrap();
         fs::write(&auth, login.to_string()).unwrap();
+        let official = if import {
+            assert!(ProviderService::import_default_config(&s, app.clone()).unwrap());
+            "default"
+        } else {
+            crate::database::CODEX_OFFICIAL_PROVIDER_ID
+        };
+        s.db.init_default_official_providers().unwrap();
+        assert_eq!(s.db.get_all_providers(&app).unwrap().len(), 1);
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "cli_auth_credentials_store = 'file'\n"
+        );
+        if !import {
+            s.db.set_current_provider(&app, official).unwrap();
+            crate::settings::set_current_provider(&app, Some(official)).unwrap();
+        }
         let read = || {
             fs::read(&auth)
                 .ok()
@@ -322,16 +334,33 @@ fn codex_file_login_roundtrip() {
             .get("requires_openai_auth")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        ProviderService::switch(&s, app.clone(), official).unwrap();
+        if import {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(cleanup(&s, 4))
+                .unwrap();
+            assert_eq!(
+                current::provider_for(&s.db, &app, Purpose::Direct)
+                    .unwrap()
+                    .as_deref(),
+                Some(official)
+            );
+        } else {
+            ProviderService::switch(&s, app.clone(), official).unwrap();
+        }
         let restored = read() == Some(login.clone());
         let clean = !fs::read_to_string(&config)
             .unwrap()
             .contains("sk-local-probe");
         println!("preserve={preserve} live={live} stashed={stashed} routed_key={key} requires_openai_auth={requires} restored={restored} key_removed={clean}");
         assert_eq!(live, preserve);
-        assert_eq!(stashed, !preserve);
+        // A pre-existing imported row seeds LoginStash::seeded_from_rows even in preserve mode.
+        assert_eq!(stashed, import || !preserve);
         assert_eq!(requires, preserve);
         assert!(restored && key && clean);
+        if import {
+            continue;
+        } // Imported auth stays with the original, never copy it to a seed.
         assert!(!s
             .db
             .get_provider_by_id(official, &app)

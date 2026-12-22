@@ -982,6 +982,7 @@ impl Database {
     pub fn init_default_official_providers(&self) -> Result<usize, AppError> {
         use crate::database::dao::providers_seed::OFFICIAL_SEEDS;
 
+        let originals = crate::mituan::imports::prepare(self)?; // MITUAN
         if self
             .get_bool_flag("official_providers_seeded")
             .unwrap_or(false)
@@ -993,7 +994,7 @@ impl Database {
         let now_ms = chrono::Utc::now().timestamp_millis();
 
         for seed in OFFICIAL_SEEDS {
-            if !matches!(seed.id, "claude-official" | crate::database::CODEX_OFFICIAL_PROVIDER_ID) { continue; } // MITUAN
+            if originals.contains(&seed.app_type) || !matches!(seed.id, "claude-official" | crate::database::CODEX_OFFICIAL_PROVIDER_ID) { continue; } // MITUAN
             let app_type = &seed.app_type;
 
             // 若该 id 已存在（极端情况：用户曾手动用过同 id），跳过

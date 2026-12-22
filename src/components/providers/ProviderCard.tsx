@@ -711,6 +711,7 @@ export function ProviderCard({
                     />
                   ) : (
                     <SubscriptionQuotaFooter
+                      quiet={provider.id === "default" && (appId === "codex" || appId === "claude")} // MITUAN
                       appId={appId}
                       inline={true}
                       isCurrent={isCurrent}

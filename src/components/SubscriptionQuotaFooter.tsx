@@ -22,6 +22,7 @@ import {
 } from "@/components/quota/quotaRules";
 
 interface SubscriptionQuotaFooterProps {
+  quiet?: boolean; // MITUAN
   appId: AppId;
   inline?: boolean;
   isCurrent?: boolean;
@@ -497,6 +498,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
  * 后转发到 SubscriptionQuotaView。
  */
 const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
+  quiet = false, // MITUAN
   appId,
   inline = false,
   isCurrent = false,
@@ -515,7 +517,7 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
     autoQueryInterval,
   );
 
-  if (!isCurrent) return null;
+  if (!isCurrent || (quiet && !quota?.success)) return null; // MITUAN
 
   return (
     <SubscriptionQuotaView
