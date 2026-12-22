@@ -1,0 +1,94 @@
+name: Verify and promote Mituan Switch
+
+on:
+  workflow_run:
+    workflows: [Mituan Switch release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "待核对的版本标签（例如 v1.0.2）"
+        required: true
+        type: string
+      verify_only:
+        description: "只核对不转正"
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+# Use only the workflow and scripts from main. Never run code from the release tag.
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+  RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+  VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only }}
+
+jobs:
+  verify:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.path == '.github/workflows/release.yml' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      snapshot: ${{ steps.release.outputs.snapshot }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag, release and previous stable version
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/mituan/promote.py inspect
+      - name: Install verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign msitools cabextract python3-pefile
+      - name: Verify all seven files, updater signatures, notes and Windows installer
+        run: /usr/bin/python3 scripts/mituan/promote.py verify
+
+  macos:
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify notarized DMG, stapled application and universal update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT: ${{ needs.verify.outputs.snapshot }}
+        run: python3 scripts/mituan/promote.py macos
+
+  promote:
+    needs: [verify, macos]
+    if: >-
+      success() &&
+      (github.event_name == 'workflow_run' ||
+       (github.event_name == 'workflow_dispatch' && inputs.verify_only == false))
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: mituan-switch-promote
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck verified release identity and make it latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT: ${{ needs.verify.outputs.snapshot }}
+        run: python3 scripts/mituan/promote.py promote
