@@ -1,4 +1,4 @@
-import { managed, protectCard, routeOnly } from "@/mituan/policy"; // MITUAN
+import { cardDisplayName, managed, protectCard, routeOnly } from "@/mituan/policy"; // MITUAN
 import { useMemo, useState, useEffect } from "react";
 import { GripVertical, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -561,9 +561,9 @@ export function ProviderCard({
                 "m-0 min-w-0 truncate text-strong",
                 presentation.dim ? "text-fg-2" : "text-fg-1",
               )}
-              title={provider.name}
+              title={cardDisplayName(provider)} // MITUAN
             >
-              {provider.name}
+              {cardDisplayName(provider)}{/* // MITUAN */}
             </h3>
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />

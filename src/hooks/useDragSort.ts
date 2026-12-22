@@ -14,6 +14,7 @@ import type { Provider } from "@/types";
 import { providersApi, type AppId } from "@/lib/api";
 import { appHas } from "@/config/appSpecs";
 import { getLocaleFromLanguage } from "@/components/usage/format";
+import { orderCardsForDisplay } from "@/mituan/policy"; // MITUAN
 
 /**
  * 供应商卡片的显示顺序：有 sortIndex 的按它排在前面，其余按创建时间、再按名称。
@@ -87,7 +88,7 @@ export function useDragSort(providers: Record<string, Provider>, appId: AppId) {
   const { t, i18n } = useTranslation();
 
   const sortedProviders = useMemo(
-    () => sortProvidersForDisplay(providers, i18n.language ?? ""),
+    () => orderCardsForDisplay(sortProvidersForDisplay(providers, i18n.language ?? "")), // MITUAN
     [providers, i18n.language],
   );
 
