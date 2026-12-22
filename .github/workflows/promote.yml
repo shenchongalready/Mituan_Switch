@@ -92,3 +92,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SNAPSHOT: ${{ needs.verify.outputs.snapshot }}
         run: python3 scripts/mituan/promote.py promote
+
+  verify-docs:
+    needs: promote
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Wait up to ten minutes for the public update manifest
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, time
+
+          url = "https://docs.ai6xer.cc/codex/mituan-switch-latest.json"
+          expected = os.environ["RELEASE_TAG"].removeprefix("v")
+          start = time.monotonic()
+          for tick in range(21):
+              time.sleep(max(0, start + min(tick * 30, 599) - time.monotonic()))
+              try:
+                  raw = subprocess.check_output([
+                      "curl", "-qfsS", "--max-time", "1" if tick == 20 else "9", "--max-filesize", "1048576",
+                      "-H", "Cache-Control: no-cache", url])
+                  manifest = json.loads(raw)
+                  if isinstance(manifest, dict) and manifest.get("version") == expected:
+                      print(f"Docs manifest is v{expected}")
+                      break
+              except (ValueError, subprocess.CalledProcessError):
+                  pass
+              print(f"Waiting for v{expected} ({tick + 1}/21)", flush=True)
+          else:
+              raise SystemExit("GitHub promoted, but docs did not publish the expected version within 10 minutes")
+          PY
