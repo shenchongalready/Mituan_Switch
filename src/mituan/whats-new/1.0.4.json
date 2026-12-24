@@ -1,0 +1,21 @@
+{
+  "version": "1.0.4",
+  "items": [
+    {
+      "type": "new",
+      "text": "Claude Code 聚合模式可以给四个档位分别选模型"
+    },
+    {
+      "type": "new",
+      "text": "识别 OpenCode 桌面版，仅装桌面版也会归为已安装"
+    },
+    {
+      "type": "improve",
+      "text": "Skills 页可以清理文件已经被删掉的记录"
+    },
+    {
+      "type": "fix",
+      "text": "其他应用全屏时，托盘面板可以正常打开（macOS）"
+    }
+  ]
+}

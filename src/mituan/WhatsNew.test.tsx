@@ -253,6 +253,32 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       },
     ]);
 
+    // 校验 1.0.4.json 仅收录后端实测通过项，不含未证实的 Codex 修复或已关闭的授权中心切号
+    const v104 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.4");
+    expect(v104?.items).toEqual([
+      {
+        type: "new",
+        text: "Claude Code 聚合模式可以给四个档位分别选模型",
+      },
+      {
+        type: "new",
+        text: "识别 OpenCode 桌面版，仅装桌面版也会归为已安装",
+      },
+      {
+        type: "improve",
+        text: "Skills 页可以清理文件已经被删掉的记录",
+      },
+      {
+        type: "fix",
+        text: "其他应用全屏时，托盘面板可以正常打开（macOS）",
+      },
+    ]);
+    for (const item of v104?.items ?? []) {
+      expect(item.text).not.toMatch(/Codex|Antigravity/i);
+    }
+
     // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(
       validateWhatsNewFile("x/1.0.2.json", {
@@ -741,9 +767,9 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       routingInUse: false,
     };
     getVersionMock.mockResolvedValue("1.0.1");
-    const shipped = whatsNewModule.getMituanWhatsNewEntries().find(
-      (entry) => entry.version === "1.0.1",
-    )!;
+    const shipped = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((entry) => entry.version === "1.0.1")!;
     expect(shipped.items).toHaveLength(4);
 
     render(

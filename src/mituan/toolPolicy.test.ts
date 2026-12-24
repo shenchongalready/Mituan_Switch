@@ -134,6 +134,59 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
     for (const [lang, rawLocale] of locales) {
       const branded = brandLocale(rawLocale, lang) as Record<string, any>;
 
+      // v4.0.61 新增的 33 个文案键（含两处带 "CC Switch" 的 Skills 文件缺失文案）在三语下全部无上游品牌、目录或网址泄露
+      const v4061NewKeys = [
+        "appsPage.codexPlatformPackageUnavailable",
+        "appsPage.opencodeDesktopHelp",
+        "mode.roleBindingDefault",
+        "mode.roleBindingDefaultModel",
+        "mode.roleBindingInvalid",
+        "mode.roleBindingInvalidTag",
+        "mode.roleBindingsLead",
+        "mode.roleBindingsReset",
+        "mode.roleBindingsTitle",
+        "mode.roleBindingsUnavailable",
+        "provider.roleBindingsFailed",
+        "provider.roleBindingsSaved",
+        "quota.remainingLimit",
+        "quota.remainingLimitFull",
+        "quota.usedAmount",
+        "skillsPage.missing.badge",
+        "skillsPage.missing.body",
+        "skillsPage.missing.confirmBody",
+        "skillsPage.missing.confirmButton",
+        "skillsPage.missing.confirmTitle",
+        "skillsPage.missing.confirmTitleOne",
+        "skillsPage.missing.listAria",
+        "skillsPage.missing.review",
+        "skillsPage.missing.title",
+        "skillsPage.missing.uninstallNote",
+        "skillsPage.toast.missingRemoved",
+        "subscription.copilotCountUsed",
+        "usage.sources.cadenceBackground",
+        "usage.sources.cadenceForeground",
+        "usage.sources.cadenceTitle",
+        "usage.sources.coverageSummary",
+        "usage.sources.supportedLabel",
+        "usage.sources.unsupportedLabel",
+      ] as const;
+
+      expect(branded.skillsPage.missing.body).toContain("Mituan Switch");
+      expect(branded.skillsPage.missing.confirmBody).toContain("Mituan Switch");
+
+      for (const keyPath of v4061NewKeys) {
+        const value = keyPath
+          .split(".")
+          .reduce<unknown>(
+            (acc, seg) => (acc as Record<string, unknown>)?.[seg],
+            branded,
+          );
+        expect(typeof value, `${lang}:${keyPath} exists`).toBe("string");
+        expect(value as string, `${lang}:${keyPath} brand`).not.toMatch(
+          /CC Switch|\.cc-switch|ccswitch\.io|https?:\/\//i,
+        );
+      }
+
       // Hermes 供应商标识示例保持上游原样，不被前端替换
       expect(branded.hermes.form.providerKeyBuiltin).toContain(
         "cc-switch-{{key}}",
