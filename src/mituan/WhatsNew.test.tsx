@@ -84,9 +84,16 @@ const RAW_WHATS_NEW_FILES = import.meta.glob<unknown>("./whats-new/*.json", {
 
 const MAX_ITEMS = 4;
 const MAX_TEXT_LENGTH = 40;
+const MAX_RAW_CODEPOINTS = 80;
 const FILE_NAME_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\.json$/;
 const HAN_CHAR_RE = /[\u4e00-\u9fff]/;
 const URL_RE = /https?:\/\//i;
+
+/** 按中文阅读口径计字数：连续英文词或文件名（如 Windows、VCRUNTIME140.dll）计 1 字，忽略半角空格 */
+function countWhatsNewUnits(text: string): number {
+  const collapsed = text.replace(/[A-Za-z0-9._-]+/g, "W").replace(/ /g, "");
+  return [...collapsed].length;
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -138,8 +145,9 @@ function validateWhatsNewFile(path: string, data: unknown): string[] {
       problems.push(`${where}: missing "text"`);
       return;
     }
-    const charCount = [...item.text].length;
-    if (charCount > MAX_TEXT_LENGTH) {
+    const charCount = countWhatsNewUnits(item.text);
+    const rawCount = [...item.text].length;
+    if (charCount > MAX_TEXT_LENGTH || rawCount > MAX_RAW_CODEPOINTS) {
       problems.push(
         `${where}: "text" exceeds ${MAX_TEXT_LENGTH} characters (got ${charCount})`,
       );
@@ -278,6 +286,17 @@ describe("Mituan 版本公告（WhatsNew）", () => {
     for (const item of v104?.items ?? []) {
       expect(item.text).not.toMatch(/Codex|Antigravity/i);
     }
+
+    // 校验 1.0.5.json 仅含 1 条 Windows VCRUNTIME140.dll 修复公告
+    const v105 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.5");
+    expect(v105?.items).toEqual([
+      {
+        type: "fix",
+        text: "修复部分 Windows 电脑提示缺少 VCRUNTIME140.dll、打不开客户端",
+      },
+    ]);
 
     // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(

@@ -1,0 +1,9 @@
+{
+  "version": "1.0.5",
+  "items": [
+    {
+      "type": "fix",
+      "text": "修复部分 Windows 电脑提示缺少 VCRUNTIME140.dll、打不开客户端"
+    }
+  ]
+}
