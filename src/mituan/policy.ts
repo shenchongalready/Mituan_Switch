@@ -35,6 +35,8 @@ export function brandLocale<T>(resource: T, language: string): T {
             .replace(/\.cc-switch\b/g, DATA_DIR_NAME)
             .replace(/\bcc-switch\.log\b/g, "mituan-switch.log")
             .replace(/\bcc-switch\.exe\b/g, "mituan-switch.exe")
+            .replace(/齿轮图标/g, "设置图标")
+            .replace(/齒輪圖示/g, "設定圖示")
         : value,
     ),
   );
@@ -72,7 +74,7 @@ export function brandLocale<T>(resource: T, language: string): T {
       }
       if (branded.tutorial.appsPage) {
         branded.tutorial.appsPage.body =
-          "这里管理各工具的检测、安装与升级，也可拖动行首调整侧栏顺序。没安装的工具默认不显示，可以在这里打开。";
+          "这里管理各工具的检测、安装与升级，也可拖动行首调整侧栏顺序。没安装的工具默认不显示，可以在这里打开。一款都没检测到时，会先全部显示。";
         branded.tutorial.appsPage.callout =
           "右上角可检查工具更新，或在「⋯」菜单里诊断安装冲突、查看手动安装与卸载命令。";
       }

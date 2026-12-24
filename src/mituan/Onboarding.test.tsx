@@ -426,6 +426,7 @@ it("explains hidden-by-default uninstalled tools in step 9 (appsPage) and avoids
   expect(t(step9.bodyKeys[0])).toContain(
     "没安装的工具默认不显示，可以在这里打开。",
   );
+  expect(t(step9.bodyKeys[0])).toContain("一款都没检测到时，会先全部显示。");
 
   for (const step of TOUR_STEPS) {
     for (const key of [step.titleKey, ...step.bodyKeys, step.calloutKey]) {
@@ -434,4 +435,22 @@ it("explains hidden-by-default uninstalled tools in step 9 (appsPage) and avoids
       expect(text).not.toMatch(/一键|轻松|随时|集中管理|为你|帮助你/);
     }
   }
+});
+
+it("replaces gear icon wording with settings icon in step 10 (usage) callout across Simplified and Traditional Chinese", async () => {
+  await ensureLocaleLoaded("zh");
+  await ensureLocaleLoaded("zh-TW");
+  const tZh = i18n.getFixedT("zh");
+  const tZhTw = i18n.getFixedT("zh-TW");
+  const step10 = TOUR_STEPS[9];
+  expect(step10.id).toBe("usage");
+  expect(step10.calloutKey).toBeTruthy();
+
+  const zhCallout = tZh(step10.calloutKey!);
+  expect(zhCallout).not.toContain("齿轮");
+  expect(zhCallout).toContain("设置图标");
+
+  const zhTwCallout = tZhTw(step10.calloutKey!);
+  expect(zhTwCallout).not.toContain("齒輪");
+  expect(zhTwCallout).toContain("設定圖示");
 });
