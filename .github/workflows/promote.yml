@@ -58,7 +58,7 @@ jobs:
 
   macos:
     needs: verify
-    runs-on: macos-15
+    runs-on: ${{ vars.MACOS_VERIFY_RUNNER || 'macos-15' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
