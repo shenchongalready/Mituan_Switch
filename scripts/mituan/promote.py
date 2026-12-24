@@ -73,12 +73,12 @@ def snapshot():
     target = api("releases/tags/" + TAG)
     latest = api("releases/latest")
     require(target["tag_name"] == TAG and not target["draft"], "Wrong or draft release")
-    # A read-only audit may also check the already promoted latest release.
+    # Read-only audits compare each stable release with its own predecessor.
     if target["prerelease"]:
         require(version(latest["tag_name"]) < current, "Refusing an outdated release")
         prev = latest
     else:
-        require(READ_ONLY and target["id"] == latest["id"], "Promotion requires a prerelease")
+        require(READ_ONLY and current <= version(latest["tag_name"]), "Promotion requires a prerelease")
         prev = max((r for r in api("releases?per_page=100")
                     if not r["draft"] and not r["prerelease"] and version(r["tag_name"]) < current),
                    key=lambda r: version(r["tag_name"]))
@@ -138,6 +138,20 @@ def properties(msi):
     return {r["Property"]: r["Value"] for r in table(msi, "Property")}
 
 
+def verify_runtime_imports(pe):
+    import pefile
+    imports = getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])
+    delayed = getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", [])
+    index = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]
+    require(imports, "Cannot read Windows executable imports")
+    require(not pe.OPTIONAL_HEADER.DATA_DIRECTORY[index].VirtualAddress or delayed,
+            "Cannot read Windows executable delay imports")
+    names = {re.split(r"[\\/]", entry.dll.decode("ascii"))[-1] for entry in imports + delayed}
+    blocked = sorted(n for n in names if re.fullmatch(r"(?:VCRUNTIME|MSVCP)140.*\.dll", n, re.I))
+    require(not blocked, "External VC runtime DLLs: " + ", ".join(blocked))
+    print(f"Verified {len(names)} imported DLL names including delay imports: no external VC 140 runtime")
+
+
 def verify_windows(directory, info):
     import pefile
     msi, prev = directory / MSI, directory / "previous.msi"
@@ -164,6 +178,7 @@ def verify_windows(directory, info):
     pe = pefile.PE(data=binary)
     tables = [t for group in pe.FileInfo for block in group for t in getattr(block, "StringTable", [])]
     require(pe.FILE_HEADER.Machine == 0x8664 and tables, "Not a versioned x64 executable")
+    verify_runtime_imports(pe)
     for t in tables:
         for k in (b"FileVersion", b"ProductVersion"):
             require(t.entries[k].decode() == TAG[1:], f"Wrong PE {k!r}")
