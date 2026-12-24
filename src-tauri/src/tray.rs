@@ -1289,6 +1289,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
                 resets_at: None,
                 window_seconds: None,
                 emphasis,
+                mituan: None, // MITUAN: upstream key limits have no pool balance
             });
         }
         // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
