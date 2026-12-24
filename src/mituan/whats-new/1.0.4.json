@@ -7,7 +7,7 @@
     },
     {
       "type": "new",
-      "text": "识别 OpenCode 桌面版，仅装桌面版也会归为已安装"
+      "text": "识别 OpenCode 桌面版，只装了桌面版也会显示在侧边栏"
     },
     {
       "type": "improve",
