@@ -94,10 +94,10 @@ jobs:
 
   backend:
     name: Backend Checks
-    # MITUAN: PR 固定走 GitHub，两个平台的 push 可独立切换或回退。
+    # MITUAN: PR 固定走 GitHub，push 的 Rust 任务各用专属实例，变量留空回退。
     runs-on: >-
       ${{ github.event_name == 'push' &&
-          ((matrix.os == 'ubuntu-22.04' && vars.CI_LINUX_RUNNER) ||
+          ((matrix.os == 'ubuntu-22.04' && vars.CI_LINUX_RUST_RUNNER) ||
            (matrix.os == 'windows-2025' && vars.CI_WINDOWS_RUNNER)) || matrix.os }}
     needs: changes
     if: needs.changes.outputs.backend == 'true'
@@ -154,7 +154,7 @@ jobs:
         working-directory: src-tauri
         run: cp Cargo.lock mituan-account/Cargo.lock
 
-      # MITUAN: 同机两个实例共用签出目录外的 Cargo 产物，变量仅对本次检查生效。
+      # MITUAN: 专属实例在签出目录外保留 Cargo 产物，变量仅对本次检查生效。
       - name: Use local Rust target
         if: runner.environment == 'self-hosted'
         shell: bash
