@@ -126,6 +126,12 @@ jobs:
           test -n "$channel"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
+      # MITUAN: 工具链动作会将未设置的 CARGO_INCREMENTAL 置为 0。
+      - name: Enable incremental compilation on self-hosted runners
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
