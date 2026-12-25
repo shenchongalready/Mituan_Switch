@@ -132,10 +132,44 @@ jobs:
         shell: bash
         run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
 
+      # MITUAN: 仅在自建机离线检查，缺版本或组件时仍由原动作安装。
+      - name: Check local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        id: local-rust
+        shell: bash
+        env:
+          RUSTUP_AUTO_INSTALL: "0"
+          channel: ${{ steps.rust-toolchain.outputs.channel }}
+        run: |
+          components=$(sed -nE 's/^components *= *\[([^]]*)\].*/\1/p' rust-toolchain.toml | tr -d '"[:space:]')
+          test -n "$components"
+          echo "components=$components" >> "$GITHUB_OUTPUT"
+          installed=$(rustup component list --installed --toolchain "$channel") || exit 0
+          version=$(rustup run "$channel" rustc -vV) || exit 0
+          host=$(sed -n 's/^host: //p' <<< "$version")
+          for part in cargo rustc rust-std ${components//,/ }; do
+            if ! grep -Fxq "$part-$host" <<< "$installed"; then
+              echo "Missing Rust component: $part"
+              exit 0
+            fi
+          done
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == Windows ]]; then home="$USERPROFILE\.cargo"; else home="$HOME/.cargo"; fi
+          echo "CARGO_HOME=${CARGO_HOME:-$home}" >> "$GITHUB_ENV"
+          echo "CARGO_TERM_COLOR=${CARGO_TERM_COLOR-always}" >> "$GITHUB_ENV"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Setup Rust
+        if: steps.local-rust.outputs.ready != 'true' # MITUAN
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: ${{ steps.local-rust.outputs.components }} # MITUAN
+
+      - name: Show active Rust version # MITUAN
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: rustc --version
 
       - name: Install Linux system deps
         if: runner.os == 'Linux' && runner.environment == 'github-hosted' # MITUAN: 自建机已预装。
