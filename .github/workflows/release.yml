@@ -73,7 +73,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
+          - os: ${{ vars.WINDOWS_RUNNER || 'windows-2022' }} # MITUAN
           # MITUAN: 仅保留 Windows x64。
 
     steps:
@@ -206,7 +206,7 @@ jobs:
   macos-binary:
     name: Build macOS binary (${{ matrix.target }})
     needs: whats-new-check
-    runs-on: macos-15
+    runs-on: ${{ matrix.target == 'x86_64-apple-darwin' && (vars.MACOS_INTEL_RUNNER || 'macos-15') || vars.MACOS_ARM64_RUNNER || 'macos-15' }} # MITUAN
     environment: release
     strategy:
       matrix:
@@ -265,7 +265,7 @@ jobs:
   # MITUAN: 合包签名凭据只存在 release 环境。
   macos-release:
     name: Bundle macOS release
-    runs-on: macos-15
+    runs-on: ${{ vars.MACOS_BUNDLE_RUNNER || 'macos-15' }} # MITUAN
     needs: [macos-binary, whats-new-check]
     environment: release
 
