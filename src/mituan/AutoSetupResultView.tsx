@@ -275,6 +275,9 @@ function modeChipForItem(item: AutoSetupToolItem) {
 }
 
 function formatOriginalCardSummary(group: GroupedToolItems): string {
+  if (group.items.some((item) => item.original_card_hidden === true)) {
+    return "原来的米团配置已由新卡片接替，退出账号时恢复";
+  }
   const named = group.items.find(
     (item) => item.original_card_name && item.original_card_name.trim(),
   )?.original_card_name;

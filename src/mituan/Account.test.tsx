@@ -2905,3 +2905,68 @@ it("refreshes active tool provider list and current selection across first setup
 
   view.unmount();
 });
+
+it("renders replacement-and-restore copy when original_card_hidden is true and preserves card-name copy otherwise", () => {
+  const view = mount(
+    <AutoSetupResultView
+      fullWindow
+      username="member"
+      busy={false}
+      onRetry={vi.fn()}
+      onContinue={vi.fn()}
+      report={{
+        enabled: [
+          {
+            app: "codex",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            mituan_card_name: "米团 · GPT",
+            original_card_id: "default",
+            original_card_name: "default",
+            original_card_hidden: true,
+            restart_required: true,
+          },
+          {
+            app: "claude",
+            pool_title: "MiniMax",
+            pool_type: "claude",
+            plan_id: "27",
+            model: "MiniMax-M4",
+            mituan_card_name: "米团 · MiniMax",
+            original_card_id: "default",
+            original_card_name: "Claude 官方（原有配置）",
+            original_card_hidden: false,
+            restart_required: true,
+          },
+          {
+            app: "gemini",
+            pool_title: "GPT",
+            pool_type: "gpt",
+            plan_id: "17",
+            model: "gpt-6.3-astra",
+            mituan_card_name: "米团 · GPT",
+            original_card_id: "default",
+            original_card_name: "default",
+            original_card_hidden: false,
+            restart_required: true,
+          },
+        ],
+        skipped: [],
+        conflicts: [],
+      }}
+    />,
+  );
+
+  expect(
+    screen.getByText("原来的米团配置已由新卡片接替，退出账号时恢复"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("保存在「Claude 官方（原有配置）」卡片"),
+  ).toBeTruthy();
+  // original_card_hidden 为 false 时不按 "default" 名字猜测隐藏，维持原有文案
+  expect(screen.getAllByText("保存在「default」卡片")).toHaveLength(1);
+
+  view.unmount();
+});

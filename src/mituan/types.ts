@@ -76,6 +76,8 @@ export interface AutoSetupToolItem {
   original_card_name?: string | null;
   /** 原有配置卡片 ID */
   original_card_id?: string | null;
+  /** 原有配置为已隐藏的旧米团配置（切换后不在当前卡片列表展示，退出时恢复） */
+  original_card_hidden?: boolean;
   /** 该工具是否需要重开后才生效 */
   restart_required: boolean;
   /** sync_cards 逐池明细状态 */
