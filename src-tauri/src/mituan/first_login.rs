@@ -260,7 +260,7 @@ pub(super) struct Report {
     restart: Vec<String>,
 }
 impl Report {
-    fn enabled(&mut self, a: &AppType, c: &Candidate, original: Option<&Provider>) {
+    fn enabled(&mut self, a: &AppType, c: &Candidate, original: Option<&Provider>, hidden: bool) {
         let app = a.as_str().to_string();
         if !self.restart.contains(&app) {
             self.restart.push(app.clone());
@@ -269,7 +269,8 @@ impl Report {
             "app":app, "pool_title":c.pool_title, "pool_type":c.pool_type,
             "plan_id":c.plan_id, "model":c.model, "mode":"direct",
             "mituan_card_name":c.name, "original_card_name":original.map(|p| &p.name),
-            "original_card_id":original.map(|p| &p.id), "restart_required":true
+            "original_card_id":original.map(|p| &p.id), "original_card_hidden":hidden,
+            "restart_required":true
         }));
     }
     fn prepared(&mut self, app: &AppType, c: &Candidate) {
@@ -361,7 +362,7 @@ impl Target {
             for c in &self.defaults {
                 match ProviderService::switch(s, a.clone(), &c.id) {
                     Ok(_) => {
-                        report.enabled(a, c, None);
+                        report.enabled(a, c, None, false);
                         names.push(c.name.as_str());
                     }
                     Err(_) => report.skip(a, &format!("{} 写入失败，请手动检查。", c.name)),
@@ -406,16 +407,19 @@ impl Target {
             return Err(UNKNOWN);
         }
         let result = ProviderService::switch(s, a.clone(), &c.id).map_err(|_| "自动切换失败")?;
-        report.enabled(a, c, Some(&original));
+        let hidden = imports::original_card_hidden(s, a, &original.id);
+        report.enabled(a, c, Some(&original), hidden);
         let warning = if result.warnings.is_empty() {
             ""
         } else {
             "写入有警告，请在工具页检查。"
         };
-        Ok(format!(
-            "已直连「{name}」，原配置在「{}」。{warning}",
-            original.name
-        ))
+        let saved = if hidden {
+            "已保留旧的米团配置，退出米团账号时自动恢复".into()
+        } else {
+            format!("原配置在「{}」", original.name)
+        };
+        Ok(format!("已直连「{name}」，{saved}。{warning}"))
     }
 }
 
@@ -760,7 +764,7 @@ async fn load<
                 continue;
             }
             for c in &candidates {
-                notes.enabled(&a, c, None);
+                notes.enabled(&a, c, None, false);
             }
             notes
                 .lines
@@ -959,6 +963,7 @@ mod tests {
         assert_eq!(report.enabled.len(), 1, "{report:?}");
         assert_eq!(report.enabled[0]["original_card_id"], OFFICIAL);
         assert_eq!(report.enabled[0]["original_card_name"], "Grok Official");
+        assert_eq!(report.enabled[0]["original_card_hidden"], false);
         assert_eq!(report.enabled[0]["mode"], "direct");
         assert!(report.prepared.is_empty() && report.skipped.is_empty());
         let seed = s.db.get_provider_by_id(OFFICIAL, &app).unwrap().unwrap();
@@ -1161,6 +1166,10 @@ mod tests {
             for kind in [
                 "fresh",
                 "import",
+                "import-legacy",
+                "import-failover",
+                "import-custom",
+                "import-official",
                 "edited",
                 "invalid",
                 "route",
@@ -1227,6 +1236,18 @@ mod tests {
         if case.starts_with("grok-") {
             return grok_case(&s, &rt, case);
         }
+        let imported = case.starts_with("import");
+        let mut codex = "model = 'original'\n".to_owned();
+        if matches!(case, "import-legacy" | "import-failover" | "import-custom") {
+            let base = if case == "import-custom" {
+                "https://other.invalid"
+            } else {
+                API
+            };
+            codex.push_str(&format!(
+                "model_provider = 'custom'\n[model_providers.custom]\nname = 'custom'\nbase_url = '{base}/v1'\nwire_api = 'responses'\n"
+            ));
+        }
         let source = [
             (
                 AppType::Claude,
@@ -1236,7 +1257,7 @@ mod tests {
             (
                 AppType::Codex,
                 crate::codex_config::get_codex_config_path(),
-                "model = 'original'\n",
+                codex.as_str(),
             ),
             (
                 AppType::OpenCode,
@@ -1244,14 +1265,25 @@ mod tests {
                 r#"{"model":"user/local","provider":{}}"#,
             ),
         ];
-        if matches!(case, "import" | "invalid") {
+        if imported || case == "invalid" {
             for (app, path, body) in &source {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, if case == "invalid" { "{" } else { body }).unwrap();
-                if case == "import" && *app != AppType::OpenCode {
+                if case == "import-official" && *app == AppType::Codex {
+                    std::fs::write(
+                        crate::codex_config::get_codex_auth_path(),
+                        r#"{"tokens":{"id_token":"fixture"}}"#,
+                    )
+                    .unwrap();
+                }
+                if imported && *app != AppType::OpenCode {
                     assert!(ProviderService::import_default_config(&s, app.clone()).unwrap());
                 }
             }
+        }
+        if case == "import-failover" {
+            s.db.add_to_failover_queue(&AppType::Codex, "default")
+                .unwrap();
         }
         s.db.init_default_official_providers().unwrap();
         let mut report = Report::default();
@@ -1304,7 +1336,7 @@ mod tests {
                 if app == AppType::OpenCode {
                     let v = crate::opencode_config::read_opencode_config().unwrap();
                     assert_eq!(v["provider"].as_object().unwrap().len(), 2);
-                    if case == "import" {
+                    if imported {
                         assert_eq!(v["model"], "user/local");
                     }
                 } else {
@@ -1325,7 +1357,7 @@ mod tests {
             s.db.get_setting(USED).unwrap().is_some(),
             !report.enabled.is_empty()
         );
-        if matches!(case, "fresh" | "import") {
+        if case == "fresh" || imported {
             let mut session = json!({});
             report.attach(&mut session);
             let auto = &session["auto_setup"];
@@ -1338,8 +1370,33 @@ mod tests {
             assert_eq!(auto["enabled"][1]["pool_type"], "gpt");
             assert!(auto["enabled"][1]["original_card_name"].is_string());
             assert!(auto["enabled"][2]["original_card_name"].is_null());
+            for item in auto["enabled"].as_array().unwrap() {
+                let hidden = case == "import-legacy" && item["app"] == "codex";
+                assert_eq!(item["original_card_hidden"], hidden);
+            }
+            if imported {
+                let item = &auto["enabled"][1];
+                assert_eq!(item["original_card_id"], "default");
+                let expected = if case == "import-official" {
+                    "OpenAI 官方（原有配置）"
+                } else {
+                    "default"
+                };
+                assert_eq!(item["original_card_name"], expected);
+                if case == "import-legacy" {
+                    assert!(!session["setup"][1].as_str().unwrap().contains("default"));
+                }
+            }
             assert!(!session.to_string().contains("test-only"));
             rt.block_on(cleanup(&s, 4)).unwrap();
+            if imported {
+                assert_eq!(
+                    current::provider_for(&s.db, &AppType::Codex, Purpose::Direct)
+                        .unwrap()
+                        .as_deref(),
+                    Some("default")
+                );
+            }
             assert!(!begin_login(&s).unwrap());
         }
     }

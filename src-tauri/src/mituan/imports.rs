@@ -192,9 +192,29 @@ fn gateway(app: &AppType, p: &Provider) -> bool {
 
 // DTO only: this property is discarded on input. All switching and logout paths use the full DB.
 pub fn present(db: &Database, app: &AppType, rows: &mut IndexMap<String, Provider>) {
+    present_for_session(db, app, rows, !gate::locked());
+}
+
+// Login has succeeded, but gate::sync opens the UI only after the report is built.
+// Use the post-switch list, and never interpret a missing or unreadable card as hidden.
+pub(super) fn original_card_hidden(s: &AppState, app: &AppType, id: &str) -> bool {
+    id == ID
+        && ProviderService::list(s, app.clone()).is_ok_and(|mut rows| {
+            let present = rows.contains_key(id);
+            present_for_session(&s.db, app, &mut rows, true);
+            present && !rows.contains_key(id)
+        })
+}
+
+fn present_for_session(
+    db: &Database,
+    app: &AppType,
+    rows: &mut IndexMap<String, Provider>,
+    unlocked: bool,
+) {
     let Some(p) = rows.get(ID) else { return };
     if gateway(app, p) {
-        if gate::locked() {
+        if !unlocked {
             return;
         }
         legacy_view(db, app, rows, coexist::live().as_ref());
