@@ -142,7 +142,10 @@ jobs:
           channel: ${{ steps.rust-toolchain.outputs.channel }}
         run: |
           components=$(sed -nE 's/^components *= *\[([^]]*)\].*/\1/p' rust-toolchain.toml | tr -d '"[:space:]')
-          test -n "$components"
+          if [[ -z "$components" ]]; then
+            echo "No single-line Rust components found in rust-toolchain.toml. Falling back to Setup Rust."
+            exit 0
+          fi
           echo "components=$components" >> "$GITHUB_OUTPUT"
           installed=$(rustup component list --installed --toolchain "$channel") || exit 0
           version=$(rustup run "$channel" rustc -vV) || exit 0
