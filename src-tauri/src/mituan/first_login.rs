@@ -62,13 +62,25 @@ fn exists(path: &Path) -> Check<bool> {
 
 // A native ChatGPT refresh rotates secrets. Keep both subject and workspace,
 // and compare all non-rotating fields. Unknown or third party auth stays exact.
-fn codex_baseline(mut live: Value, imported: &Value) -> Check<Value> {
+fn codex_baseline(mut live: Value, imported: &Value, common: Option<&str>) -> Check<Value> {
     let t: toml::Table = live["config"]
         .as_str()
         .ok_or(UNKNOWN)?
         .parse()
         .map_err(|_| UNKNOWN)?;
-    if !live["auth"].is_object() || live["config"] != imported["config"] {
+    if !live["auth"].is_object() {
+        return Err(UNKNOWN);
+    }
+    if let Some(snippet) = common {
+        // Extraction changes TOML layout. Compare every value, including nested
+        // tables, but retain the original live text for the second guard.
+        let parse = |text: &str| toml::from_str::<Value>(text).map_err(|_| UNKNOWN);
+        let mut expected = parse(imported["config"].as_str().ok_or(UNKNOWN)?)?;
+        rejoin(&mut expected, parse(snippet)?)?;
+        if expected != parse(live["config"].as_str().ok_or(UNKNOWN)?)? {
+            return Err(UNKNOWN);
+        }
+    } else if live["config"] != imported["config"] {
         return Err(UNKNOWN);
     }
     let provider = match t.get("model_provider") {
@@ -165,6 +177,23 @@ fn grok_baseline(s: &AppState) -> Check<(String, Value)> {
     Ok((id, live))
 }
 
+// Startup migration splits the imported default into disjoint fields. Direct
+// writes retain shared fields in place. Reconstruct the expected document from
+// the saved halves only, never from today's live values (which may have changed).
+fn rejoin(card: &mut Value, common: Value) -> Check<()> {
+    let (Value::Object(dst), Value::Object(src)) = (card, common) else {
+        return Err(UNKNOWN);
+    };
+    for (key, value) in src {
+        if let Some(existing) = dst.get_mut(&key) {
+            rejoin(existing, value)?;
+        } else {
+            dst.insert(key, value);
+        }
+    }
+    Ok(())
+}
+
 // Check both before provisioning and immediately before the upstream switch. Never
 // substitute the official seed for an unimported file or a broken routing state.
 fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
@@ -192,14 +221,30 @@ fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
         s.db.get_provider_by_id(&id, a)
             .map_err(|_| UNKNOWN)?
             .ok_or(UNKNOWN)?;
+    let common = if id == "default"
+        && row.meta.as_ref().and_then(|m| m.common_config_enabled) == Some(true)
+    {
+        s.db.get_config_snippet(a).map_err(|_| UNKNOWN)?
+    } else {
+        None
+    };
+    let mut expected = row.settings_config;
     let live = match a {
         AppType::Claude if exists(&crate::config::get_claude_settings_path())? => {
             let v = ProviderService::read_live_settings(a.clone()).map_err(|_| UNKNOWN)?;
+            if let Some(snippet) = common {
+                rejoin(
+                    &mut expected,
+                    serde_json::from_str(&snippet).map_err(|_| UNKNOWN)?,
+                )?;
+            }
             let mut imported = v.clone();
-            crate::services::provider::normalize_claude_models_in_value(&mut imported);
+            if id != "default" || !imports::keep_imported_models(&v) {
+                crate::services::provider::normalize_claude_models_in_value(&mut imported);
+            }
             if !v.is_object()
                 || v.get("env").is_some_and(|e| !e.is_object())
-                || imported != row.settings_config
+                || imported != expected
             {
                 return Err(UNKNOWN);
             }
@@ -210,7 +255,7 @@ fn baseline(s: &AppState, a: &AppType) -> Check<(String, Value)> {
                 | exists(&crate::codex_config::get_codex_auth_path())? =>
         {
             let v = crate::codex_config::read_codex_live_settings().map_err(|_| UNKNOWN)?;
-            codex_baseline(v, &row.settings_config)?
+            codex_baseline(v, &expected, common.as_deref())?
         }
         _ if id == format!("{}-official", a.as_str()) => Value::Null,
         _ => return Err(UNKNOWN),
@@ -810,15 +855,15 @@ mod tests {
         let old = bundle("first", "workspace", "old");
         let new = bundle("first", "workspace", "rotated");
         assert_eq!(
-            codex_baseline(new.clone(), &old).unwrap(),
-            codex_baseline(old.clone(), &old).unwrap()
+            codex_baseline(new.clone(), &old, None).unwrap(),
+            codex_baseline(old.clone(), &old, None).unwrap()
         );
         for changed in [
             bundle("second", "workspace", "new"),
             bundle("first", "another", "new"),
             bundle("first", "workspace", ""),
         ] {
-            assert!(codex_baseline(changed, &old).is_err());
+            assert!(codex_baseline(changed, &old, None).is_err());
         }
         for path in [
             "/config",
@@ -828,14 +873,14 @@ mod tests {
         ] {
             let mut changed = new.clone();
             *changed.pointer_mut(path).unwrap() = json!("other");
-            assert!(codex_baseline(changed, &old).is_err());
+            assert!(codex_baseline(changed, &old, None).is_err());
         }
         let third_party = "model_provider='other'\n[model_providers.other]\nname='third'\n";
         let mut a = old.clone();
         let mut b = new;
         a["config"] = json!(third_party);
         b["config"] = json!(third_party);
-        assert!(codex_baseline(b, &a).is_err());
+        assert!(codex_baseline(b, &a, None).is_err());
     }
 
     #[test]
@@ -1160,10 +1205,140 @@ mod tests {
         assert!(!eligible(&AppType::GrokBuild, "claude", true));
     }
 
+    // Exercise the actual startup import + migration, not a hand-built provider.
+    fn common_case(s: &AppState, rt: &tokio::runtime::Runtime, case: &str) {
+        use super::super::tests::pool;
+        use std::fs;
+        let claude = crate::config::get_claude_settings_path();
+        let codex = crate::codex_config::get_codex_config_path();
+        let mut json = json!({"env":{"DISABLE_AUTOUPDATER":"1"}});
+        let mut toml = "check_for_update_on_startup = false\n".to_owned();
+        if case == "common-mixed" {
+            json["env"]["ANTHROPIC_MODEL"] = json!("original");
+            json["permissions"] = json!({"allow":["Read"]});
+            toml.push_str("model = 'original'\n[features]\nshell_tool = true\n");
+        }
+        let files = [
+            (AppType::Claude, claude, json.to_string()),
+            (AppType::Codex, codex, toml),
+        ];
+        for (app, path, body) in &files {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+            if case == "common-extracted-first" {
+                let live = ProviderService::read_live_settings(app.clone()).unwrap();
+                let snippet = ProviderService::extract_common_config_snippet_from_settings(
+                    app.clone(),
+                    &live,
+                )
+                .unwrap();
+                s.db.set_config_snippet(app, Some(snippet)).unwrap();
+            }
+            assert!(ProviderService::import_default_config(s, app.clone()).unwrap());
+        }
+        s.db.init_default_official_providers().unwrap();
+        crate::initialize_common_config_snippets(s);
+        for (app, path, _) in &files {
+            let row = s.db.get_provider_by_id("default", app).unwrap().unwrap();
+            assert_eq!(row.meta.unwrap().common_config_enabled, Some(true));
+            assert!(!row
+                .settings_config
+                .to_string()
+                .contains(if *app == AppType::Claude {
+                    "DISABLE_AUTOUPDATER"
+                } else {
+                    "check_for_update_on_startup"
+                }));
+            let change = match (case, app) {
+                ("common-changed", AppType::Claude) => r#"{"env":{"DISABLE_AUTOUPDATER":"0"}}"#,
+                ("common-changed", _) => "check_for_update_on_startup = true\n",
+                ("common-removed", AppType::Claude) => "{}",
+                ("common-removed", _) => "",
+                ("common-provider-edit", AppType::Claude) => {
+                    r#"{"env":{"DISABLE_AUTOUPDATER":"1","ANTHROPIC_MODEL":"changed"}}"#
+                }
+                ("common-provider-edit", _) => {
+                    "check_for_update_on_startup = false\nmodel = 'changed'\n"
+                }
+                _ => continue,
+            };
+            fs::write(path, change).unwrap();
+        }
+        let before = files.each_ref().map(|(_, path, _)| fs::read(path).unwrap());
+        assert!(begin_login(s).unwrap());
+        let selected = targets(
+            s,
+            |a| matches!(a, AppType::Claude | AppType::Codex),
+            Run::Login,
+        );
+        let report = rt
+            .block_on(load(
+                s,
+                Run::Login,
+                selected,
+                4,
+                vec![pool(true), pool(false)],
+                |id, _, _| async move { Ok((pool(id == "17"), Secret::new("test-only"))) },
+            ))
+            .unwrap();
+        if matches!(
+            case,
+            "common-changed" | "common-removed" | "common-provider-edit"
+        ) {
+            assert!(report.enabled.is_empty());
+            for (app, _, _) in &files {
+                assert!(report.skipped[app.as_str()].0.contains(UNKNOWN));
+            }
+            assert_eq!(
+                files.each_ref().map(|(_, path, _)| fs::read(path).unwrap()),
+                before
+            );
+            return;
+        }
+        assert_eq!(report.enabled.len(), 2, "{:?}", report.lines);
+        for (app, _, _) in &files {
+            let item = report
+                .enabled
+                .iter()
+                .find(|v| v["app"] == app.as_str())
+                .unwrap();
+            assert_eq!(item["original_card_id"], "default");
+            assert_eq!(item["original_card_name"], "default");
+            assert!(current::provider_for(&s.db, app, Purpose::Direct)
+                .unwrap()
+                .is_some_and(|id| reserved(&id)));
+        }
+        rt.block_on(cleanup(s, 4)).unwrap();
+        crate::services::provider::claude_direct::settle_tombstones();
+        for (app, path, original) in &files {
+            assert_eq!(
+                current::provider_for(&s.db, app, Purpose::Direct)
+                    .unwrap()
+                    .as_deref(),
+                Some("default")
+            );
+            let restored = fs::read_to_string(path).unwrap();
+            if *app == AppType::Claude {
+                assert_eq!(serde_json::from_str::<Value>(&restored).unwrap(), json);
+            } else {
+                assert_eq!(
+                    restored.parse::<toml::Table>().unwrap(),
+                    original.parse::<toml::Table>().unwrap()
+                );
+            }
+        }
+    }
+
     #[test]
     fn first_login_matrix() {
         let Some(case) = std::env::var_os("MITUAN_FIRST_CASE") else {
             for kind in [
+                "common-only",
+                "common-extracted-first",
+                "common-mixed",
+                "common-changed",
+                "common-removed",
+                "common-provider-edit",
                 "fresh",
                 "import",
                 "import-legacy",
@@ -1217,6 +1392,9 @@ mod tests {
         let case = case.to_str().unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let s = AppState::new(std::sync::Arc::new(Database::init().unwrap()));
+        if case.starts_with("common-") {
+            return common_case(&s, &rt, case);
+        }
         if case == "upgrade" {
             device(&s).unwrap();
             assert!(!begin_login(&s).unwrap());

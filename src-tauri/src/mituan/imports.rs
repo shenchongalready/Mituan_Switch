@@ -8,6 +8,107 @@ use indexmap::IndexMap;
 
 const ID: &str = "default";
 
+// Model normalization invents three fallback keys and consumes SMALL_FAST_MODEL.
+// Keep the live model shape on a default card split by the startup migration.
+pub(crate) fn keep_imported_models(settings: &Value) -> bool {
+    ProviderService::extract_common_config_snippet_from_settings(AppType::Claude, settings)
+        .is_ok_and(|snippet| !snippet.is_empty() && snippet != "{}")
+}
+
+// The upstream Default route keeps an unused custom table (minus the key).
+// Undo just our own table in the same guarded TOML write as the switch.
+pub(crate) struct CodexReturn(toml_edit::Table);
+
+pub(crate) fn codex_return(
+    db: &Database,
+    op: &str,
+    target: Option<&str>,
+    route: &crate::live::project::codex::RouteWrite,
+) -> Option<CodexReturn> {
+    if op != crate::mode::state::op::SWITCH
+        || target != Some(ID)
+        || !matches!(route, crate::live::project::codex::RouteWrite::Default)
+    {
+        return None;
+    }
+    let app = AppType::Codex;
+    let from = current::direct_provider(db, &app).ok()??;
+    if !reserved(&from.id) {
+        return None;
+    }
+    let original = db.get_provider_by_id(ID, &app).ok()??;
+    let config = |p: &Provider| {
+        p.settings_config["config"]
+            .as_str()?
+            .parse::<toml_edit::DocumentMut>()
+            .ok()
+    };
+    if config(&original)?
+        .get("model_providers")
+        .is_some_and(|v| v.get("custom").is_some())
+    {
+        return None;
+    }
+    let row = config(&from)?;
+    let mut expected = row
+        .get("model_providers")?
+        .get("custom")?
+        .as_table()?
+        .clone();
+    expected.insert(
+        "experimental_bearer_token",
+        toml_edit::value(card_key(&from.settings_config)?),
+    );
+    Some(CodexReturn(expected))
+}
+
+impl crate::live::patch::toml::TomlDocPatch for CodexReturn {
+    fn apply_to(
+        &self,
+        _: &std::path::Path,
+        doc: &mut toml_edit::DocumentMut,
+    ) -> std::result::Result<(), crate::live::patch::LiveWriteError> {
+        use toml_edit::Item;
+        let points_to_custom =
+            |v: &Item| v.get("model_provider").and_then(Item::as_str) == Some("custom");
+        if !points_to_custom(doc.as_item())
+            || doc
+                .get("profiles")
+                .and_then(Item::as_table_like)
+                .is_some_and(|profiles| profiles.iter().any(|(_, p)| points_to_custom(p)))
+        {
+            return Ok(());
+        }
+        let Some(rows) = doc
+            .get_mut("model_providers")
+            .and_then(Item::as_table_like_mut)
+        else {
+            return Ok(());
+        };
+        let Some(custom) = rows.get("custom").and_then(Item::as_table) else {
+            return Ok(());
+        };
+        // The login-dependent flag is stamped at write time. The rest, including
+        // the credential, must be an exact match. Leave any member edits alone.
+        if custom.len() == self.0.len() + 1
+            && custom
+                .get("requires_openai_auth")
+                .and_then(Item::as_bool)
+                .is_some()
+            && self.0.iter().all(|(key, item)| {
+                custom
+                    .get(key)
+                    .and_then(Item::as_value)
+                    .zip(item.as_value())
+                    .is_some_and(|(a, b)| crate::live::patch::toml::same_value(a, b))
+            })
+        {
+            rows.remove("custom");
+        }
+        Ok(())
+    }
+}
+
 fn official(app: &AppType, p: &Provider) -> bool {
     if p.id != ID || !p.settings_config.is_object() {
         return false;
@@ -270,6 +371,29 @@ fn legacy_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_return_leaves_modified_or_referenced_tables_alone() {
+        use crate::live::patch::toml::TomlDocPatch;
+        let patch = CodexReturn(
+            "name='custom'\nexperimental_bearer_token='fixture'"
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap()
+                .into_table(),
+        );
+        for extra in [
+            "name2='member'",
+            "[profiles.work]\nmodel_provider='custom'",
+            "[model_providers.custom.http_headers]\nTest='1'",
+        ] {
+            let text = format!("model_provider='custom'\n[model_providers.custom]\nname='custom'\nexperimental_bearer_token='fixture'\nrequires_openai_auth=false\n{extra}\n");
+            let mut doc = text.parse::<toml_edit::DocumentMut>().unwrap();
+            patch
+                .apply_to(std::path::Path::new("config.toml"), &mut doc)
+                .unwrap();
+            assert_eq!(doc.to_string(), text);
+        }
+    }
+
     #[test]
     #[serial_test::serial]
     fn claude_login_only_not_custom_endpoint() {

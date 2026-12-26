@@ -1312,7 +1312,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
                 ));
             }
             let mut v = read_json_file::<Value>(&settings_path)?;
-            let _ = normalize_claude_models_in_value(&mut v);
+            if !crate::mituan::imports::keep_imported_models(&v) { normalize_claude_models_in_value(&mut v); } // MITUAN
             v
         }
         AppType::ClaudeDesktop => {

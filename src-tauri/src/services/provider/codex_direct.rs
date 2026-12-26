@@ -1463,6 +1463,8 @@ pub(crate) fn run_with_edits(
     if let Some(edits) = edits {
         config_steps.push(edits);
     }
+    let restore = crate::mituan::imports::codex_return(db, op, pending.pointer.as_deref(), &config.route); // MITUAN
+    if let Some(patch) = &restore { config_steps.push(patch); } // MITUAN
     config_steps.push(&config);
     let config_patch = TomlSteps(config_steps);
 
