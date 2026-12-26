@@ -158,8 +158,8 @@
           <RegistrySearch Id="PrevInstallDirNoName" Root="HKCU" Key="Software\mituanswitch\\{{product_name}}" Type="raw" />
         </Property>
 
-        <!-- launch app checkbox -->
-        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchApp)" />
+        <!-- MITUAN: 中文安装包的 loc.LaunchApp 仍为英文，完成页直接使用中文。 -->
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="启动 Mituan Switch" />
         <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1"/>
         <CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
 
