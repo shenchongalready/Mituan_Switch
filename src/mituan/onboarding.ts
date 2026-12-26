@@ -37,7 +37,6 @@ export function hasMituanCardOnPage(): boolean {
     '[data-tour="provider-card"]',
   );
   for (const card of cards) {
-    if (card.dataset.mituanManaged === "true") return true;
     const srOnly = card.querySelectorAll(".sr-only");
     for (const node of srOnly) {
       if (node.textContent === MANAGED_CARD_EDIT_REASON) return true;
@@ -46,6 +45,8 @@ export function hasMituanCardOnPage(): boolean {
   return false;
 }
 
+// 在 src/mituan/ 内就地改写步骤表，避免改动 OnboardingTour.tsx 与 ProviderCard.tsx 增加上游合并触点；
+// 卡片是否为米团受管卡依赖 protectCard 注入、经 DisabledReason 渲染进 .sr-only 的不可编辑提示（MANAGED_CARD_EDIT_REASON）。
 function configureProvidersTourStep(): void {
   const step = TOUR_STEPS.find((item) => item.id === "providers");
   if (!step) return;
