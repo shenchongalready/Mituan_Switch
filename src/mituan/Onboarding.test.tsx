@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
 import { TOUR_STEPS } from "@/components/OnboardingTour";
+import { ProviderCard } from "@/components/providers/ProviderCard";
 import i18n, { ensureLocaleLoaded, i18nReady } from "@/i18n";
 import { startOnboardingTour } from "@/lib/onboardingTour";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -429,7 +430,17 @@ it("explains hidden-by-default uninstalled tools in step 9 (appsPage) and avoids
   expect(t(step9.bodyKeys[0])).toContain("一款都没检测到时，会先全部显示。");
 
   for (const step of TOUR_STEPS) {
-    for (const key of [step.titleKey, ...step.bodyKeys, step.calloutKey]) {
+    const targetKeys = step.targets.flatMap((target) => [
+      ...(target.bodyKeys ?? []),
+      target.calloutKey ?? undefined,
+    ]);
+    for (const key of [
+      step.titleKey,
+      ...step.bodyKeys,
+      step.calloutKey,
+      step.missingCalloutKey,
+      ...targetKeys,
+    ]) {
       if (!key) continue;
       const text = t(key);
       expect(text).not.toMatch(/一键|轻松|随时|集中管理|为你|帮助你/);
@@ -453,4 +464,127 @@ it("replaces gear icon wording with settings icon in step 10 (usage) callout acr
   const zhTwCallout = tZhTw(step10.calloutKey!);
   expect(zhTwCallout).not.toContain("齒輪");
   expect(zhTwCallout).toContain("設定圖示");
+});
+
+it("shows pre-seeded card guidance on step 3 when no Mituan card is on the page, and keeps Mituan card copy when a Mituan card is present", async () => {
+  expect(TOUR_STEPS).toHaveLength(11);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.dataset.tour === "provider-card") {
+        return new DOMRect(260, 140, 680, 68);
+      }
+      return new DOMRect();
+    },
+  );
+
+  // 1) 无工具检测到时：页面只有预置官方卡片（如 Claude Official），没有米团卡片
+  const officialOnlyView = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+        <ProviderCard
+          appId="claude"
+          provider={{
+            id: "claude-official",
+            name: "Claude Official",
+            category: "official",
+            websiteUrl: "https://www.anthropic.com/claude-code",
+            settingsConfig: { env: {} },
+          }}
+          isCurrent={false}
+          presentation={{
+            chips: [{ key: "official", label: "官方", tone: "outline" }],
+            buttons: [{ key: "switch", label: "切换", onClick: vi.fn() }],
+          }}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+        <FirstRunNoticeDialog />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  act(() => startOnboardingTour());
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+
+  expect(await screen.findByText("切换与管理卡片")).toBeVisible();
+  expect(screen.getByTestId("tour-spotlight")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "当前工具还没有米团卡片，这里显示的是预置的官方或原有卡片。装好工具后，到「米团账号」点「同步全部卡片」，米团卡片就会出现在这里，切换后重开工具生效。",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/每张米团卡片对应一个号池/)).toBeNull();
+  expect(screen.queryByText("米团卡片由账号同步，不能手动编辑。")).toBeNull();
+
+  officialOnlyView.unmount();
+  resetOnboardingSeenForTest();
+  localStorage.clear();
+
+  // 2) 有米团卡片时：保持原有文字、提示条与卡片高亮
+  const withMituanView = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+        <ProviderCard
+          appId="claude"
+          provider={{
+            id: "mituan-device-4-claude-gpt-10",
+            name: "米团 · GPT",
+            settingsConfig: {
+              env: {
+                ANTHROPIC_BASE_URL: "https://gateway.mituan.example",
+                ANTHROPIC_AUTH_TOKEN: "demo",
+              },
+            },
+          }}
+          isCurrent
+          presentation={{
+            tone: "direct",
+            status: { label: "使用中", dot: "direct" },
+            chips: [],
+            buttons: [],
+          }}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+        <ProviderCard
+          appId="claude"
+          provider={{
+            id: "claude-official",
+            name: "Claude Official",
+            category: "official",
+            websiteUrl: "https://www.anthropic.com/claude-code",
+            settingsConfig: { env: {} },
+          }}
+          isCurrent={false}
+          presentation={{
+            chips: [{ key: "official", label: "官方", tone: "outline" }],
+            buttons: [{ key: "switch", label: "切换", onClick: vi.fn() }],
+          }}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+        <FirstRunNoticeDialog />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  act(() => startOnboardingTour());
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+
+  expect(await screen.findByText("切换与管理卡片")).toBeVisible();
+  expect(screen.getByTestId("tour-spotlight")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "每张米团卡片对应一个号池。有「切换」按钮时，点它写入配置，重开工具后生效。可同时接入多家供应商的工具，还要在工具里选择模型。",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText("米团卡片由账号同步，不能手动编辑。")).toBeVisible();
+  expect(screen.queryByText(/当前工具还没有米团卡片/)).toBeNull();
+
+  withMituanView.unmount();
 });

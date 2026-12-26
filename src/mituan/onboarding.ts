@@ -1,3 +1,9 @@
+import { TOUR_STEPS, type TourAnchor } from "@/components/OnboardingTour";
+
+type TourTarget = (typeof TOUR_STEPS)[number]["targets"][number];
+
+export const MANAGED_CARD_EDIT_REASON = "请从米团账号刷新卡片";
+
 // Keep the Mituan instructions next to the account flow. Unchanged steps and
 // navigation labels still come from the active upstream language.
 export const mituanTour = {
@@ -8,8 +14,10 @@ export const mituanTour = {
   cards:
     "每张米团卡片对应一个号池。有「切换」按钮时，点它写入配置，重开工具后生效。可同时接入多家供应商的工具，还要在工具里选择模型。",
   synced: "米团卡片由账号同步，不能手动编辑。",
+  noMituanCards:
+    "当前工具还没有米团卡片，这里显示的是预置的官方或原有卡片。装好工具后，到「米团账号」点「同步全部卡片」，米团卡片就会出现在这里，切换后重开工具生效。",
   empty:
-    "当前工具还没有卡片。安装好工具后，可到「米团账号」点「同步全部卡片」。",
+    "当前工具还没有卡片。装好工具后，到「米团账号」点「同步全部卡片」，米团卡片就会出现在这里。",
   add: "米团卡片会自动生成，不用手动添加。想接入自己的服务商，点「添加供应商」，按提示填写名称、请求地址等信息。",
   minimax:
     "用 MiniMax 池时，Codex 和 Claude Desktop 用路由或聚合，Antigravity 用直连，Grok Build 需手动开启路由、选择 MiniMax 卡片并重开工具。",
@@ -23,12 +31,58 @@ export const mituanTour = {
     "在「设置 → 关于」可以检查更新，开启或关闭「自动下载更新」，也可以点「使用教程」重看这份引导。",
 };
 
+export function hasMituanCardOnPage(): boolean {
+  if (typeof document === "undefined") return false;
+  const cards = document.querySelectorAll<HTMLElement>(
+    '[data-tour="provider-card"]',
+  );
+  for (const card of cards) {
+    if (card.dataset.mituanManaged === "true") return true;
+    const srOnly = card.querySelectorAll(".sr-only");
+    for (const node of srOnly) {
+      if (node.textContent === MANAGED_CARD_EDIT_REASON) return true;
+    }
+  }
+  return false;
+}
+
+function configureProvidersTourStep(): void {
+  const step = TOUR_STEPS.find((item) => item.id === "providers");
+  if (!step) return;
+
+  const managedTarget: TourTarget = { groups: [] };
+  Object.defineProperty(managedTarget, "groups", {
+    enumerable: true,
+    configurable: true,
+    get(): TourAnchor[][] {
+      return hasMituanCardOnPage() ? [["provider-card"]] : [];
+    },
+  });
+
+  step.targets = [
+    managedTarget,
+    {
+      groups: [["provider-card"]],
+      bodyKeys: ["mituanTour.noMituanCards"],
+      calloutKey: null,
+    },
+    {
+      groups: [["provider-empty"]],
+      bodyKeys: ["mituanTour.empty"],
+      calloutKey: null,
+    },
+  ];
+}
+
+configureProvidersTourStep();
+
 const seenKey = "mituan.onboarding.seen";
 let seenInMemory = false;
 
 // Claim the automatic display only after the unlocked host receives it. Skips,
 // interruptions and repeated requests must not bring it back on the next login.
 export function claimTour(replay: boolean): boolean {
+  configureProvidersTourStep();
   try {
     if (!replay && (seenInMemory || localStorage.getItem(seenKey) === "1"))
       return false;

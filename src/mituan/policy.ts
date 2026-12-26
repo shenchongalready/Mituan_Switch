@@ -1,4 +1,4 @@
-import { mituanTour } from "./onboarding";
+import { MANAGED_CARD_EDIT_REASON, mituanTour } from "./onboarding";
 
 // MITUAN: product entry points, kept separate from upstream capabilities.
 export const DATA_DIR_NAME = ".mituan-switch";
@@ -240,6 +240,6 @@ export function protectCard(
   if (!managed(id)) return data;
   return {
     ...data,
-    editDisabledReason: "请从米团账号刷新卡片",
+    editDisabledReason: MANAGED_CARD_EDIT_REASON,
   };
 }
