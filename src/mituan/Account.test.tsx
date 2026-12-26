@@ -708,7 +708,7 @@ it("keeps local sessions scoped to supported tools and names the local estimate"
     APP_IDS.filter((id) => id !== "claude-desktop").sort(),
   );
   expect(zh.usage.totalCost).toBe("按官方标价估算");
-  expect(zh.usage.costLabel).toBe("按官方标价估算");
+  expect(zh.usage.cost).toBe("估算成本");
 });
 
 it.each([true, false])(
@@ -830,7 +830,8 @@ it("brands all eight languages on load, including fallback resources", async () 
   for (const { id } of LANGUAGES) {
     await ensureLocaleLoaded(id);
     const loaded = i18n.getResourceBundle(id, "translation");
-    expect(loaded.app.title).toBe("Mituan Switch");
+    expect(loaded.firstRunNotice.title).toContain("Mituan Switch");
+    for (const app of APP_IDS) expect(loaded.apps[app]?.trim()).toBeTruthy();
     expect(loaded.settings.starPrompt).toContain("Mituan Switch");
     expect(loaded.autoUpdate.toggleHelp).not.toMatch(
       /portable|便携|ccswitch\.io/i,

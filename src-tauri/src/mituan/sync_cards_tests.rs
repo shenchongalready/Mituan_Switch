@@ -205,12 +205,13 @@ fn isolated_sync() {
                     assert_eq!(item["reason"], "模型已恢复为 gpt-6.3-astra", "{a:?}");
                     assert_eq!(item["model_restored"], true);
                 }
-                // Upstream clears per-model effort when restoring the default model.
+                // Direct saves of the same third-party card keep the user’s effort, not the model.
                 let doc = fs::read_to_string(&paths[1])
                     .unwrap()
                     .parse::<toml::Table>()
                     .unwrap();
-                assert!(doc.get("model_reasoning_effort").is_none());
+                assert_eq!(doc["model"].as_str(), Some("gpt-6.3-astra"));
+                assert_eq!(doc["model_reasoning_effort"].as_str(), Some("low"));
             } else {
                 assert_eq!(calls, 0);
                 assert_eq!(report["conflicts"].as_array().unwrap().len(), tools.len());

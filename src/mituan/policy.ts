@@ -40,6 +40,8 @@ export function brandLocale<T>(resource: T, language: string): T {
         : value,
     ),
   );
+  // Dynamic apps.<id> keys are missing for some supported tools. Prefer existing translations.
+  if (branded?.apps) branded.apps = { ...toolNames, ...branded.apps };
   if (branded?.pluginsPage) {
     if (language === "zh") {
       branded.pluginsPage.loading =
