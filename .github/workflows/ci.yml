@@ -94,11 +94,12 @@ jobs:
 
   backend:
     name: Backend Checks
-    # MITUAN: PR 固定走 GitHub，push 的 Rust 任务各用专属实例，变量留空回退。
+    # MITUAN: PR 固定走 GitHub，push 的 Rust 任务按平台选实例，变量留空回退。
     runs-on: >-
       ${{ github.event_name == 'push' &&
           ((matrix.os == 'ubuntu-22.04' && vars.CI_LINUX_RUST_RUNNER) ||
-           (matrix.os == 'windows-2025' && vars.CI_WINDOWS_RUNNER)) || matrix.os }}
+           (matrix.os == 'windows-2025' && vars.CI_WINDOWS_RUNNER) ||
+           (matrix.os == 'macos-15' && vars.CI_MACOS_RUNNER)) || matrix.os }}
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     timeout-minutes: 45
@@ -109,8 +110,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # MITUAN: Linux 跑原来的两组测试，Windows 仅检查编译。
-        os: [ubuntu-22.04, windows-2025]
+        # MITUAN: Linux 跑原来的两组测试，Windows 和 macOS 只检查本机架构的编译。
+        os: [ubuntu-22.04, windows-2025, macos-15]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -197,13 +198,17 @@ jobs:
         working-directory: src-tauri
         run: cp Cargo.lock mituan-account/Cargo.lock
 
-      # MITUAN: 专属实例在签出目录外保留 Cargo 产物，变量仅对本次检查生效。
+      # MITUAN: 在签出目录外保留 CI 产物，Mac 用 Build 卷，发布任务仍用各自的 target。
       - name: Use local Rust target
         if: runner.environment == 'self-hosted'
         shell: bash
         run: |
           home="$HOME"
           if [[ "$RUNNER_OS" == "Windows" ]]; then home="$(cygpath -am "$USERPROFILE")"; fi
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            home="/Volumes/Build/MituanDevelopment"
+            test -d "$home"
+          fi
           target="$home/.cache/mituan-switch-ci/target"
           mkdir -p "$target"
           if [[ -z "$(ls -A "$target")" ]]; then echo "Cargo target: empty"; else echo "Cargo target: existing"; fi
@@ -227,7 +232,7 @@ jobs:
           cargo test --locked --lib mituan:: -- --test-threads=1
           cargo test --manifest-path mituan-account/Cargo.toml --lib
 
-      - name: Check Windows compilation
-        if: runner.os == 'Windows'
+      - name: Check ${{ runner.os }} compilation
+        if: runner.os == 'Windows' || runner.os == 'macOS'
         working-directory: src-tauri
         run: cargo check --locked
