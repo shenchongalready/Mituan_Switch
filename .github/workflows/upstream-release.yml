@@ -1,0 +1,53 @@
+name: Check CC Switch releases
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # 每天北京时间 09:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-release-notice
+
+jobs:
+  check:
+    if: github.repository == 'shenchongalready/Mituan_Switch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare the latest stable release with main
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const { data: release } = await github.rest.repos.getLatestRelease({
+              owner: 'farion1231', repo: 'cc-switch'
+            })
+            const { data: file } = await github.rest.repos.getContent({
+              ...context.repo, ref: 'main', path: 'package.json'
+            })
+            const baseline = JSON.parse(Buffer.from(file.content, 'base64')).version
+            const latest = release.tag_name.replace(/^v/, '')
+            if (![baseline, latest].every(v => /^\d+\.\d+\.\d+$/.test(v))) {
+              throw new Error('Expected two stable major.minor.patch versions')
+            }
+            core.info(`main v${baseline}, upstream v${latest}`)
+            if (latest.localeCompare(baseline, 'en', { numeric: true }) <= 0) {
+              return core.info('No newer release')
+            }
+
+            const title = `上游 CC Switch 发布 v${latest}`
+            const link = `[上游发布说明](${release.html_url})`
+            const pages = github.paginate.iterator(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'all', per_page: 100
+            })
+            for await (const { data } of pages) {
+              const found = data.find(i => !i.pull_request &&
+                (i.title === title || i.body?.includes(link)))
+              if (found) return core.info(`Already notified in #${found.number} (${found.state})`)
+            }
+            const { data: issue } = await github.rest.issues.create({
+              ...context.repo, title, body: `${link}\n\n当前基线 v${baseline}`
+            })
+            core.info(`Created #${issue.number}`)
