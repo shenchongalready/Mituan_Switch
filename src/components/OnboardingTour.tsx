@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 export type TourAnchor =
   | "apps"
   | "nav-apps"
+  | "mituan-card" // MITUAN
   | "provider-card"
   | "provider-empty"
   | "add-provider"
@@ -138,7 +139,12 @@ export const TOUR_STEPS: TourStep[] = [
     bodyKeys: ["mituanTour.cards"],
     calloutKey: "mituanTour.synced",
     targets: [
-      { groups: [["provider-card"]] },
+      { groups: [["mituan-card"]] }, // MITUAN
+      {
+        groups: [["provider-card"]],
+        bodyKeys: ["mituanTour.noMituanCards"], // MITUAN
+        calloutKey: null, // MITUAN
+      },
       // 新装、还没有供应商：圈空列表内容区，说明如何添加第一家
       {
         groups: [["provider-empty"]],

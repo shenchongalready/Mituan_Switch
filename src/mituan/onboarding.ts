@@ -1,9 +1,3 @@
-import { TOUR_STEPS, type TourAnchor } from "@/components/OnboardingTour";
-
-type TourTarget = (typeof TOUR_STEPS)[number]["targets"][number];
-
-export const MANAGED_CARD_EDIT_REASON = "请从米团账号刷新卡片";
-
 // Keep the Mituan instructions next to the account flow. Unchanged steps and
 // navigation labels still come from the active upstream language.
 export const mituanTour = {
@@ -31,59 +25,12 @@ export const mituanTour = {
     "在「设置 → 关于」可以检查更新，开启或关闭「自动下载更新」，也可以点「使用教程」重看这份引导。",
 };
 
-export function hasMituanCardOnPage(): boolean {
-  if (typeof document === "undefined") return false;
-  const cards = document.querySelectorAll<HTMLElement>(
-    '[data-tour="provider-card"]',
-  );
-  for (const card of cards) {
-    const srOnly = card.querySelectorAll(".sr-only");
-    for (const node of srOnly) {
-      if (node.textContent === MANAGED_CARD_EDIT_REASON) return true;
-    }
-  }
-  return false;
-}
-
-// 在 src/mituan/ 内就地改写步骤表，避免改动 OnboardingTour.tsx 与 ProviderCard.tsx 增加上游合并触点；
-// 卡片是否为米团受管卡依赖 protectCard 注入、经 DisabledReason 渲染进 .sr-only 的不可编辑提示（MANAGED_CARD_EDIT_REASON）。
-function configureProvidersTourStep(): void {
-  const step = TOUR_STEPS.find((item) => item.id === "providers");
-  if (!step) return;
-
-  const managedTarget: TourTarget = { groups: [] };
-  Object.defineProperty(managedTarget, "groups", {
-    enumerable: true,
-    configurable: true,
-    get(): TourAnchor[][] {
-      return hasMituanCardOnPage() ? [["provider-card"]] : [];
-    },
-  });
-
-  step.targets = [
-    managedTarget,
-    {
-      groups: [["provider-card"]],
-      bodyKeys: ["mituanTour.noMituanCards"],
-      calloutKey: null,
-    },
-    {
-      groups: [["provider-empty"]],
-      bodyKeys: ["mituanTour.empty"],
-      calloutKey: null,
-    },
-  ];
-}
-
-configureProvidersTourStep();
-
 const seenKey = "mituan.onboarding.seen";
 let seenInMemory = false;
 
 // Claim the automatic display only after the unlocked host receives it. Skips,
 // interruptions and repeated requests must not bring it back on the next login.
 export function claimTour(replay: boolean): boolean {
-  configureProvidersTourStep();
   try {
     if (!replay && (seenInMemory || localStorage.getItem(seenKey) === "1"))
       return false;

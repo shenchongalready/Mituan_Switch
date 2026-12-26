@@ -12,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
 import { TOUR_STEPS } from "@/components/OnboardingTour";
 import { ProviderCard } from "@/components/providers/ProviderCard";
+import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
 import i18n, { ensureLocaleLoaded, i18nReady } from "@/i18n";
 import { startOnboardingTour } from "@/lib/onboardingTour";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -466,19 +467,41 @@ it("replaces gear icon wording with settings icon in step 10 (usage) callout acr
   expect(zhTwCallout).toContain("設定圖示");
 });
 
-it("shows pre-seeded card guidance on step 3 when no Mituan card is on the page, and keeps Mituan card copy when a Mituan card is present", async () => {
+it("spotlights the Mituan card on step 3 when an official card precedes it, falls back to the first card without Mituan cards, and spotlights the empty state when empty", async () => {
   expect(TOUR_STEPS).toHaveLength(11);
+  // SPOT_PADDING = 6 in OnboardingTour.tsx
+  const padRect = (x: number, y: number, w: number, h: number) => ({
+    top: `${y - 6}px`,
+    left: `${x - 6}px`,
+    width: `${w + 12}px`,
+    height: `${h + 12}px`,
+  });
+
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      if (this.dataset.tour === "provider-card") {
-        return new DOMRect(260, 140, 680, 68);
+      if (
+        this.dataset.tour === "provider-card" ||
+        this.dataset.tour === "mituan-card"
+      ) {
+        const allCards = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-tour="provider-card"], [data-tour="mituan-card"]',
+          ),
+        );
+        const cardIndex = allCards.indexOf(this);
+        if (cardIndex !== -1) {
+          return new DOMRect(260, 120 + cardIndex * 100, 680, 68);
+        }
+      }
+      if (this.dataset.tour === "provider-empty") {
+        return new DOMRect(310, 180, 480, 220);
       }
       return new DOMRect();
     },
   );
 
-  // 1) 无工具检测到时：页面只有预置官方卡片（如 Claude Official），没有米团卡片
-  const officialOnlyView = render(
+  // 1) 官方卡在前（y=120）、米团卡在后（y=220）：亮框落到米团卡片位置
+  const officialFirstView = render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider delayDuration={0} skipDelayDuration={0}>
         <ProviderCard
@@ -490,42 +513,17 @@ it("shows pre-seeded card guidance on step 3 when no Mituan card is on the page,
             websiteUrl: "https://www.anthropic.com/claude-code",
             settingsConfig: { env: {} },
           }}
-          isCurrent={false}
+          isCurrent
           presentation={{
+            tone: "direct",
+            status: { label: "使用中", dot: "direct" },
             chips: [{ key: "official", label: "官方", tone: "outline" }],
-            buttons: [{ key: "switch", label: "切换", onClick: vi.fn() }],
+            buttons: [],
           }}
           onEdit={vi.fn()}
           onDelete={vi.fn()}
           onOpenWebsite={vi.fn()}
         />
-        <FirstRunNoticeDialog />
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
-
-  act(() => startOnboardingTour());
-  fireEvent.keyDown(window, { key: "ArrowRight" });
-  fireEvent.keyDown(window, { key: "ArrowRight" });
-
-  expect(await screen.findByText("切换与管理卡片")).toBeVisible();
-  expect(screen.getByTestId("tour-spotlight")).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      "当前工具还没有米团卡片，这里显示的是预置的官方或原有卡片。装好工具后，到「米团账号」点「同步全部卡片」，米团卡片就会出现在这里，切换后重开工具生效。",
-    ),
-  ).toBeVisible();
-  expect(screen.queryByText(/每张米团卡片对应一个号池/)).toBeNull();
-  expect(screen.queryByText("米团卡片由账号同步，不能手动编辑。")).toBeNull();
-
-  officialOnlyView.unmount();
-  resetOnboardingSeenForTest();
-  localStorage.clear();
-
-  // 2) 有米团卡片时：保持原有文字、提示条与卡片高亮
-  const withMituanView = render(
-    <QueryClientProvider client={new QueryClient()}>
-      <TooltipProvider delayDuration={0} skipDelayDuration={0}>
         <ProviderCard
           appId="claude"
           provider={{
@@ -538,17 +536,55 @@ it("shows pre-seeded card guidance on step 3 when no Mituan card is on the page,
               },
             },
           }}
-          isCurrent
+          isCurrent={false}
           presentation={{
-            tone: "direct",
-            status: { label: "使用中", dot: "direct" },
             chips: [],
-            buttons: [],
+            buttons: [{ key: "switch", label: "切换", onClick: vi.fn() }],
           }}
           onEdit={vi.fn()}
           onDelete={vi.fn()}
           onOpenWebsite={vi.fn()}
         />
+        <FirstRunNoticeDialog />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  expect(document.querySelectorAll('[data-tour="provider-card"]')).toHaveLength(
+    1,
+  );
+  expect(document.querySelectorAll('[data-tour="mituan-card"]')).toHaveLength(
+    1,
+  );
+
+  act(() => startOnboardingTour());
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+
+  expect(await screen.findByText("切换与管理卡片")).toBeVisible();
+  const mituanSpot = screen.getByTestId("tour-spotlight");
+  expect({
+    top: mituanSpot.style.top,
+    left: mituanSpot.style.left,
+    width: mituanSpot.style.width,
+    height: mituanSpot.style.height,
+  }).toEqual(padRect(260, 220, 680, 68));
+  expect(
+    screen.getByText(
+      "每张米团卡片对应一个号池。有「切换」按钮时，点它写入配置，重开工具后生效。可同时接入多家供应商的工具，还要在工具里选择模型。",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText("米团卡片由账号同步，不能手动编辑。")).toBeVisible();
+  expect(screen.queryByText(/当前工具还没有米团卡片/)).toBeNull();
+
+  officialFirstView.unmount();
+  resetOnboardingSeenForTest();
+  localStorage.clear();
+
+  // 2) 没有米团卡片（两张普通卡片：第一张 y=120，第二张 y=220）：亮框落到第一张卡片位置
+  const noMituanView = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider delayDuration={0} skipDelayDuration={0}>
         <ProviderCard
           appId="claude"
           provider={{
@@ -567,6 +603,64 @@ it("shows pre-seeded card guidance on step 3 when no Mituan card is on the page,
           onDelete={vi.fn()}
           onOpenWebsite={vi.fn()}
         />
+        <ProviderCard
+          appId="claude"
+          provider={{
+            id: "custom-relay",
+            name: "Custom Relay",
+            websiteUrl: "https://relay.example.com",
+            settingsConfig: { env: {} },
+          }}
+          isCurrent={false}
+          presentation={{
+            chips: [],
+            buttons: [{ key: "switch", label: "切换", onClick: vi.fn() }],
+          }}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+        <FirstRunNoticeDialog />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  expect(document.querySelectorAll('[data-tour="provider-card"]')).toHaveLength(
+    2,
+  );
+  expect(document.querySelectorAll('[data-tour="mituan-card"]')).toHaveLength(
+    0,
+  );
+
+  act(() => startOnboardingTour());
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+  fireEvent.keyDown(window, { key: "ArrowRight" });
+
+  expect(await screen.findByText("切换与管理卡片")).toBeVisible();
+  const firstCardSpot = screen.getByTestId("tour-spotlight");
+  expect({
+    top: firstCardSpot.style.top,
+    left: firstCardSpot.style.left,
+    width: firstCardSpot.style.width,
+    height: firstCardSpot.style.height,
+  }).toEqual(padRect(260, 120, 680, 68));
+  expect(
+    screen.getByText(
+      "当前工具还没有米团卡片，这里显示的是预置的官方或原有卡片。装好工具后，到「米团账号」点「同步全部卡片」，米团卡片就会出现在这里，切换后重开工具生效。",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/每张米团卡片对应一个号池/)).toBeNull();
+  expect(screen.queryByText("米团卡片由账号同步，不能手动编辑。")).toBeNull();
+
+  noMituanView.unmount();
+  resetOnboardingSeenForTest();
+  localStorage.clear();
+
+  // 3) 空列表：亮框圈住空状态（provider-empty）
+  const emptyListView = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+        <ProviderEmptyState appId="claude" />
         <FirstRunNoticeDialog />
       </TooltipProvider>
     </QueryClientProvider>,
@@ -577,14 +671,21 @@ it("shows pre-seeded card guidance on step 3 when no Mituan card is on the page,
   fireEvent.keyDown(window, { key: "ArrowRight" });
 
   expect(await screen.findByText("切换与管理卡片")).toBeVisible();
-  expect(screen.getByTestId("tour-spotlight")).toBeInTheDocument();
+  const emptySpot = screen.getByTestId("tour-spotlight");
+  expect({
+    top: emptySpot.style.top,
+    left: emptySpot.style.left,
+    width: emptySpot.style.width,
+    height: emptySpot.style.height,
+  }).toEqual(padRect(310, 180, 480, 220));
   expect(
     screen.getByText(
-      "每张米团卡片对应一个号池。有「切换」按钮时，点它写入配置，重开工具后生效。可同时接入多家供应商的工具，还要在工具里选择模型。",
+      "当前工具还没有卡片。装好工具后，到「米团账号」点「同步全部卡片」，米团卡片就会出现在这里。",
     ),
   ).toBeVisible();
-  expect(screen.getByText("米团卡片由账号同步，不能手动编辑。")).toBeVisible();
+  expect(screen.queryByText(/每张米团卡片对应一个号池/)).toBeNull();
   expect(screen.queryByText(/当前工具还没有米团卡片/)).toBeNull();
+  expect(screen.queryByText("米团卡片由账号同步，不能手动编辑。")).toBeNull();
 
-  withMituanView.unmount();
+  emptyListView.unmount();
 });
