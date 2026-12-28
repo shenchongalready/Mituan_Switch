@@ -692,3 +692,55 @@ async fn queries_share_one_http_client_without_taking_the_mutation_lock() {
     assert!(a.4.try_write().is_err());
     assert!(std::ptr::eq(a.client(), a.client()));
 }
+
+// Keep the upstream fixtures intact. The same subset is checked in toolPolicy.test.ts.
+#[test]
+fn retained_tool_constants_match_shared_fixtures() {
+    let constants: Value =
+        serde_json::from_str(include_str!("../../../tests/config/backendConstants.json")).unwrap();
+    let specs: Vec<Value> =
+        serde_json::from_str(include_str!("../../../tests/config/appSpecs.json")).unwrap();
+    assert_eq!(
+        json!(crate::scope::Feature::ALL.map(crate::scope::Feature::as_str)),
+        constants["features"]
+    );
+    assert_eq!(crate::tray::TRAY_APPS.as_slice(), &TOOLS);
+    for app in TOOLS {
+        let id = app.as_str();
+        let spec = specs.iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(json!(app.spec()), *spec);
+        assert_eq!(
+            json!(crate::services::profile::ProfileScope::for_app(&app).map(|s| s.as_str())),
+            constants["profileScopeByApp"][id]
+        );
+        for row in constants["providerNeedsRouting"].as_array().unwrap() {
+            let provider: Provider = serde_json::from_value(row["provider"].clone()).unwrap();
+            assert_eq!(
+                json!(crate::tray::provider_needs_routing(&app, &provider)),
+                row["needsRouting"][id]
+            );
+        }
+    }
+    for row in constants["appOrder"].as_array().unwrap() {
+        let saved: Vec<String> = serde_json::from_value(row["saved"].clone()).unwrap();
+        let ordered: Vec<_> = AppType::ordered(Some(&saved))
+            .into_iter()
+            .filter(supported)
+            .map(|a| a.as_str().to_owned())
+            .collect();
+        let expected: Vec<_> = row["ordered"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|id| TOOLS.iter().any(|a| a.as_str() == id.as_str().unwrap()))
+            .collect();
+        assert_eq!(json!(ordered), json!(expected));
+        assert_eq!(ordered.len(), TOOLS.len());
+    }
+    for (url, flag) in constants["peakPricingByUrl"].as_object().unwrap() {
+        assert_eq!(
+            json!(crate::proxy::usage::peak_pricing::on_by_default(url)),
+            *flag
+        );
+    }
+}

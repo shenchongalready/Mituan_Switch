@@ -1,3 +1,9 @@
+import constants from "../../tests/config/backendConstants.json";
+import specs from "../../tests/config/appSpecs.json";
+import { APP_PROFILE_SCOPE } from "@/components/profiles/scope";
+import { APP_SPECS } from "@/config/appSpecs";
+import { providerNeedsRouting } from "@/utils/providerCapabilities";
+import { peakPricingOnByDefault } from "@/components/providers/forms/PeakPricingField";
 import { describe, expect, it } from "vitest";
 import enLocale from "@/i18n/locales/en.json";
 import zhTwLocale from "@/i18n/locales/zh-TW.json";
@@ -406,4 +412,26 @@ describe("cardDisplayName and orderCardsForDisplay pure helpers", () => {
       officialOriginal,
     ]);
   });
+});
+
+it("matches the same unchanged capability, routing, ordering and pricing fixtures as Rust for the retained tools", () => {
+  expect(FEATURE_IDS).toEqual(constants.features);
+  for (const id of displayTools) {
+    const { additive, localProxy, routeMode, stack, desktopApp, restartToApply } = APP_SPECS[id];
+    expect({ id, additive, localProxy, routeMode, stack, desktopApp, restartToApply })
+      .toEqual(specs.find((row) => row.id === id));
+    expect(APP_PROFILE_SCOPE[id] ?? null).toBe(constants.profileScopeByApp[id]);
+    for (const row of constants.providerNeedsRouting) {
+      expect(providerNeedsRouting(id, row.provider as unknown as Provider), id)
+        .toBe(row.needsRouting[id]);
+    }
+  }
+  for (const row of constants.appOrder) {
+    expect(orderAppIds(row.saved)).toEqual(
+      row.ordered.filter((id) => displayTools.some((tool) => tool === id)),
+    );
+  }
+  for (const [url, flag] of Object.entries(constants.peakPricingByUrl)) {
+    expect(peakPricingOnByDefault(url)).toBe(flag);
+  }
 });

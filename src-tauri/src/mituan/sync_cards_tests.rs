@@ -5,7 +5,7 @@ use AppType::*;
 
 #[test]
 fn disabled_app_has_its_own_non_retryable_reason() {
-    let state = AppState::new(Arc::new(Database::memory().unwrap()));
+    let state = AppState::new(Arc::new(crate::Database::memory().unwrap()));
     let _scope = crate::scope::enable_only_for_test(&[Kimi]);
     let result = Plan::prepare(&state, 4, &[Claude], &[pool(true)]);
     assert!(result.empty());
