@@ -113,7 +113,7 @@ export function FeatureToggles() {
       }}
     >
       <SettingsCard>
-        {FEATURE_IDS.map((feature) => (
+        {FEATURE_IDS.filter((feature) => feature !== "auth").map((feature) => ( // MITUAN
           <SettingsSwitchRow
             key={feature}
             label={labelOf(feature)}

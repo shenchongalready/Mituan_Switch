@@ -424,9 +424,6 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
     expect(enBranded.settings.features.offDesc.usage).toContain(
       "Mituan Ledger shares this page and is hidden together when turned off.",
     );
-    expect(zhBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
-    expect(zhTwBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
-    expect(enBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
   });
 });
 

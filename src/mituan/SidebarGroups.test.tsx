@@ -843,4 +843,54 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
       window.matchMedia = originalMatchMedia;
     }
   });
+
+  it("renders eight feature toggle rows in Settings without showing 授权中心", async () => {
+    await i18nReady;
+    await ensureLocaleLoaded("zh");
+    await i18n.changeLanguage("zh");
+
+    mock.mockImplementation(async (cmd) => {
+      if (cmd === "get_settings") return { language: "zh" };
+      if (cmd === "get_app_mode") {
+        return {
+          mode: "direct",
+          attached: false,
+          routeProviderId: null,
+          directProviderId: null,
+        };
+      }
+      return null;
+    });
+
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+          <FeatureToggles />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "MCP" })).toBeEnabled();
+    });
+
+    const switches = screen.getAllByRole("switch");
+    expect(switches).toHaveLength(8);
+    expect(switches.map((el) => el.getAttribute("aria-label"))).toEqual([
+      "MCP",
+      "Skills",
+      "提示词",
+      "插件",
+      "会话",
+      "用量统计",
+      "路由",
+      "聚合",
+    ]);
+    expect(screen.queryByRole("switch", { name: "授权中心" })).toBeNull();
+    expect(screen.queryByText("授权中心")).toBeNull();
+  });
 });
