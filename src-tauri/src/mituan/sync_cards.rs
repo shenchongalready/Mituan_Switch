@@ -90,6 +90,10 @@ impl Plan {
         for app in CARD_TOOLS {
             let name = app.as_str();
             let tool = json!({"app":name});
+            if !crate::scope::app_enabled(&app) {
+                plan.summary.issue(tool, skip("APP_DISABLED", DISABLED));
+                continue;
+            }
             if !installed.contains(&app) {
                 plan.summary
                     .issue(tool, skip("NOT_INSTALLED", "未检测到安装，安装后再同步。"));

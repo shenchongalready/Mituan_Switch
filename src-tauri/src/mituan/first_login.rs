@@ -13,6 +13,7 @@ pub(super) enum Run {
     Sync,
 }
 
+const DISABLED: &str = "已停用。可在「应用」中重新启用后同步卡片。";
 const UNKNOWN: &str = "无法确认原配置，未自动切换";
 const ROUTED: &str = "正在路由或聚合，已保留当前模式";
 type Check<T> = std::result::Result<T, &'static str>;
@@ -533,6 +534,10 @@ fn targets(
     let mut notes = Report::default();
     let mut extras = vec![];
     for app in CARD_TOOLS {
+        if !crate::scope::app_enabled(&app) {
+            notes.blocked(&app, DISABLED);
+            continue;
+        }
         if !installed(&app) {
             notes.blocked(
                 &app,
@@ -566,7 +571,11 @@ pub(super) async fn setup(s: &AppState, client: &Client, run: Run) -> AccountRes
     }
     let state = s.clone();
     let selected = tokio::task::spawn_blocking(move || {
-        let installed: Vec<_> = CARD_TOOLS.into_iter().filter(additive::installed).collect();
+        let installed: Vec<_> = CARD_TOOLS
+            .into_iter()
+            .filter(crate::scope::app_enabled)
+            .filter(additive::installed)
+            .collect();
         visibility::record(&installed);
         targets(&state, |tool| installed.contains(tool), run)
     })
@@ -1193,6 +1202,29 @@ mod tests {
     }
 
     #[test]
+    fn disabled_tools_skip_detection_and_issuance_even_if_installed() {
+        let state = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Kimi]);
+        for run in [Run::Login, Run::Defaults, Run::Sync] {
+            let (apps, extras, report) = targets(
+                &state,
+                |app| {
+                    assert_eq!(*app, AppType::Kimi);
+                    true
+                },
+                run,
+            );
+            assert!(apps.is_empty());
+            assert_eq!(extras, [AppType::Kimi]);
+            assert_eq!(report.skipped.len(), 12);
+            assert!(report
+                .skipped
+                .values()
+                .all(|(message, retry)| message.contains("已停用") && !retry));
+        }
+    }
+
+    #[test]
     fn grok_install_gate_and_direct_pool() {
         let s = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
         let (apps, extras, report) = targets(&s, |_| false, Run::Login);
@@ -1329,10 +1361,138 @@ mod tests {
         }
     }
 
+    fn return_files_case(s: &AppState, rt: &tokio::runtime::Runtime, case: &str) {
+        use super::super::tests::pool;
+        use crate::codex_config::{get_codex_config_path, get_codex_model_catalog_path};
+        use std::fs;
+        let claude = crate::config::get_claude_settings_path();
+        let codex = get_codex_config_path();
+        let catalog = get_codex_model_catalog_path();
+        fs::create_dir_all(codex.parent().unwrap()).unwrap();
+        let id = if case == "return-relay" {
+            "relay"
+        } else {
+            "custom"
+        };
+        let host = if case == "return-legacy" {
+            API
+        } else {
+            "https://example.invalid"
+        };
+        let reference = if case == "return-external" {
+            "member-catalog.json".to_owned()
+        } else {
+            catalog.to_string_lossy().into_owned()
+        };
+        let original = format!(
+            r#"model_provider = "{id}"
+model = "gpt-6.3-astra"
+model_catalog_json = '{reference}'
+
+[model_providers.{id}]
+name = "{id}"
+base_url = "{host}/v1"
+wire_api = "responses"
+supports_websockets = true
+experimental_bearer_token = "fake-old"
+requires_openai_auth = false
+"#
+        );
+        let original_bytes = br#"{"models":[],"note":"before"}"#;
+        fs::write(&codex, &original).unwrap();
+        fs::write(&catalog, original_bytes).unwrap();
+        if case == "return-external" {
+            fs::write(codex.with_file_name(&reference), original_bytes).unwrap();
+        }
+        if case == "return-existing" {
+            fs::create_dir_all(claude.parent().unwrap()).unwrap();
+            fs::write(&claude, r#"{"env":{}}"#).unwrap();
+        }
+        crate::run_startup_imports(s);
+        crate::initialize_common_config_snippets(s);
+        assert!(begin_login(s).unwrap());
+        let selected = targets(
+            s,
+            |app| matches!(app, AppType::Codex | AppType::Claude),
+            Run::Login,
+        );
+        let report = rt
+            .block_on(load(
+                s,
+                Run::Login,
+                selected,
+                4,
+                vec![pool(true), pool(false)],
+                |id, _, _| async move { Ok((pool(id == "17"), Secret::new("fake-new"))) },
+            ))
+            .unwrap();
+        assert_eq!(report.enabled.len(), 2, "{:?}", report.skipped);
+        assert_ne!(fs::read(&catalog).unwrap(), original_bytes);
+        let member = b"{\"member\":true}";
+        if case == "return-file" {
+            fs::write(&catalog, member).unwrap();
+        }
+        if case == "return-pointer" {
+            let mut doc = fs::read_to_string(&codex)
+                .unwrap()
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap();
+            doc["model_catalog_json"] = toml_edit::value("changed.json");
+            fs::write(&codex, doc.to_string()).unwrap();
+        }
+        if case == "return-manual" {
+            ProviderService::switch(s, AppType::Codex, "default").unwrap();
+            assert_eq!(fs::read(&catalog).unwrap(), original_bytes);
+        }
+        if case == "return-claude-edit" {
+            let mut value: Value = serde_json::from_slice(&fs::read(&claude).unwrap()).unwrap();
+            value["theme"] = json!("dark");
+            fs::write(&claude, value.to_string()).unwrap();
+        }
+        rt.block_on(cleanup(s, 4)).unwrap();
+        let doc = fs::read_to_string(&codex)
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        let expected = if case == "return-pointer" {
+            "changed.json"
+        } else {
+            &reference
+        };
+        assert_eq!(doc["model_catalog_json"].as_str(), Some(expected));
+        if case == "return-file" {
+            assert_eq!(fs::read(&catalog).unwrap(), member);
+        } else {
+            assert_eq!(fs::read(&catalog).unwrap(), original_bytes);
+        }
+        if case == "return-external" {
+            assert_eq!(
+                fs::read(codex.with_file_name(&reference)).unwrap(),
+                original_bytes
+            );
+        }
+        match case {
+            "return-existing" => assert!(claude.exists()),
+            "return-claude-edit" => assert_eq!(
+                serde_json::from_slice::<Value>(&fs::read(&claude).unwrap()).unwrap()["theme"],
+                "dark"
+            ),
+            _ => assert!(!claude.exists()),
+        }
+    }
+
     #[test]
     fn first_login_matrix() {
         let Some(case) = std::env::var_os("MITUAN_FIRST_CASE") else {
             for kind in [
+                "return-legacy",
+                "return-relay",
+                "return-file",
+                "return-pointer",
+                "return-manual",
+                "return-external",
+                "return-existing",
+                "return-claude-edit",
                 "common-only",
                 "common-extracted-first",
                 "common-mixed",
@@ -1392,6 +1552,9 @@ mod tests {
         let case = case.to_str().unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let s = AppState::new(std::sync::Arc::new(Database::init().unwrap()));
+        if case.starts_with("return-") {
+            return return_files_case(&s, &rt, case);
+        }
         if case.starts_with("common-") {
             return common_case(&s, &rt, case);
         }

@@ -91,6 +91,7 @@ import {
   type View,
 } from "@/lib/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
 import { NewLayoutDialog } from "@/components/shell/NewLayoutDialog";
@@ -141,7 +142,19 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  DEFAULT_VISIBLE_APPS,
+  isAppManaged,
+  orderAppIds,
+  resolveFeatureApp,
+  resolveVisibleApps,
+} from "@/config/appConfig";
+import {
+  isFeatureEnabled,
+  isSettingsSectionListed,
+  isViewAvailable,
+  isViewListed,
+} from "@/config/features";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
@@ -315,13 +328,17 @@ function App() {
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
+  // 启用着、也没从侧栏隐藏的应用；停用的应用界面上哪儿都不出现
   const visibleApps = useMemo<VisibleApps>(
-    () => ({
-      ...DEFAULT_VISIBLE_APPS,
-      ...settingsData?.visibleApps,
-    }),
-    [settingsData?.visibleApps],
+    () =>
+      resolveVisibleApps({
+        visibleApps: settingsData?.visibleApps,
+        managedApps: settingsData?.managedApps,
+      }),
+    [settingsData?.visibleApps, settingsData?.managedApps],
   );
+
+  const sidebarApps = visibleApps; // MITUAN: no initial setup picker
 
   const getFirstVisibleApp = (): AppId => {
     return (
@@ -335,6 +352,18 @@ function App() {
       setActiveApp(getFirstVisibleApp());
     }
   }, [visibleApps, activeApp]);
+
+  // 提示词、会话、插件页打开时选哪个应用：侧栏选中的那个（Claude Desktop 用 Claude Code 的），
+  // 它没有这项功能就用 Claude Code；这两个都不行（没有这项功能，或者被停用了）就取侧栏里
+  // 第一个有这项功能的应用
+  const featureAppFor = <T extends AppId>(candidates: readonly T[]): T | null =>
+    resolveFeatureApp(settingsData, [sharedFeatureApp, "claude"], candidates);
+  const promptsHomeApp = featureAppFor(APP_IDS_WITH.prompts) ?? "claude";
+  // 选中的应用被停用了（比如启动时停在提示词页、设置还没读到）就换一个
+  useEffect(() => {
+    if (!isAppManaged(settingsData, promptsApp)) setPromptsApp(promptsHomeApp);
+  }, [settingsData, promptsApp, promptsHomeApp]);
+  const sessionsApp = featureAppFor(SESSION_APP_IDS) ?? sharedFeatureApp;
 
   // 启动后把其他可见应用的供应商列表预取进缓存：第一次切过去直接有数据，不先画骨架
   const providersPrefetchedRef = useRef(false);
@@ -380,6 +409,13 @@ function App() {
       setCurrentView("providers");
     }
   }, [activeApp, currentView]);
+
+  // 当前页面的功能被关掉了（设置 → 通用的功能开关）：回到供应商页
+  useEffect(() => {
+    if (!isViewAvailable(settingsData, currentView)) {
+      setCurrentView("providers");
+    }
+  }, [settingsData, currentView]);
 
   // 正在编辑的供应商不放 App 的 state：开关编辑页时不让整个 App 和列表重渲染
   const editProviderStore = useCreateEditProviderStore();
@@ -438,7 +474,10 @@ function App() {
   const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
-  const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
+  const { data: piCurrentState } = usePiCurrentState(
+    appHas(activeApp, "piFamily"),
+    appHas(activeApp, "piFamily") ? activeApp : "pi",
+  );
   const providers = useMemo(() => data?.providers ?? {}, [data]);
   const currentProviderId = data?.currentProviderId ?? "";
   const isOpenClawView = activeApp === "openclaw" && isAppPage(currentView);
@@ -1003,6 +1042,13 @@ function App() {
     return true;
   };
 
+  // 路由功能关着时没有「本地路由」这一节
+  const shownSettingsSection = isSettingsSectionListed(
+    settingsData,
+    settingsSection,
+  )
+    ? settingsSection
+    : "general";
   const openSettings = (
     section: SettingsSection = "general",
     appConfigTarget?: AppId,
@@ -1019,7 +1065,9 @@ function App() {
   };
 
   const exitSettings = () => {
-    setCurrentView(settingsReturnViewRef.current);
+    // 进设置前所在的页面，可能刚在设置里被关掉（授权中心关掉后虽然还能进，也不回去）
+    const back = settingsReturnViewRef.current;
+    setCurrentView(isViewListed(settingsData, back) ? back : "providers");
   };
 
   const selectApp = (app: AppId) => {
@@ -1039,13 +1087,12 @@ function App() {
     if (managementBusyRef.current) return;
     // 再点当前页不会离开：不弹确认，也不能清掉编辑页的未保存登记
     if (currentViewRef.current === page) return;
+    if (!isViewAvailable(settingsData, page)) return;
     if (confirmLeave(() => openPage(page))) return;
     closeProviderPanels();
     if (page === "prompts" && currentViewRef.current !== "prompts") {
       // 提示词页默认选中侧栏里最后选的那个应用
-      setPromptsApp(
-        appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
-      );
+      setPromptsApp(promptsHomeApp);
     }
     setCurrentView(page);
   };
@@ -1298,8 +1345,7 @@ function App() {
       activeApp === "openclaw" ||
       activeApp === "hermes" ||
       activeApp === "zcode" ||
-      activeApp === "pi" ||
-      activeApp === "omp"
+      appHas(activeApp, "piFamily")
     ) {
       let liveProviderIds: string[] = [];
       try {
@@ -1327,10 +1373,7 @@ function App() {
                   : (
                       await queryClient.ensureQueryData({
                         queryKey: [activeApp, "currentState"],
-                        queryFn: () =>
-                          piApi.getCurrentState(
-                            activeApp === "omp" ? "omp" : "pi",
-                          ),
+                        queryFn: () => piApi.getCurrentState(activeApp),
                       })
                     ).enabledProviderIds;
       } catch (error) {
@@ -1436,11 +1479,13 @@ function App() {
             name: confirmAction.provider.name,
           });
     const isPiGlobalDefault =
-      activeApp === "pi" &&
+      appHas(activeApp, "piFamily") &&
       piCurrentState?.defaultProviderId === confirmAction.provider.id;
 
     return isPiGlobalDefault
-      ? `${message}\n\n${t("confirm.piDefaultProviderWarning")}`
+      ? `${message}\n\n${t("confirm.piDefaultProviderWarning", {
+          app: APP_DISPLAY_NAME[activeApp],
+        })}`
       : message;
   }, [activeApp, confirmAction, piCurrentState?.defaultProviderId, t]);
 
@@ -1470,9 +1515,14 @@ function App() {
     if (visibleCount <= 1) return;
     try {
       const current = await settingsApi.get();
+      // 以盘上的 visibleApps 为底：界面用的那份把停用的应用也算成 false，写回去就成了「隐藏」
       await settingsApi.save({
         ...current,
-        visibleApps: { ...visibleApps, [activeApp]: false },
+        visibleApps: {
+          ...DEFAULT_VISIBLE_APPS,
+          ...current.visibleApps,
+          [activeApp]: false,
+        },
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
     } catch (error) {
@@ -1511,15 +1561,17 @@ function App() {
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[180px]">
-        <DropdownMenuItem
-          onSelect={() => {
-            setSessionsAppFilter(sharedFeatureApp);
-            openPage("sessions");
-          }}
-        >
-          {t("appPage.viewSessions")}
-        </DropdownMenuItem>
-        {activeUsageApp && (
+        {isFeatureEnabled(settingsData, "sessions") && (
+          <DropdownMenuItem
+            onSelect={() => {
+              setSessionsAppFilter(sessionsApp);
+              openPage("sessions");
+            }}
+          >
+            {t("appPage.viewSessions")}
+          </DropdownMenuItem>
+        )}
+        {activeUsageApp && isFeatureEnabled(settingsData, "usage") && (
           <DropdownMenuItem
             onSelect={() => {
               setUsageAppFilter(activeUsageApp);
@@ -1766,7 +1818,8 @@ function App() {
             onSetAsDefault={
               activeApp === "openclaw" ||
               activeApp === "opencode" ||
-              activeApp === "qoder"
+              activeApp === "qoder" ||
+              activeApp === "stepcode"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"
@@ -1848,6 +1901,8 @@ function App() {
   // ─── 全局页 ─────────────────────────────────────────────────────────────
 
   const renderGlobalPage = () => {
+    // 功能关着：上面的 effect 马上会切回供应商页，这一帧不挂载它的页面（不发它的请求）
+    if (!isViewAvailable(settingsData, currentView)) return null;
     switch (currentView) {
       case "radar": // MITUAN
         return <RadarSlot />;
@@ -1928,7 +1983,7 @@ function App() {
         return (
           <PluginsPage
             apps={APP_IDS_WITH.plugins.filter((app) => visibleApps[app])}
-            initialApp={appHas(activeApp, "plugins") ? activeApp : "claude"}
+            initialApp={featureAppFor(APP_IDS_WITH.plugins) ?? "claude"}
           />
         );
       case "prompts":
@@ -1939,7 +1994,9 @@ function App() {
               apps={APP_IDS_WITH.prompts.filter(
                 (app) =>
                   visibleApps[app] ||
-                  (app === "claude" && visibleApps["claude-desktop"]) ||
+                  (app === "claude" &&
+                    visibleApps["claude-desktop"] &&
+                    isAppManaged(settingsData, "claude")) ||
                   app === promptsApp,
               )}
               onAppChange={setPromptsApp}
@@ -1967,7 +2024,7 @@ function App() {
     if (currentView === "settings") {
       return (
         <SettingsPage
-          section={settingsSection}
+          section={shownSettingsSection}
           appConfigScrollTarget={appConfigScrollTarget}
           onImportSuccess={handleImportSuccess}
           onOpenApps={() => setCurrentView("apps")}
@@ -1986,8 +2043,8 @@ function App() {
         <Sidebar
           activeApp={activeApp}
           view={currentView}
-          visibleApps={visibleApps}
-          settingsSection={settingsSection}
+          visibleApps={sidebarApps}
+          settingsSection={shownSettingsSection}
           onSelectApp={selectApp}
           onSelectPage={openPageFromNav}
           onSelectSettingsSection={(section) => {
@@ -2143,7 +2200,7 @@ function App() {
       {/* MITUAN: the tour listens inside AuthGate, independently of the upstream notices. */}
       <FirstRunNoticeDialog
         onBeforeOpen={() => {
-          // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
+          // 教程要圈的元素都在供应商页上：打开时先回到这一页
           closeProviderPanels();
           setCurrentView("providers");
         }}
@@ -2153,6 +2210,7 @@ function App() {
           if (page === "usage") setUsageAppFilter("all");
           setCurrentView(page);
         }}
+        disabledFeatures={settingsData?.disabledFeatures} // MITUAN
       />
       {upstreamExtras && ( // MITUAN
       <NewLayoutDialog />)}

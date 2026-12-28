@@ -69,6 +69,6 @@ runs:
         echo "::add-mask::$KEY_B64" # MITUAN: 保留规范化后的密钥遮罩。
         echo "TAURI_SIGNING_PRIVATE_KEY=$KEY_B64" >> "$GITHUB_ENV"
         if [ -n "$KEY_PASSWORD" ]; then
-          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$KEY_PASSWORD" >> $GITHUB_ENV
+        echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
         fi
         echo "✅ Tauri signing key prepared"

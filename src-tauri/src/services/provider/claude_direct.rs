@@ -114,7 +114,7 @@ pub(crate) fn run(
             patch,
         })
         .collect();
-    let result = write.run(op, &changes, target);
+    let result = crate::mituan::return_files::claude(&write, op, &changes, target, tombstones.as_deref()); // MITUAN
     after_live_write(
         &write.guard,
         patch.as_ref(),

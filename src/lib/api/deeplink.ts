@@ -25,7 +25,7 @@ export interface DeepLinkImportRequest {
     | "omp"
     | "workbuddy"
     | "zcode"
-    | "qoder"; // MITUAN: registered provider target
+    | "stepcode" | "qoder"; // MITUAN: registered provider target
   name?: string;
   enabled?: boolean;
 

@@ -70,7 +70,9 @@ pub(super) async fn detect() -> bool {
     tokio::task::spawn_blocking(move || {
         let found: Vec<_> = TOOLS
             .into_iter()
-            .filter(|a| !seen.contains(a.as_str()) && additive::installed(a))
+            .filter(|a| {
+                crate::scope::app_enabled(a) && !seen.contains(a.as_str()) && additive::installed(a)
+            })
             .collect();
         record(&found)
     })

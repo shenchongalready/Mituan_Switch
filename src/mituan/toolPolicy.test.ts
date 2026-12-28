@@ -4,7 +4,8 @@ import zhTwLocale from "@/i18n/locales/zh-TW.json";
 import zhLocale from "@/i18n/locales/zh.json";
 import { KNOWN_APP_TYPES } from "@/types/usage";
 import { APP_IDS, APP_IDS_WITH } from "@/config/appSpecs";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { FEATURE_IDS, isViewListed, isViewAvailable } from "@/config/features";
+import { DEFAULT_VISIBLE_APPS, orderAppIds, isAppManaged, resolveVisibleApps } from "@/config/appConfig";
 import { TOOL_APP_IDS, TOOL_NAMES } from "@/components/apps/useToolManagement";
 import type { Provider } from "@/types";
 import {
@@ -20,6 +21,25 @@ import {
 } from "./policy";
 
 describe("visible tools are independent of Mituan device cards", () => {
+  it("keeps account and radar independent of all optional features", () => {
+    const off = { disabledFeatures: [...FEATURE_IDS] };
+    for (const view of ["auth", "radar"] as const) {
+      expect(isViewListed(off, view)).toBe(true);
+      expect(isViewAvailable(off, view)).toBe(true);
+    }
+    expect(isViewListed(off, "usage")).toBe(false);
+  });
+
+  it("hides uninstalled tools without disabling and respects explicit opt-outs", () => {
+    const hidden = { visibleApps: { ...DEFAULT_VISIBLE_APPS, codex: false, stepcode: true } };
+    expect(isAppManaged(hidden, "codex")).toBe(true);
+    expect(resolveVisibleApps(hidden).codex).toBe(false);
+    expect(Object.keys(resolveVisibleApps(hidden)).sort()).toEqual([...displayTools].sort());
+    const disabled = { managedApps: ["claude"] };
+    expect(isAppManaged(disabled, "codex")).toBe(false);
+    expect(resolveVisibleApps(disabled).codex).toBe(false);
+  });
+
   it("includes the 13 tools, supported usage filters and both Qoder installers", () => {
     expect([...APP_IDS].sort()).toEqual([...displayTools].sort());
     expect(Object.keys(DEFAULT_VISIBLE_APPS).sort()).toEqual(
@@ -77,6 +97,7 @@ describe("visible tools are independent of Mituan device cards", () => {
       "omp",
       "copilot",
       "codebuddy",
+      "stepcode",
     ];
     expect(orderAppIds(excluded).sort()).toEqual([...displayTools].sort());
     for (const app of [...displayTools, ...excluded]) {

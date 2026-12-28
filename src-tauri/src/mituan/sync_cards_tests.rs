@@ -4,6 +4,25 @@ use std::{fs, sync::Arc};
 use AppType::*;
 
 #[test]
+fn disabled_app_has_its_own_non_retryable_reason() {
+    let state = AppState::new(Arc::new(Database::memory().unwrap()));
+    let _scope = crate::scope::enable_only_for_test(&[Kimi]);
+    let result = Plan::prepare(&state, 4, &[Claude], &[pool(true)]);
+    assert!(result.empty());
+    let skipped = result.summary.skipped;
+    assert_eq!(skipped.len(), CARD_TOOLS.len());
+    for row in skipped {
+        if row["app"] == "kimi" {
+            assert_eq!(row["code"], "NOT_INSTALLED");
+        } else {
+            assert_eq!(row["code"], "APP_DISABLED");
+            assert_eq!(row["reason"], DISABLED);
+            assert_eq!(row["retryable"], false);
+        }
+    }
+}
+
+#[test]
 fn isolated_sync() {
     let Ok(case) = std::env::var("MITUAN_SYNC_CASE") else {
         let cases="pick listed unlisted edit-key edit-url grok-other all direct route stack failures protection partial changed change-model restore extra defer legacy race private expired readback readback-key readback-model readback-edit-key readback-edit-url readback-edit-limit";

@@ -103,7 +103,9 @@ fn cards_have_expected_shape() {
 fn isolated_logout() {
     // Use a fresh process for each case so the upstream global settings cache cannot leak.
     let Some(case) = std::env::var_os("MITUAN_LOGOUT_CASE") else {
-        for v in ["direct", "route", "stack", "fresh", "conflict", "legacy"] {
+        for v in [
+            "direct", "route", "stack", "fresh", "conflict", "legacy", "disabled",
+        ] {
             let tmp = tempfile::tempdir().unwrap();
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["mituan::tests::isolated_logout", "--exact", "--nocapture"])
@@ -218,6 +220,12 @@ fn isolated_logout() {
             }
         }
     }
+    if case == "disabled" {
+        for app in STANDARD {
+            assert!(crate::settings::set_app_managed(&app, false).unwrap());
+            assert!(ProviderService::switch(&s, app, prior).is_err());
+        }
+    }
     if case == "conflict" {
         s.db.set_setting(&restore_slot(&AppType::Codex), "missing")
             .unwrap();
@@ -235,6 +243,9 @@ fn isolated_logout() {
     }
     rt.block_on(cleanup(&s, 4)).unwrap();
     rt.block_on(cleanup(&s, 4)).unwrap();
+    if case == "fresh" {
+        assert!(!crate::config::get_claude_settings_path().exists());
+    }
     for a in STANDARD {
         assert!(!s
             .db
@@ -528,6 +539,7 @@ fn display_and_device_card_scopes() {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::Codebuddy
+                | AppType::StepCode
         );
         assert_eq!(supported(&app), visible);
         for g in [true, false] {

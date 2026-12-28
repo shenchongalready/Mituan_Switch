@@ -14,12 +14,16 @@ pub(super) fn script() -> Value {
 
 // Never resave provider settings, live files or the current selection for a metadata upgrade.
 pub(crate) fn backfill(state: &AppState) -> Result<usize> {
+    let enabled = crate::scope::enabled_apps()
+        .map(|a| a.as_str().to_owned())
+        .collect::<Vec<_>>();
     let db = state.db.conn.lock().map_err(|_| "数据库正忙")?;
     db.execute(
         "UPDATE providers SET meta=json_set(meta,'$.usage_script',json(?1))
         WHERE id GLOB 'mituan-device-[0-9]*' AND json_valid(meta)
+        AND app_type IN (SELECT value FROM json_each(?2))
         AND json_type(meta)='object' AND json_extract(meta,'$.usage_script') IS NULL",
-        [script().to_string()],
+        [script().to_string(), json!(enabled).to_string()],
     )
     .map_err(err)
 }
@@ -157,7 +161,7 @@ pub(super) async fn snapshot(
         let Ok(tool) = name.parse::<AppType>() else {
             continue;
         };
-        if !supported(&tool) {
+        if !crate::scope::app_enabled(&tool) {
             continue;
         }
         let data = summary(&rows, &tool, &id);

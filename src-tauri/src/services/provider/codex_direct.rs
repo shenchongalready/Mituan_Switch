@@ -1499,7 +1499,7 @@ pub(crate) fn run_with_edits(
         });
     }
 
-    let report = write.run(op, &changes, pending);
+    let report = crate::mituan::return_files::codex(db, &write, op, &changes, pending); // MITUAN
     // 按磁盘上的实际内容记新启动的 Codex 会读到的目录：失败时可能已经发布了一部分。
     super::codex_client_catalog::observe(store);
     report
@@ -1544,7 +1544,7 @@ pub(crate) fn refresh_catalog(db: &Database, provider: &Provider) -> Result<bool
         file: LiveFile::shared(get_codex_model_catalog_path()),
         patch: &patch,
     }];
-    let report = write.run(op::APPLY, &changes, PendingTarget::default());
+    let report = crate::mituan::return_files::codex(db, &write, op::APPLY, &changes, PendingTarget::default()); // MITUAN
     super::codex_client_catalog::observe(&write.store);
     report.map(|report| !report.changed.is_empty())
 }

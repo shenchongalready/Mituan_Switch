@@ -1,5 +1,6 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
 mod additive;
+pub(crate) mod return_files;
 pub(crate) mod coexist;
 mod error;
 mod extended;
@@ -49,15 +50,6 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 pub fn supported(a: &AppType) -> bool {
     TOOLS.contains(a)
-}
-// The upstream usage registry names its scanners, not the individual session clients.
-pub(crate) fn usage_enabled(source: &str) -> bool {
-    TOOLS.iter().any(|app| match app {
-        AppType::Claude | AppType::ClaudeDesktop => source == "Claude",
-        AppType::Gemini => source == "Gemini",
-        AppType::Mcode => source == "MCode",
-        _ => source == app.display_name(),
-    })
 }
 pub fn check_import_targets(
     app: Option<&String>,
@@ -352,6 +344,9 @@ fn paths() -> Result<Vec<std::path::PathBuf>> {
         crate::opencode_config::get_opencode_config_path().map_err(err)?,
     ])
 }
+// Only explicit logout may undo old live writes after the user disabled a tool.
+// This token cannot be constructed by UI commands or other provider callers.
+pub(crate) struct Logout(());
 async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
     {
         let mut flag = CLOSING
@@ -443,7 +438,7 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
             let state = s.clone();
             let app = a.clone();
             let target = id.clone();
-            tokio::task::spawn_blocking(move || ProviderService::switch(&state, app, &target))
+            tokio::task::spawn_blocking(move || ProviderService::restore_mituan(&state, app, &target, Logout(())))
                 .await
                 .map_err(|_| AccountError::RestoreFailed)?
                 .map_err(|_| AccountError::RestoreFailed)?;
@@ -460,7 +455,7 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
                     let state = s.clone();
                     let id = id.clone();
                     tokio::task::spawn_blocking(move || {
-                        ProviderService::remove_from_live_config(&state, AppType::OpenCode, &id)
+                        ProviderService::remove_mituan_live(&state, AppType::OpenCode, &id, Logout(()))
                     })
                     .await
                     .map_err(|_| AccountError::RestoreFailed)?
@@ -469,6 +464,7 @@ async fn cleanup(s: &AppState, uid: i64) -> AccountResult<()> {
             }
         }
     }
+    return_files::finish_claude(&s.db).map_err(|_| AccountError::RestoreFailed)?;
     let mut paths = paths().map_err(|_| AccountError::RestoreFailed)?;
     for (app, _, _) in &jobs {
         match app {
