@@ -32,6 +32,7 @@ export function brandLocale<T>(resource: T, language: string): T {
       typeof value === "string"
         ? value
             .replace(/CC Switch/g, "Mituan Switch")
+            .replace(/CC-Switch/g, "Mituan-Switch")
             .replace(/\.cc-switch\b/g, DATA_DIR_NAME)
             .replace(/\bcc-switch\.log\b/g, "mituan-switch.log")
             .replace(/\bcc-switch\.exe\b/g, "mituan-switch.exe")
@@ -66,6 +67,97 @@ export function brandLocale<T>(resource: T, language: string): T {
         "Update check failed: {{detail}}. Other features are unaffected.";
     }
   }
+  if (branded?.appsPage) {
+    if (language === "zh") {
+      branded.appsPage.helpBody =
+        "在这里安装、升级工具，拖动行首调整组内顺序，选择启用哪些工具，或把已在侧栏隐藏的工具重新显示。";
+      branded.appsPage.visibleHelp =
+        "关掉后，Mituan Switch 不再管这款工具：它不再出现在侧栏、托盘菜单及各共享配置页，登录和同步卡片也会跳过它；已有数据和工具自己的配置文件原样保留，在路由模式的工具会先切回直连。若只想从侧栏收起，可在该工具页右上角「⋯」点「在侧栏隐藏」；已隐藏的工具会在开关旁显示隐藏图标，点击即可恢复显示。";
+      branded.appsPage.shownInSidebar = "{{name}} 已在侧栏显示";
+      branded.appsPage.hiddenFromSidebarToast = "已从侧栏隐藏 {{name}}";
+      branded.appsPage.hiddenFromSidebarToastDesc =
+        "配置仍保持启用，可在「应用」页点开关旁的隐藏图标重新显示。";
+      for (const k of [
+        "agyDesktopHelp",
+        "dshDesktopHelp",
+        "opencodeDesktopHelp",
+      ] as const) {
+        if (typeof branded.appsPage[k] === "string") {
+          branded.appsPage[k] = branded.appsPage[k].replace(
+            /是否显示由上方/g,
+            "是否启用由上方",
+          );
+        }
+      }
+    } else if (language === "zh-TW") {
+      branded.appsPage.helpBody =
+        "在這裡安裝、升級工具，拖動行首調整組內順序，選擇啟用哪些工具，或把已在側欄隱藏的工具重新顯示。";
+      branded.appsPage.visibleHelp =
+        "關掉後，Mituan Switch 不再管這款工具：它不再出現在側欄、系統匣選單及各共用設定頁，登入和同步卡片也會跳過它；已有資料和工具自己的設定檔原樣保留，在路由模式的工具會先切回直連。若只想從側欄收起，可在該工具頁右上角「⋯」點「在側欄隱藏」；已隱藏的工具會在開關旁顯示隱藏圖示，點擊即可恢復顯示。";
+      branded.appsPage.shownInSidebar = "{{name}} 已在側欄顯示";
+      branded.appsPage.hiddenFromSidebarToast = "已從側欄隱藏 {{name}}";
+      branded.appsPage.hiddenFromSidebarToastDesc =
+        "設定仍保持啟用，可在「應用」頁點開關旁的隱藏圖示重新顯示。";
+      for (const k of [
+        "agyDesktopHelp",
+        "dshDesktopHelp",
+        "opencodeDesktopHelp",
+      ] as const) {
+        if (typeof branded.appsPage[k] === "string") {
+          branded.appsPage[k] = branded.appsPage[k].replace(
+            /是否顯示由上方/g,
+            "是否啟用由上方",
+          );
+        }
+      }
+    } else if (language === "en") {
+      branded.appsPage.helpBody =
+        "Install and upgrade tools here, drag row handles to reorder within each vendor group, choose which tools are enabled, or restore tools hidden from the sidebar.";
+      branded.appsPage.visibleHelp =
+        'When off, Mituan Switch stops managing this tool: it leaves the sidebar, tray menu, and shared config pages, and sign-in or card sync skips it; existing data and the tool\'s own config files stay as they are, and a tool in Routing mode switches back to Direct first. To only hide a tool from the sidebar, open its top-right "⋯" menu and click "Hide from sidebar"; hidden tools show an icon next to the switch here to show them again.';
+      branded.appsPage.shownInSidebar = "{{name}} is now shown in the sidebar";
+      branded.appsPage.hiddenFromSidebarToast =
+        "Hidden {{name}} from the sidebar";
+      branded.appsPage.hiddenFromSidebarToastDesc =
+        "Its configuration stays enabled. Click the hidden icon next to its switch on the Apps page to show it again.";
+      for (const k of [
+        "agyDesktopHelp",
+        "dshDesktopHelp",
+        "opencodeDesktopHelp",
+      ] as const) {
+        if (typeof branded.appsPage[k] === "string") {
+          branded.appsPage[k] = branded.appsPage[k].replace(
+            /shows or hides\./g,
+            "enables or disables.",
+          );
+        }
+      }
+    }
+  }
+  if (branded?.settings?.features) {
+    if (language === "zh") {
+      branded.settings.features.help =
+        "用不到的功能可以关掉：它的入口会隐藏，Mituan Switch 也不再为它读写各应用的文件。米团账号和雷达不受影响；已有数据都留着，可重新打开。";
+      if (branded.settings.features.offDesc) {
+        branded.settings.features.offDesc.auth =
+          "仅影响工具自带的官方账号授权入口；米团账号和已登录的账号照常使用。";
+      }
+    } else if (language === "zh-TW") {
+      branded.settings.features.help =
+        "用不到的功能可以關掉：它的入口會隱藏，Mituan Switch 也不再為它讀寫各應用的檔案。米團帳號和雷達不受影響；已有資料都留著，可重新打開。";
+      if (branded.settings.features.offDesc) {
+        branded.settings.features.offDesc.auth =
+          "僅影響工具自帶的官方帳號授權入口；米團帳號和已登入的帳號照常使用。";
+      }
+    } else if (language === "en") {
+      branded.settings.features.help =
+        "Turn off the features you don't use: the entry is hidden, and Mituan Switch stops reading or writing any app's files for it. Mituan Account and Radar stay available; your data is kept and you can turn it back on later.";
+      if (branded.settings.features.offDesc) {
+        branded.settings.features.offDesc.auth =
+          "Only affects built-in official account sign-in entries; Mituan Account and signed-in accounts keep working.";
+      }
+    }
+  }
   if (branded?.tutorial) {
     if (language === "zh") {
       branded.tutorial.modes.title = "连接模式";
@@ -76,7 +168,7 @@ export function brandLocale<T>(resource: T, language: string): T {
       }
       if (branded.tutorial.appsPage) {
         branded.tutorial.appsPage.body =
-          "没安装的工具默认不显示，可以在这里打开。一款都没检测到时，会先全部显示。隐藏只影响显示，关闭「启用」后，登录和同步都会跳过这款工具。";
+          "这里管理各工具的检测、安装与升级，也可拖动行首调整组内顺序。没安装的工具默认在侧栏隐藏，点开关旁的隐藏图标即可显示；一款都没检测到时，会先全部显示。关闭「启用」后，登录和同步都会跳过这款工具。";
         branded.tutorial.appsPage.callout =
           "右上角可检查工具更新，或在「⋯」菜单里诊断安装冲突、查看手动安装与卸载命令。";
       }

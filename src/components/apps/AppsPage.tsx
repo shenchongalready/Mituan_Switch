@@ -193,7 +193,7 @@ const DragHandleContext = createContext<DragHandle | null>(null);
 // 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
 // 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_60px_28px] items-center gap-x-4"; // MITUAN
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -523,30 +523,40 @@ export function AppsPage() {
 
   const showInSidebar = (app: AppId) => {
     if (!settings) return;
+    const name = APP_DISPLAY_NAME[app]; // MITUAN
     const next = { ...sidebarVisible, [app]: true };
     const previous = settings.visibleApps;
     updateSettings({ visibleApps: next });
-    void autoSaveSettings({ visibleApps: next }).catch(() =>
-      updateSettings({ visibleApps: previous }),
-    );
+    void autoSaveSettings({ visibleApps: next })
+      .then(() => { // MITUAN
+        toast.success(
+          t("appsPage.shownInSidebar", {
+            name,
+            defaultValue: `${name} 已在侧栏显示`,
+          }),
+        );
+      })
+      .catch(() => updateSettings({ visibleApps: previous }));
   };
 
   const visibilitySwitch = (app: AppId) => {
     const managed = isAppManaged(settings, app);
     const name = APP_DISPLAY_NAME[app];
     return (
-      <span className="flex items-center gap-1">
+      <span className="flex items-center gap-1.5"> {/* MITUAN */}
         {managed && !sidebarVisible[app] && (
           // 启用着、但用应用页头的菜单从侧栏隐藏了：配置照常同步，点一下放回侧栏
-          <button
-            type="button"
-            className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            title={t("appsPage.hiddenInSidebar")}
-            aria-label={t("appsPage.showInSidebar", { name })}
-            onClick={() => showInSidebar(app)}
-          >
-            <EyeOff className="h-3.5 w-3.5" />
-          </button>
+          // MITUAN
+          <HoverTip content={t("appsPage.hiddenInSidebar")}>
+            <button
+              type="button"
+              className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              aria-label={t("appsPage.showInSidebar", { name })}
+              onClick={() => showInSidebar(app)}
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+            </button>
+          </HoverTip>
         )}
         <Switch
           size="sm"

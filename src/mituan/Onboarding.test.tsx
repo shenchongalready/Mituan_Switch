@@ -43,6 +43,8 @@ afterEach(() => {
 });
 
 it("keeps custom providers after cards, drops authorization and targets both Mituan entries", () => {
+  expect(TOUR_STEPS).toHaveLength(11);
+  expect(TOUR_STEPS.every((s) => s.choice === undefined)).toBe(true);
   expect(TOUR_STEPS.map((s) => s.id)).toEqual([
     "welcome",
     "apps",
@@ -356,6 +358,9 @@ it("walks the complete tour on a parent post-login request without queuing an an
   for (let i = 0; i < TOUR_STEPS.length; i++) {
     expect(screen.getByText(i18n.t(TOUR_STEPS[i].titleKey))).toBeVisible();
     expect(screen.queryByText("授权中心")).toBeNull();
+    expect(screen.queryByText("管理哪些应用")).toBeNull();
+    expect(screen.queryByText("开启哪些功能")).toBeNull();
+    expect(screen.queryByText("保存并开始使用")).toBeNull();
     if (i === 3) expect(screen.getByText(/自己的服务商/)).toBeVisible();
     if (i === 4) expect(screen.getByText(/Grok Build 需手动/)).toBeVisible();
     if (i === 5 || i === 6) {
@@ -426,9 +431,12 @@ it("explains hidden-by-default uninstalled tools in step 9 (appsPage) and avoids
   expect(step9.id).toBe("appsPage");
   expect(t(step9.titleKey)).toBe("管理应用与侧栏");
   expect(t(step9.bodyKeys[0])).toContain(
-    "没安装的工具默认不显示，可以在这里打开。",
+    "没安装的工具默认在侧栏隐藏，点开关旁的隐藏图标即可显示",
   );
   expect(t(step9.bodyKeys[0])).toContain("一款都没检测到时，会先全部显示。");
+  expect(t(step9.bodyKeys[0])).toContain(
+    "关闭「启用」后，登录和同步都会跳过这款工具。",
+  );
 
   for (const step of TOUR_STEPS) {
     const targetKeys = step.targets.flatMap((target) => [

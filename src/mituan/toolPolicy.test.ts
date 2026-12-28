@@ -5,13 +5,23 @@ import { APP_SPECS } from "@/config/appSpecs";
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 import { peakPricingOnByDefault } from "@/components/providers/forms/PeakPricingField";
 import { describe, expect, it } from "vitest";
+import deLocale from "@/i18n/locales/de.json";
 import enLocale from "@/i18n/locales/en.json";
+import jaLocale from "@/i18n/locales/ja.json";
+import koLocale from "@/i18n/locales/ko.json";
+import ruLocale from "@/i18n/locales/ru.json";
+import trLocale from "@/i18n/locales/tr.json";
 import zhTwLocale from "@/i18n/locales/zh-TW.json";
 import zhLocale from "@/i18n/locales/zh.json";
 import { KNOWN_APP_TYPES } from "@/types/usage";
 import { APP_IDS, APP_IDS_WITH } from "@/config/appSpecs";
 import { FEATURE_IDS, isViewListed, isViewAvailable } from "@/config/features";
-import { DEFAULT_VISIBLE_APPS, orderAppIds, isAppManaged, resolveVisibleApps } from "@/config/appConfig";
+import {
+  DEFAULT_VISIBLE_APPS,
+  orderAppIds,
+  isAppManaged,
+  resolveVisibleApps,
+} from "@/config/appConfig";
 import { TOOL_APP_IDS, TOOL_NAMES } from "@/components/apps/useToolManagement";
 import type { Provider } from "@/types";
 import {
@@ -37,10 +47,14 @@ describe("visible tools are independent of Mituan device cards", () => {
   });
 
   it("hides uninstalled tools without disabling and respects explicit opt-outs", () => {
-    const hidden = { visibleApps: { ...DEFAULT_VISIBLE_APPS, codex: false, stepcode: true } };
+    const hidden = {
+      visibleApps: { ...DEFAULT_VISIBLE_APPS, codex: false, stepcode: true },
+    };
     expect(isAppManaged(hidden, "codex")).toBe(true);
     expect(resolveVisibleApps(hidden).codex).toBe(false);
-    expect(Object.keys(resolveVisibleApps(hidden)).sort()).toEqual([...displayTools].sort());
+    expect(Object.keys(resolveVisibleApps(hidden)).sort()).toEqual(
+      [...displayTools].sort(),
+    );
     const disabled = { managedApps: ["claude"] };
     expect(isAppManaged(disabled, "codex")).toBe(false);
     expect(resolveVisibleApps(disabled).codex).toBe(false);
@@ -283,6 +297,119 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
       }
     }
   });
+
+  it("replaces CC Switch (including hyphenated CC-Switch) across all 8 locales for 1.0.7 keys and has zero missing translation keys", () => {
+    const allLocales = [
+      ["zh", zhLocale],
+      ["zh-TW", zhTwLocale],
+      ["en", enLocale],
+      ["ja", jaLocale],
+      ["ko", koLocale],
+      ["de", deLocale],
+      ["ru", ruLocale],
+      ["tr", trLocale],
+    ] as const;
+
+    const zhKeys = new Set(collectStrings(zhLocale).map(([k]) => k));
+    expect(zhKeys.size).toBeGreaterThan(4500);
+
+    const v107CheckKeys = [
+      "appsPage.enableApp",
+      "appsPage.hiddenInSidebar",
+      "appsPage.appEnabled",
+      "appsPage.appDisabled",
+      "appsPage.appDisabledDesc",
+      "appsPage.appDisabledRouteDesc",
+      "appsPage.columnVisible",
+      "appsPage.visibleHelp",
+      "appsPage.detectionFailed",
+      "appsPage.detectionFailedHint",
+      "codexConfig.managedRouteHint",
+      "codexConfig.contextWindow500K",
+      "mode.dialog.needsRouteFeatureOff",
+      "mode.dialog.turnOnRouteAndUse",
+      "providerForm.partnerPromotion.layso",
+      "quota.reason.codexLoginExpired",
+      "quota.reason.codexLoginExpiredDetail",
+      "settings.features.title",
+      "settings.features.help",
+      "settings.features.turnedOn",
+      "settings.features.turnedOff",
+      "settings.features.willLeaveRoute",
+      "settings.features.leftRoute",
+      "settings.features.stackNeedsRouting",
+      "settings.features.offDesc.mcp",
+      "settings.features.offDesc.skills",
+      "settings.features.offDesc.prompts",
+      "settings.features.offDesc.plugins",
+      "settings.features.offDesc.sessions",
+      "settings.features.offDesc.auth",
+      "settings.features.offDesc.usage",
+      "settings.features.offDesc.routing",
+      "settings.features.offDesc.stack",
+      "settings.general.visibleApps",
+      "stepcode.current.stateUnavailableHint",
+      "authCenter.stepcode.invalid",
+      "authCenter.stepcode.removeNote",
+      "tutorial.appsPage.body",
+      "tutorial.setup.appsBody",
+      "tutorial.setup.featuresBody",
+      "tutorial.setup.providersPending",
+    ] as const;
+
+    for (const [lang, rawLocale] of allLocales) {
+      const rawEntries = collectStrings(rawLocale);
+      const rawKeySet = new Set(rawEntries.map(([k]) => k));
+      // 8 语种翻译键完全对齐，0 缺失
+      expect(rawKeySet.size, `${lang} key count`).toBe(zhKeys.size);
+      for (const key of zhKeys) {
+        expect(rawKeySet.has(key), `${lang} missing ${key}`).toBe(true);
+      }
+
+      const branded = brandLocale(rawLocale, lang) as Record<string, any>;
+      for (const keyPath of v107CheckKeys) {
+        const value = keyPath
+          .split(".")
+          .reduce<unknown>(
+            (acc, seg) => (acc as Record<string, unknown>)?.[seg],
+            branded,
+          );
+        expect(typeof value, `${lang}:${keyPath} string`).toBe("string");
+        expect(value as string, `${lang}:${keyPath} brand`).not.toMatch(
+          /CC[\s-]Switch|\.cc-switch|ccswitch\.io/i,
+        );
+      }
+
+      // 全量扫描：任何语言在 brandLocale 后都不残留大写品牌名 CC Switch / CC-Switch
+      for (const [keyPath, text] of collectStrings(branded)) {
+        expect(text, `${lang}:${keyPath} CC Switch`).not.toMatch(
+          /CC[\s-]Switch/,
+        );
+      }
+    }
+
+    // 三语下桌面子行说明准确描述开关控制「启用」而非「显示」，功能区说明不出现已裁剪的 GitHub Copilot
+    const zhBranded = brandLocale(zhLocale, "zh") as Record<string, any>;
+    const zhTwBranded = brandLocale(zhTwLocale, "zh-TW") as Record<string, any>;
+    const enBranded = brandLocale(enLocale, "en") as Record<string, any>;
+    for (const k of [
+      "agyDesktopHelp",
+      "dshDesktopHelp",
+      "opencodeDesktopHelp",
+    ] as const) {
+      expect(zhBranded.appsPage[k]).toContain("是否启用由上方");
+      expect(zhBranded.appsPage[k]).not.toContain("是否显示由上方");
+      expect(zhTwBranded.appsPage[k]).toContain("是否啟用由上方");
+      expect(enBranded.appsPage[k]).toContain("enables or disables.");
+    }
+    expect(zhBranded.appsPage.visibleHelp).toContain("在侧栏隐藏");
+    expect(zhBranded.settings.features.help).toContain(
+      "米团账号和雷达不受影响",
+    );
+    expect(zhBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
+    expect(zhTwBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
+    expect(enBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
+  });
 });
 
 describe("cardDisplayName and orderCardsForDisplay pure helpers", () => {
@@ -417,13 +544,29 @@ describe("cardDisplayName and orderCardsForDisplay pure helpers", () => {
 it("matches the same unchanged capability, routing, ordering and pricing fixtures as Rust for the retained tools", () => {
   expect(FEATURE_IDS).toEqual(constants.features);
   for (const id of displayTools) {
-    const { additive, localProxy, routeMode, stack, desktopApp, restartToApply } = APP_SPECS[id];
-    expect({ id, additive, localProxy, routeMode, stack, desktopApp, restartToApply })
-      .toEqual(specs.find((row) => row.id === id));
+    const {
+      additive,
+      localProxy,
+      routeMode,
+      stack,
+      desktopApp,
+      restartToApply,
+    } = APP_SPECS[id];
+    expect({
+      id,
+      additive,
+      localProxy,
+      routeMode,
+      stack,
+      desktopApp,
+      restartToApply,
+    }).toEqual(specs.find((row) => row.id === id));
     expect(APP_PROFILE_SCOPE[id] ?? null).toBe(constants.profileScopeByApp[id]);
     for (const row of constants.providerNeedsRouting) {
-      expect(providerNeedsRouting(id, row.provider as unknown as Provider), id)
-        .toBe(row.needsRouting[id]);
+      expect(
+        providerNeedsRouting(id, row.provider as unknown as Provider),
+        id,
+      ).toBe(row.needsRouting[id]);
     }
   }
   for (const row of constants.appOrder) {

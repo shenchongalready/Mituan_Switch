@@ -298,6 +298,33 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       },
     ]);
 
+    // 校验 1.0.7.json 4 条修复公告均为动词开头、句末无句号
+    const v107 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.7");
+    expect(v107?.items).toEqual([
+      {
+        type: "fix",
+        text: "修复 Windows 应用内更新后工具显示为未安装",
+      },
+      {
+        type: "fix",
+        text: "修复 Codex 经路由调整推理强度不生效",
+      },
+      {
+        type: "fix",
+        text: "修复重启客户端后 Codex 首条请求报 401",
+      },
+      {
+        type: "fix",
+        text: "修复退出账号后 Codex 模型目录设置未恢复",
+      },
+    ]);
+    for (const item of v107?.items ?? []) {
+      expect(item.text).toMatch(/^修复/);
+      expect(item.text).not.toMatch(/[。.]$/);
+    }
+
     // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(
       validateWhatsNewFile("x/1.0.2.json", {

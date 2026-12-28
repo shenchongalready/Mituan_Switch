@@ -1513,6 +1513,7 @@ function App() {
   const handleHideActiveApp = async () => {
     const visibleCount = Object.values(visibleApps).filter(Boolean).length;
     if (visibleCount <= 1) return;
+    const hiddenName = APP_DISPLAY_NAME[activeApp]; // MITUAN
     try {
       const current = await settingsApi.get();
       // 以盘上的 visibleApps 为底：界面用的那份把停用的应用也算成 false，写回去就成了「隐藏」
@@ -1525,6 +1526,18 @@ function App() {
         },
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      toast.success( // MITUAN
+        t("appsPage.hiddenFromSidebarToast", {
+          name: hiddenName,
+          defaultValue: `已从侧栏隐藏 ${hiddenName}`,
+        }),
+        {
+          description: t("appsPage.hiddenFromSidebarToastDesc", {
+            defaultValue:
+              "配置仍保持启用，可在「应用」页点开关旁的隐藏图标重新显示。",
+          }),
+        },
+      );
     } catch (error) {
       toast.error(
         t("settings.saveFailedGeneric", { defaultValue: "保存失败，请重试" }),

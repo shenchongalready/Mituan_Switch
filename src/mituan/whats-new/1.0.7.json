@@ -2,20 +2,20 @@
   "version": "1.0.7",
   "items": [
     {
-      "type": "improve",
-      "text": "在应用页停用工具后，登录和同步卡片都会跳过它"
-    },
-    {
-      "type": "new",
-      "text": "在设置里可关闭不用的功能，米团账号和雷达仍可使用"
+      "type": "fix",
+      "text": "修复 Windows 应用内更新后工具显示为未安装"
     },
     {
       "type": "fix",
-      "text": "切回 Codex 原配置时恢复原来的模型目录，保留你后来的修改"
+      "text": "修复 Codex 经路由调整推理强度不生效"
     },
     {
       "type": "fix",
-      "text": "退出米团后，清理本次为 Claude Code 创建的空配置文件"
+      "text": "修复重启客户端后 Codex 首条请求报 401"
+    },
+    {
+      "type": "fix",
+      "text": "修复退出账号后 Codex 模型目录设置未恢复"
     }
   ]
 }

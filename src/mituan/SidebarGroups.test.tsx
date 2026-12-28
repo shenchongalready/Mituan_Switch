@@ -12,6 +12,10 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AppId } from "@/lib/api";
 import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
+import { AppsPage } from "@/components/apps/AppsPage";
+import { FeatureToggles } from "@/components/settings/FeatureToggles";
+import { ensureLocaleLoaded, i18nReady } from "@/i18n";
+import i18n from "@/i18n";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
@@ -626,5 +630,189 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+
+  it("renders only the 13 retained tools on AppsPage (and manual command dialogs) with distinct sidebar-unhide and disable controls, and keeps FeatureToggles free of secondary block subtitles", async () => {
+    await i18nReady;
+    await ensureLocaleLoaded("zh");
+    await i18n.changeLanguage("zh");
+
+    let savedSettings: Record<string, unknown> = {
+      language: "zh",
+      visibleApps: {
+        ...DEFAULT_VISIBLE_APPS,
+        gemini: false,
+      },
+      managedApps: [...displayTools],
+    };
+
+    mock.mockImplementation(async (cmd, args) => {
+      const payload = (args ?? {}) as Record<string, unknown>;
+      switch (cmd) {
+        case "get_settings":
+          return savedSettings;
+        case "save_settings":
+          if (payload.settings && typeof payload.settings === "object") {
+            savedSettings = {
+              ...savedSettings,
+              ...(payload.settings as Record<string, unknown>),
+            };
+          }
+          return { requiresRestart: false };
+        case "set_app_managed":
+          return { changed: true, exitedRouteMode: false };
+        case "get_tool_versions": {
+          const list = Array.isArray(payload.tools)
+            ? (payload.tools as string[])
+            : [];
+          return list.map((name) => ({
+            name,
+            version: name === "claude" || name === "codex" ? "2.1.12" : null,
+            latest_version: "2.1.12",
+            error: null,
+            installed_but_broken: false,
+            env_type: "macos",
+            wsl_distro: null,
+            update_blocked_by_node: null,
+          }));
+        }
+        case "get_install_manager_availability":
+          return { npm: true, brew: true, curl: true, powershell: false };
+        case "get_preferred_tool_installation":
+          return {
+            supported: false,
+            selected_path: null,
+            enabled: false,
+            disabled_paths: [],
+          };
+        case "get_claude_desktop_status":
+          return { supported: true, installed: false, configured: false };
+        case "get_agy_desktop_status":
+        case "get_dsh_desktop_status":
+        case "get_opencode_desktop_status":
+          return {
+            supported: true,
+            installed: false,
+            version: null,
+            installPath: null,
+          };
+        case "get_config_status":
+          return { exists: false, path: "" };
+        case "get_app_mode":
+          return {
+            mode: "direct",
+            attached: false,
+            routeProviderId: null,
+            directProviderId: null,
+          };
+        case "get_tool_installation_reports":
+        case "list_tool_installations":
+        case "probe_tool_installations":
+        case "get_tool_installation_updates":
+          return [];
+        default:
+          return null;
+      }
+    });
+
+    const excludedNames = [
+      "OpenClaw",
+      "Hermes",
+      "Oh My Pi",
+      "Copilot CLI",
+      "CodeBuddy",
+      "Step Code",
+    ];
+    const excludedIds = [
+      "openclaw",
+      "hermes",
+      "pi",
+      "omp",
+      "copilot",
+      "codebuddy",
+      "stepcode",
+    ];
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const appsView = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+          <AppsPage />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        appsView.container.querySelectorAll("[data-tool-row]"),
+      ).toHaveLength(13);
+    });
+    const renderedIds = Array.from(
+      appsView.container.querySelectorAll<HTMLElement>("[data-tool-row]"),
+      (el) => el.dataset.toolRow,
+    );
+    expect([...renderedIds].sort()).toEqual([...displayTools].sort());
+    for (const badId of excludedIds) {
+      expect(renderedIds).not.toContain(badId);
+    }
+    for (const badName of excludedNames) {
+      expect(appsView.container.textContent).not.toContain(badName);
+    }
+
+    // Gemini 已启用但在侧栏隐藏：同时呈现「在侧栏显示」恢复按钮与已打开的「启用」开关
+    const showGeminiBtn = await screen.findByRole("button", {
+      name: "在侧栏显示 Gemini CLI",
+    });
+    const enableGeminiSwitch = screen.getByRole("switch", {
+      name: "启用 Gemini CLI",
+    });
+    expect(enableGeminiSwitch).toBeChecked();
+
+    // 点击「在侧栏显示」只更新 visibleApps，不调用 set_app_managed
+    fireEvent.click(showGeminiBtn);
+    await waitFor(() => {
+      expect(
+        (savedSettings.visibleApps as Record<string, boolean>)?.gemini,
+      ).toBe(true);
+    });
+    expect(mock.mock.calls.some(([cmd]) => cmd === "set_app_managed")).toBe(
+      false,
+    );
+
+    // 拨动「启用」开关走 set_app_managed 停用
+    fireEvent.click(enableGeminiSwitch);
+    await waitFor(() => {
+      expect(mock).toHaveBeenCalledWith("set_app_managed", {
+        app: "gemini",
+        managed: false,
+      });
+    });
+
+    appsView.unmount();
+
+    // 设置「功能」开关区：标题直接接开关卡片，无说明性二级小标题
+    const featuresView = render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+          <FeatureToggles />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const heading = await screen.findByRole("heading", { name: "功能" });
+    const section = heading.closest("section")!;
+    // SettingsBlock 只有标题栏 div + SettingsCard div 两个直接子节点，中间无副标题段落
+    expect(section.children).toHaveLength(2);
+    expect(section.querySelector("p")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "MCP" })).toBeEnabled();
+    });
+    featuresView.unmount();
   });
 });
