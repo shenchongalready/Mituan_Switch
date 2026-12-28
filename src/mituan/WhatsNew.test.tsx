@@ -317,7 +317,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       },
       {
         type: "fix",
-        text: "修复退出账号后 Codex 模型目录设置未恢复",
+        text: "修复退出账号后 Codex 模型目录设置未恢复，重新登录后生效",
       },
     ]);
     for (const item of v107?.items ?? []) {
