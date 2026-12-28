@@ -661,6 +661,8 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
           return { requiresRestart: false };
         case "set_app_managed":
           return { changed: true, exitedRouteMode: false };
+        case "set_feature_enabled":
+          return true;
         case "get_tool_versions": {
           const list = Array.isArray(payload.tools)
             ? (payload.tools as string[])
@@ -792,27 +794,53 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
 
     appsView.unmount();
 
-    // 设置「功能」开关区：标题直接接开关卡片，无说明性二级小标题
-    const featuresView = render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-          <FeatureToggles />
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
+    // 设置「功能」开关区：标题直接接开关卡片，无说明性二级小标题，且顶部说明与关闭「用量统计」提示均写明米团账本一并隐藏
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
 
-    const heading = await screen.findByRole("heading", { name: "功能" });
-    const section = heading.closest("section")!;
-    // SettingsBlock 只有标题栏 div + SettingsCard div 两个直接子节点，中间无副标题段落
-    expect(section.children).toHaveLength(2);
-    expect(section.querySelector("p")).toBeNull();
-    await waitFor(() => {
-      expect(screen.getByRole("switch", { name: "MCP" })).toBeEnabled();
-    });
-    featuresView.unmount();
+    try {
+      const featuresView = render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <ThemeProvider defaultTheme="light" storageKey="test-feature-toast">
+            <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+              <FeatureToggles />
+            </TooltipProvider>
+            <Toaster />
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      const heading = await screen.findByRole("heading", { name: "功能" });
+      const section = heading.closest("section")!;
+      // SettingsBlock 只有标题栏 div + SettingsCard div 两个直接子节点，中间无副标题段落
+      expect(section.children).toHaveLength(2);
+      expect(section.querySelector("p")).toBeNull();
+      expect(section.textContent).toContain("关闭「用量统计」会一并隐藏账本");
+      await waitFor(() => {
+        expect(screen.getByRole("switch", { name: "用量统计" })).toBeEnabled();
+      });
+      fireEvent.click(screen.getByRole("switch", { name: "用量统计" }));
+      expect(
+        await screen.findByText(
+          /米团账本和它共用页面，关掉后账本也会一起隐藏。/,
+        ),
+      ).toBeTruthy();
+      featuresView.unmount();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

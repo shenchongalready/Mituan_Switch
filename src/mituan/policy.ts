@@ -137,24 +137,30 @@ export function brandLocale<T>(resource: T, language: string): T {
   if (branded?.settings?.features) {
     if (language === "zh") {
       branded.settings.features.help =
-        "用不到的功能可以关掉：它的入口会隐藏，Mituan Switch 也不再为它读写各应用的文件。米团账号和雷达不受影响；已有数据都留着，可重新打开。";
+        "用不到的功能可以关掉：它的入口会隐藏，Mituan Switch 也不再为它读写各应用的文件。米团账号页和雷达页不受影响，但米团账本与「用量统计」共用页面，关闭「用量统计」会一并隐藏账本。已有数据都留着，可重新打开。";
       if (branded.settings.features.offDesc) {
         branded.settings.features.offDesc.auth =
           "仅影响工具自带的官方账号授权入口；米团账号和已登录的账号照常使用。";
+        branded.settings.features.offDesc.usage =
+          "Mituan Switch 不再从会话日志导入用量；经路由的请求照常记账。米团账本和它共用页面，关掉后账本也会一起隐藏。";
       }
     } else if (language === "zh-TW") {
       branded.settings.features.help =
-        "用不到的功能可以關掉：它的入口會隱藏，Mituan Switch 也不再為它讀寫各應用的檔案。米團帳號和雷達不受影響；已有資料都留著，可重新打開。";
+        "用不到的功能可以關掉：它的入口會隱藏，Mituan Switch 也不再為它讀寫各應用的檔案。米團帳號頁和雷達頁不受影響，但米團帳本與「用量統計」共用頁面，關閉「用量統計」會一併隱藏帳本。已有資料都留著，可重新打開。";
       if (branded.settings.features.offDesc) {
         branded.settings.features.offDesc.auth =
           "僅影響工具自帶的官方帳號授權入口；米團帳號和已登入的帳號照常使用。";
+        branded.settings.features.offDesc.usage =
+          "Mituan Switch 不再從工作階段記錄匯入用量；經路由的請求照常記帳。米團帳本和它共用頁面，關掉後帳本也會一起隱藏。";
       }
     } else if (language === "en") {
       branded.settings.features.help =
-        "Turn off the features you don't use: the entry is hidden, and Mituan Switch stops reading or writing any app's files for it. Mituan Account and Radar stay available; your data is kept and you can turn it back on later.";
+        "Turn off the features you don't use: the entry is hidden, and Mituan Switch stops reading or writing any app's files for it. The Mituan Account and Radar pages stay available, except turning off Usage also hides Mituan Ledger on that shared page. Your data is kept and you can turn it back on later.";
       if (branded.settings.features.offDesc) {
         branded.settings.features.offDesc.auth =
           "Only affects built-in official account sign-in entries; Mituan Account and signed-in accounts keep working.";
+        branded.settings.features.offDesc.usage =
+          "Mituan Switch no longer imports usage from session logs. Requests that go through routing are still recorded. Mituan Ledger shares this page and is hidden together when turned off.";
       }
     }
   }

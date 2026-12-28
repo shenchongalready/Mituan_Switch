@@ -404,7 +404,25 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
     }
     expect(zhBranded.appsPage.visibleHelp).toContain("在侧栏隐藏");
     expect(zhBranded.settings.features.help).toContain(
-      "米团账号和雷达不受影响",
+      "米团账号页和雷达页不受影响",
+    );
+    expect(zhBranded.settings.features.help).toContain(
+      "关闭「用量统计」会一并隐藏账本",
+    );
+    expect(zhTwBranded.settings.features.help).toContain(
+      "關閉「用量統計」會一併隱藏帳本",
+    );
+    expect(enBranded.settings.features.help).toContain(
+      "turning off Usage also hides Mituan Ledger",
+    );
+    expect(zhBranded.settings.features.offDesc.usage).toContain(
+      "米团账本和它共用页面，关掉后账本也会一起隐藏。",
+    );
+    expect(zhTwBranded.settings.features.offDesc.usage).toContain(
+      "米團帳本和它共用頁面，關掉後帳本也會一起隱藏。",
+    );
+    expect(enBranded.settings.features.offDesc.usage).toContain(
+      "Mituan Ledger shares this page and is hidden together when turned off.",
     );
     expect(zhBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
     expect(zhTwBranded.settings.features.offDesc.auth).not.toMatch(/Copilot/i);
