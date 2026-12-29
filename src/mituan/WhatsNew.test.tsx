@@ -357,7 +357,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
     expect(v109?.items).toEqual([
       {
         type: "new",
-        text: "新增 Codex 对话生图，使用米团 GPT 卡时默认可用",
+        text: "新增 Codex 对话生图和改图，使用米团 GPT 卡时默认可用",
       },
       {
         type: "new",
