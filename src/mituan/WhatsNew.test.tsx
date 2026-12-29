@@ -351,6 +351,28 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       expect(item.text).not.toMatch(/生图/);
     }
 
+    const v109 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.9");
+    expect(v109?.items).toEqual([
+      {
+        type: "new",
+        text: "新增 Codex 对话生图，使用米团 GPT 卡时默认可用",
+      },
+      {
+        type: "new",
+        text: "新增维护公告系统通知，后台每 10 分钟检查一次",
+      },
+      {
+        type: "improve",
+        text: "改为用红色数字显示未读公告条数",
+      },
+      {
+        type: "fix",
+        text: "修复网络异常时服务公告暂时消失",
+      },
+    ]);
+
     // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(
       validateWhatsNewFile("x/1.0.2.json", {
