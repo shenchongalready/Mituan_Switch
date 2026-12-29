@@ -9,6 +9,7 @@ export const MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY =
   "mituan-announcements-seen-id";
 
 export const ANNOUNCEMENT_MAX_DISPLAY_ITEMS = 5;
+export const ANNOUNCEMENTS_STALE_TIME_MS = 10 * 60_000;
 const ANNOUNCEMENT_MAX_CONTENT_CODEPOINTS = 4000;
 const ANNOUNCEMENT_MAX_VERSION_TAG_CODEPOINTS = 20;
 
@@ -238,15 +239,26 @@ export function parseAnnouncementsResponse(raw: unknown): AnnouncementsPayload {
   };
 }
 
+function isValidAnnouncementsEnvelope(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const { enabled, items } = raw as { enabled?: unknown; items?: unknown };
+  if (typeof enabled !== "boolean") return false;
+  if (enabled && !Array.isArray(items)) return false;
+  return true;
+}
+
+/**
+ * 请求服务端公告。读取失败或返回结构非法时直接抛出错误交由 React Query 处理：
+ * 首次失败时 data 为空（界面静默隐藏），刷新失败时保留上一次成功的数据不被空结果覆盖。
+ */
 export async function fetchMituanAnnouncements(): Promise<AnnouncementsPayload> {
-  try {
-    const raw = await invoke<unknown>("mituan_account", {
-      action: "announcements",
-    });
-    return parseAnnouncementsResponse(raw);
-  } catch {
-    return EMPTY_ANNOUNCEMENTS;
+  const raw = await invoke<unknown>("mituan_account", {
+    action: "announcements",
+  });
+  if (!isValidAnnouncementsEnvelope(raw)) {
+    throw new Error("Invalid announcements response");
   }
+  return parseAnnouncementsResponse(raw);
 }
 
 export function getLatestAnnouncementId(
@@ -383,66 +395,62 @@ function hasTauriRuntime(): boolean {
   );
 }
 
-/** 登录在线后预拉一次服务公告，供侧栏「米团账号」未读小点使用；离线或未登录不请求。 */
+function buildSharedAnnouncementsQueryOptions(
+  accountKey: string,
+  enabled: boolean,
+) {
+  return {
+    queryKey: announcementsKeys.byAccount(accountKey),
+    queryFn: fetchMituanAnnouncements,
+    enabled,
+    staleTime: ANNOUNCEMENTS_STALE_TIME_MS,
+    gcTime: 30 * 60_000,
+    refetchOnMount: false as const,
+    refetchOnWindowFocus: true as const,
+    refetchOnReconnect: false as const,
+    retry: false as const,
+  };
+}
+
+/** 登录在线后预拉服务公告，窗口重新获得焦点且距上次读取满 10 分钟时重取；离线或未登录不请求。 */
 export function usePreloadAnnouncements(session: Session | undefined): void {
   const signedIn = hasTauriRuntime() && session?.state === "signed_in";
   const accountKey = resolveAnnouncementsAccountKey(session?.username);
-  useQuery({
-    queryKey: announcementsKeys.byAccount(accountKey),
-    queryFn: fetchMituanAnnouncements,
-    enabled: signedIn,
-    staleTime: Infinity,
-    gcTime: 30 * 60_000,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
-  });
+  useQuery(buildSharedAnnouncementsQueryOptions(accountKey, signedIn));
 }
 
-/** 侧栏「米团账号」入口读取未读状态；离线或未登录时不请求、不显示小点。 */
+/** 侧栏「米团账号」入口读取未读状态；与预拉共用同一查询键和配置。 */
 export function useHasUnreadAnnouncements(): boolean {
   const auth = useMituanAuth();
   const signedIn = hasTauriRuntime() && auth?.session?.state === "signed_in";
   const accountKey = resolveAnnouncementsAccountKey(auth?.session?.username);
   const seenState = useSeenAnnouncementId();
 
-  const { data } = useQuery({
-    queryKey: announcementsKeys.byAccount(accountKey),
-    queryFn: fetchMituanAnnouncements,
-    enabled: signedIn,
-    staleTime: Infinity,
-    gcTime: 30 * 60_000,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
-  });
+  const { data } = useQuery(
+    buildSharedAnnouncementsQueryOptions(accountKey, signedIn),
+  );
 
   if (!signedIn || !seenState.writable) return false;
   return computeHasUnreadAnnouncements(data, seenState.seenId);
 }
 
-/** 打开「米团账号」页时请求一次；命令失败或未启用时返回空列表且不报错。 */
+/** 打开「米团账号」页时必读一次；读取失败时保留上次成功数据，无缓存时静默隐藏且不报错。 */
 export function useAccountPageAnnouncements(username?: string): {
   payload: AnnouncementsPayload;
   hasUnread: boolean;
   latestId: number | null;
 } {
-  const enabled = hasTauriRuntime();
-  const accountKey = resolveAnnouncementsAccountKey(username);
+  const auth = useMituanAuth();
+  const enabled =
+    hasTauriRuntime() && (auth ? auth.session?.state === "signed_in" : true);
+  const accountKey = resolveAnnouncementsAccountKey(
+    username ?? auth?.session?.username,
+  );
   const seenState = useSeenAnnouncementId();
 
   const { data } = useQuery({
-    queryKey: announcementsKeys.byAccount(accountKey),
-    queryFn: fetchMituanAnnouncements,
-    enabled,
-    staleTime: Infinity,
-    gcTime: 30 * 60_000,
+    ...buildSharedAnnouncementsQueryOptions(accountKey, enabled),
     refetchOnMount: "always",
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
   });
 
   const payload = enabled && data ? data : EMPTY_ANNOUNCEMENTS;

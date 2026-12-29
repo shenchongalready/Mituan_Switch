@@ -7,7 +7,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,6 +22,7 @@ import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import i18n, { i18nReady } from "@/i18n";
 import { Account } from "./Account";
 import {
+  ANNOUNCEMENTS_STALE_TIME_MS,
   MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY,
   parseAnnouncementsResponse,
   sanitizeAnnouncementLines,
@@ -112,6 +117,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
   vi.restoreAllMocks();
   invokeMock.mockReset();
   setTimeZoneResolverForTest(null);
@@ -733,5 +739,213 @@ describe("Mituan 服务公告（Announcements）", () => {
         Object.defineProperty(window, "localStorage", origDesc);
       }
     }
+  });
+
+  it("距上次读取不足 10 分钟，窗口重新获得焦点时不请求", async () => {
+    let nowMs = 1_800_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    focusManager.setFocused(true);
+    window.localStorage.setItem(MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY, "20");
+
+    let announcementCalls = 0;
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "mituan_account") {
+        const action = (args as { action?: string } | undefined)?.action;
+        if (action === "restore") {
+          return { state: "signed_in", username: "member" };
+        }
+        if (action === "detect_apps") return {};
+        if (action === "announcements") {
+          announcementCalls += 1;
+          return {
+            enabled: true,
+            items: [
+              {
+                id: 20,
+                kind: "default",
+                content: "已有公告",
+                publishedAt: 1_798_396_200,
+                extra: "",
+              },
+            ],
+          };
+        }
+      }
+      if (cmd === "get_settings") return { language: "zh" };
+      if (cmd === "get_auto_update_status") {
+        return {
+          supported: true,
+          enabled: true,
+          downloading: false,
+          ready: null,
+          routingInUse: false,
+        };
+      }
+      return null;
+    });
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <TooltipProvider>
+          <UpdateProvider>
+            <AuthGate>
+              <Sidebar
+                activeApp="claude"
+                view="providers"
+                visibleApps={DEFAULT_VISIBLE_APPS}
+                settingsSection="general"
+                onSelectApp={() => {}}
+                onSelectPage={() => {}}
+                onSelectSettingsSection={() => {}}
+                onExitSettings={() => {}}
+              />
+            </AuthGate>
+          </UpdateProvider>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const sidebarAuthBtn = await screen.findByRole("button", {
+      name: "米团账号",
+    });
+    await waitFor(() => {
+      expect(announcementCalls).toBe(1);
+    });
+    expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
+
+    // 推进 9 分 59 秒（不足 10 分钟），窗口失焦再回焦：不应发起新请求
+    nowMs += ANNOUNCEMENTS_STALE_TIME_MS - 1_000;
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    await act(async () => {});
+
+    expect(announcementCalls).toBe(1);
+    expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
+  });
+
+  it("超过 10 分钟，窗口重新获得焦点时请求一次；返回更新的 id 时小点亮起，且后续读取失败不会清空已有数据和小点", async () => {
+    let nowMs = 1_800_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    focusManager.setFocused(true);
+    window.localStorage.setItem(MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY, "20");
+
+    let announcementCalls = 0;
+    let latestServerId = 20;
+    let shouldFailNext = false;
+
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "mituan_account") {
+        const action = (args as { action?: string } | undefined)?.action;
+        if (action === "restore") {
+          return { state: "signed_in", username: "member" };
+        }
+        if (action === "pools") return [SAMPLE_POOL];
+        if (action === "detect_apps") return {};
+        if (action === "announcements") {
+          announcementCalls += 1;
+          if (shouldFailNext) {
+            throw new Error("transient network glitch");
+          }
+          return {
+            enabled: true,
+            items: [
+              {
+                id: latestServerId,
+                kind: "ongoing",
+                content: `模型上新公告 #${latestServerId}\n常驻托盘回焦后自动提示`,
+                publishedAt: 1_798_396_200,
+                extra: "v1.0.8",
+              },
+            ],
+          };
+        }
+      }
+      if (cmd === "get_settings") return { language: "zh" };
+      if (cmd === "get_auto_update_status") {
+        return {
+          supported: true,
+          enabled: true,
+          downloading: false,
+          ready: null,
+          routingInUse: false,
+        };
+      }
+      return null;
+    });
+
+    const React = await import("react");
+    function ShellHarness() {
+      const [page, setPage] = React.useState<"providers" | "auth">("providers");
+      return (
+        <div className="flex">
+          <Sidebar
+            activeApp="claude"
+            view={page}
+            visibleApps={DEFAULT_VISIBLE_APPS}
+            settingsSection="general"
+            onSelectApp={() => setPage("providers")}
+            onSelectPage={(next) => {
+              if (next === "auth") setPage("auth");
+            }}
+            onSelectSettingsSection={() => {}}
+            onExitSettings={() => {}}
+          />
+          {page === "auth" ? <Account /> : <div>工具卡片页</div>}
+        </div>
+      );
+    }
+
+    const { container } = render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <TooltipProvider>
+          <UpdateProvider>
+            <AuthGate>
+              <ShellHarness />
+            </AuthGate>
+          </UpdateProvider>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const sidebarAuthBtn = await screen.findByRole("button", {
+      name: "米团账号",
+    });
+    await waitFor(() => {
+      expect(announcementCalls).toBe(1);
+    });
+    expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
+
+    // 超过 10 分钟后服务端发布 id = 21，窗口重新获得焦点：AuthGate 与 Sidebar 共用查询键，仅请求 1 次，侧栏小点亮起
+    nowMs += ANNOUNCEMENTS_STALE_TIME_MS + 1_000;
+    latestServerId = 21;
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+
+    await waitFor(() => {
+      expect(announcementCalls).toBe(2);
+      expect(sidebarAuthBtn.querySelector(".bg-success")).not.toBeNull();
+    });
+
+    // 再过 10 分钟发生网络抖动导致读取失败：不应用空结果覆盖上次成功数据，侧栏未读小点保持亮起
+    nowMs += ANNOUNCEMENTS_STALE_TIME_MS + 1_000;
+    shouldFailNext = true;
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+
+    await waitFor(() => {
+      expect(announcementCalls).toBe(3);
+    });
+    expect(sidebarAuthBtn.querySelector(".bg-success")).not.toBeNull();
+
+    // 此时打开「米团账号」页（即使距上次成功不足 10 分钟也必读一次；本次仍处于抖动失败时，区块依旧保留上次成功公告且不报错）
+    fireEvent.click(sidebarAuthBtn);
+    await waitFor(() => {
+      expect(announcementCalls).toBe(4);
+    });
+    expect(await screen.findByText("模型上新公告 #21")).toBeInTheDocument();
+    expect(
+      container.querySelector("[data-mituan-announcements-section]"),
+    ).not.toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
