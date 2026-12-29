@@ -325,6 +325,32 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       expect(item.text).not.toMatch(/[。.]$/);
     }
 
+    // 校验 1.0.8.json 四条定稿公告（含本机用量导出 Excel 与请求日志导出 CSV，不含 Codex 生图工具）
+    const v108 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.8");
+    expect(v108?.items).toEqual([
+      {
+        type: "new",
+        text: "新增服务公告，可在「米团账号」页查看",
+      },
+      {
+        type: "improve",
+        text: "改为按本机时区显示时间，账本按天仍为北京时间",
+      },
+      {
+        type: "fix",
+        text: "修复 Windows 安装时更改目录未自动建立独立文件夹",
+      },
+      {
+        type: "new",
+        text: "新增本机用量统计导出 Excel，请求日志导出 CSV",
+      },
+    ]);
+    for (const item of v108?.items ?? []) {
+      expect(item.text).not.toMatch(/生图/);
+    }
+
     // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(
       validateWhatsNewFile("x/1.0.2.json", {

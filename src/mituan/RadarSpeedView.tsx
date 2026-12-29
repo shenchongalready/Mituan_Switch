@@ -23,6 +23,7 @@ import {
   buildRecent24hCurveAxis,
   computeMedianSpeed,
   formatRelativeUpdatedLabel,
+  getTimeZoneLabel,
   splitClientRequests,
   type RadarSpeedData,
   type RadarSpeedItem,
@@ -369,7 +370,7 @@ export function RadarSpeedView({
       <RadarCardShell
         titleId="radar-speed-curve-title"
         title="24 小时速度曲线"
-        subtitle="北京时间 · 速度含首字等待"
+        subtitle={`${getTimeZoneLabel()} · 速度含首字等待`}
         fetchedAt={curveQuery.snapshot?.fetchedAt}
         stale={curveQuery.snapshot?.stale}
         nowSeconds={nowSeconds}

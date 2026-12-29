@@ -30,7 +30,6 @@ import {
 } from "./currency";
 import {
   computePoolQuota,
-  formatBeijingDate,
   formatResetTime,
   resolvePoolStatusChip,
   units,
@@ -50,6 +49,17 @@ interface LedgerViewProps {
   onReload: () => void;
   onRetryPlan?: (planId: string) => void;
   modeSwitcher?: ReactNode;
+}
+
+/** 网关按北京时间自然日分桶，按天表日期固定按北京时间格式化。 */
+function formatLedgerBeijingDate(unixSeconds: number): string {
+  if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return "—";
+  return new Date(unixSeconds * 1000).toLocaleDateString("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
 }
 
 function formatShare(part: number, total: number): string {
@@ -595,7 +605,7 @@ export function LedgerView({
                         dayRows.map((day) => (
                           <tr key={day.start} className={usageTable.row}>
                             <td className={cn(usageTable.td, usageTable.mono)}>
-                              {formatBeijingDate(day.start)}
+                              {formatLedgerBeijingDate(day.start)}
                             </td>
                             <td className={cn(usageTable.td, "font-medium")}>
                               {formatDetailQuota(day.quota, currency)}

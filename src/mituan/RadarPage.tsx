@@ -11,8 +11,9 @@ import { useMituanAuth } from "./AuthGate";
 import { RadarEffortView } from "./RadarEffortView";
 import { RadarIqView } from "./RadarIqView";
 import {
-  formatBeijingFullDateTime,
+  formatLocalFullDateTime,
   formatRelativeUpdatedLabel,
+  getTimeZoneLabel,
   RADAR_SITE_NAME,
   RADAR_SITE_URL,
   RADAR_TAB_LABELS,
@@ -117,13 +118,13 @@ export function RadarPage({
     return bestRel && bestEntry
       ? {
           relative: bestRel,
-          fullBeijing: formatBeijingFullDateTime(bestEntry.fetchedAt),
+          fullLocalTime: formatLocalFullDateTime(bestEntry.fetchedAt),
         }
       : null;
   }, [tab, sections, nowSeconds]);
 
   const refreshTip = headerFreshness
-    ? `北京时间 ${headerFreshness.fullBeijing} · 点击立即刷新`
+    ? `${getTimeZoneLabel()} ${headerFreshness.fullLocalTime} · 点击立即刷新`
     : "立即重新拉取当前视图数据（后台按板块周期自动刷新）";
 
   const headerActions = isSignedIn ? (

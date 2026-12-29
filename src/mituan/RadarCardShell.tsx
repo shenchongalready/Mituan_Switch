@@ -8,8 +8,9 @@ import { settingsApi } from "@/lib/api/settings";
 import { cn } from "@/lib/utils";
 import type { FriendlyError } from "./errors";
 import {
-  formatBeijingFullDateTime,
+  formatLocalFullDateTime,
   formatRelativeUpdatedLabel,
+  getTimeZoneLabel,
   RADAR_SITE_NAME,
   RADAR_SITE_URL,
   RESET_SITE_NAME,
@@ -61,8 +62,9 @@ export function RadarFreshnessTag({
   suppressIfRelativeEquals?: string | null;
 }) {
   if (!fetchedAt) return null;
+  const tzLabel = getTimeZoneLabel();
   const relative = formatRelativeUpdatedLabel(fetchedAt, nowSeconds);
-  const fullBeijing = formatBeijingFullDateTime(fetchedAt);
+  const fullLocalTime = formatLocalFullDateTime(fetchedAt);
   const isDuplicateTime =
     Boolean(suppressIfRelativeEquals) && relative === suppressIfRelativeEquals;
   if (!stale && isDuplicateTime) {
@@ -71,21 +73,21 @@ export function RadarFreshnessTag({
   if (stale) {
     return (
       <HoverTip
-        content={`源站暂未连通，当前展示北京时间 ${fullBeijing} 的上次数据`}
+        content={`源站暂未连通，当前展示${tzLabel} ${fullLocalTime} 的上次数据`}
       >
         <span className="inline-flex cursor-default flex-wrap items-center gap-1.5 text-caption tabular-nums text-warning-text">
           <CardChipBadge
             chip={{ key: "stale", label: "旧数据", tone: "warning" }}
           />
           {!isDuplicateTime && (
-            <span>{relative || `北京时间 ${fullBeijing}`}</span>
+            <span>{relative || `${tzLabel} ${fullLocalTime}`}</span>
           )}
         </span>
       </HoverTip>
     );
   }
   return (
-    <HoverTip content={`北京时间 ${fullBeijing}`}>
+    <HoverTip content={`${tzLabel} ${fullLocalTime}`}>
       <span className="cursor-default whitespace-nowrap text-caption tabular-nums text-fg-3">
         {relative}
       </span>
@@ -118,7 +120,7 @@ export interface RadarCardShellProps {
 }
 
 /**
- * 五个雷达视图共用的卡片外壳：统一承载标题、说明、相对更新时间（悬停显示完整北京时间）、
+ * 五个雷达视图共用的卡片外壳：统一承载标题、说明、相对更新时间（悬停显示完整本机时间）、
  * 数据来源署名链接、详情跳转入口，以及首次加载中 / 取数失败（无缓存时）的状态回退。
  */
 export function RadarCardShell({

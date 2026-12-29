@@ -20,7 +20,6 @@ import {
   type RadarLineSeriesConfig,
 } from "./RadarLineChart";
 import {
-  beijingDayKey,
   buildCodexEffortConfig,
   computeHeatLevel,
   computeLogTicks,
@@ -29,12 +28,14 @@ import {
   computePerTask,
   EFFORT_CN_LABELS,
   EFFORT_LEVELS,
-  formatBeijingMonthDay,
-  formatBeijingStamp,
+  formatLocalMonthDay,
+  formatLocalStamp,
   formatUsdEstimate,
   getIqMetricMax,
   getIqMetricValue,
+  getTimeZoneLabel,
   IQ_METRICS,
+  localDayKey,
   pickBestEffortRow,
   rankModelsByBestIq,
   type IqMetric,
@@ -164,6 +165,7 @@ function IqTrendPanel({
     const tickKeys: string[] = [];
     const maxLabels = 12;
     const step = Math.max(1, Math.ceil(trend.length / maxLabels));
+    const tzLabel = getTimeZoneLabel();
     let prevDay: string | null = null;
 
     trend.forEach((batch, idx) => {
@@ -177,7 +179,7 @@ function IqTrendPanel({
         });
       }
       const xKey = `round_${idx}_${batch.id}`;
-      const day = beijingDayKey(batch.started_at);
+      const day = localDayKey(batch.started_at);
       if (day !== prevDay && (idx % step === 0 || tickKeys.length === 0)) {
         tickKeys.push(xKey);
         prevDay = day;
@@ -191,8 +193,8 @@ function IqTrendPanel({
       }
       points.push({
         xKey,
-        label: formatBeijingMonthDay(batch.started_at),
-        tooltipHeading: `${batch.id} · 北京时间 ${formatBeijingStamp(batch.started_at)}`,
+        label: formatLocalMonthDay(batch.started_at),
+        tooltipHeading: `${batch.id} · ${tzLabel} ${formatLocalStamp(batch.started_at)}`,
         hollowPoint: changed,
         meta,
         values,
@@ -890,8 +892,9 @@ export function RadarIqView({
     defaultSelected;
   const selectedEach = computePerTask(selectedRow);
   const roundStatus = buildRoundStatus(data);
+  const tzLabel = getTimeZoneLabel();
   const completedStamp = data.round.completed_at
-    ? formatBeijingStamp(data.round.completed_at)
+    ? formatLocalStamp(data.round.completed_at)
     : null;
 
   const copySelectedConfig = async () => {
@@ -930,7 +933,11 @@ export function RadarIqView({
             <code className="font-mono text-caption text-fg-2">
               {data.round.id}
             </code>
-            {completedStamp && <span>· 完成于北京时间 {completedStamp}</span>}
+            {completedStamp && (
+              <span>
+                · 完成于{tzLabel} {completedStamp}
+              </span>
+            )}
           </span>
         }
         headerActions={

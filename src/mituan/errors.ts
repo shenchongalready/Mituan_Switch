@@ -4,6 +4,7 @@ import {
   type QuotaTone,
 } from "@/components/quota/quotaRules";
 import type { CardChip } from "@/components/providers/presentation";
+import { getLocalTimeZone } from "./timezone";
 import type { Pool } from "./types";
 
 export type MituanErrorContext =
@@ -23,10 +24,11 @@ export interface FriendlyError {
 export const units = (n: number): string =>
   Number.isFinite(n) ? n.toLocaleString("zh-CN") : "0";
 
-export function formatBeijingDate(unixSeconds: number): string {
+export function formatLocalDate(unixSeconds: number): string {
   if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return "—";
+  const timeZone = getLocalTimeZone();
   return new Date(unixSeconds * 1000).toLocaleDateString("zh-CN", {
-    timeZone: "Asia/Shanghai",
+    ...(timeZone ? { timeZone } : {}),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -37,8 +39,9 @@ export function formatResetTime(unixSeconds?: number): string | null {
   if (!unixSeconds || !Number.isFinite(unixSeconds) || unixSeconds <= 0) {
     return null;
   }
+  const timeZone = getLocalTimeZone();
   return new Date(unixSeconds * 1000).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
+    ...(timeZone ? { timeZone } : {}),
     month: "numeric",
     day: "numeric",
     hour: "2-digit",

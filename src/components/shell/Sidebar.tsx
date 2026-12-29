@@ -1,5 +1,6 @@
 import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { SidebarAppGroups } from "@/mituan/SidebarAppGroups"; // MITUAN
+import { useHasUnreadAnnouncements } from "@/mituan/announcements"; // MITUAN
 import { useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -233,6 +234,7 @@ function MainDirectory({
   const { moneyShort } = useMoneyFormat();
   const { data: settings } = useSettingsQuery();
   const { hasUpdate } = useUpdate();
+  const unreadAnnouncements = useHasUnreadAnnouncements(); // MITUAN
   const {
     appStatus,
     todayCost,
@@ -362,6 +364,7 @@ function MainDirectory({
             trailing={item.trailing}
             trailingLabel={item.trailingLabel}
             alert={item.alert}
+            dot={item.page === "auth" && unreadAnnouncements} dotTone="success" endDot // MITUAN
             tourAnchor={`nav-${item.page}` as TourAnchor}
             onClick={() => onSelectPage(item.page)}
           />

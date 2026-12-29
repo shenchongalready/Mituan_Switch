@@ -12,8 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoSetupResultView } from "./AutoSetupResultView";
 import {
   buildRecent24hCurveAxis,
-  computeBeijingHourlyDistribution,
-  formatBeijingHourMinute,
+  computeHourlyDistribution,
+  formatLocalHourMinute,
   parseRadarCurve,
   parseRadarEffort,
   parseRadarIq,
@@ -23,6 +23,7 @@ import {
   splitClientRequests,
   summarizeResetForecast,
 } from "./radarModel";
+import { setTimeZoneResolverForTest } from "./timezone";
 import { useRadarCurveQuery } from "./useRadarQueries";
 import {
   RADAR_CHART_COLORS,
@@ -421,6 +422,7 @@ function renderRadar(ui: ReactElement) {
 }
 
 beforeEach(() => {
+  setTimeZoneResolverForTest(() => "Asia/Shanghai");
   invokeMock.mockReset();
   mockAuthState = { session: { state: "signed_in", username: "member" } };
   writeTextMock.mockReset().mockResolvedValue(undefined);
@@ -435,6 +437,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setTimeZoneResolverForTest(null);
   vi.useRealTimers();
 });
 
@@ -949,7 +952,7 @@ describe("RadarPage", () => {
 
   it("React Query 刷新失败时保留上次数据，且 Zod schema 完整校验全部六个板块", async () => {
     expect(typeof useRadarCurveQuery).toBe("function");
-    expect(formatBeijingHourMinute(1797724800)).toBe("08:00");
+    expect(formatLocalHourMinute(1797724800)).toBe("08:00");
     expect(splitClientRequests(SAMPLE_SPEED.items[0])).toEqual({
       codex: 476,
       other: 45,
@@ -1401,11 +1404,11 @@ describe("RadarPage", () => {
     );
 
     // 按小时分布：样本少于 10 次时 sufficient 为 false
-    const small = computeBeijingHourlyDistribution([1796282875, 1797048002]);
+    const small = computeHourlyDistribution([1796282875, 1797048002]);
     expect(small.sampleCount).toBe(2);
     expect(small.sufficient).toBe(false);
 
-    const enough = computeBeijingHourlyDistribution(
+    const enough = computeHourlyDistribution(
       Array.from({ length: 10 }, (_, idx) => 1796282875 + idx * 3600),
     );
     expect(enough.sampleCount).toBe(10);

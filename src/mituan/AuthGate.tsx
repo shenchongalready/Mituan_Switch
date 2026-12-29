@@ -22,6 +22,7 @@ import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isWindows } from "@/lib/platform";
 import { toast } from "@/lib/toast";
 import { discardUnsavedChanges } from "@/lib/unsavedChanges";
 import { AutoSetupResultView } from "./AutoSetupResultView";
+import { usePreloadAnnouncements } from "./announcements";
 import {
   formatMituanError,
   type FriendlyError,
@@ -145,6 +146,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     session?.state === "signed_in" || session?.state === "offline";
   const canEnterMain = !autoSetupState && isBackendUnlocked;
   const tourRequestedRef = useRef(false);
+
+  usePreloadAnnouncements(session);
 
   useEffect(() => {
     if (!tourRequestedRef.current || !canEnterMain) return;

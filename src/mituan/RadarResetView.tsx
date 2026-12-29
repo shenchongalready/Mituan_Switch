@@ -4,12 +4,13 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
 import { RadarCardShell, RadarExternalLink } from "./RadarCardShell";
 import {
-  buildBeijingResetCalendar,
-  computeBeijingHourlyDistribution,
+  buildResetCalendar,
+  computeHourlyDistribution,
   describeResetWaitDetail,
-  formatBeijingHumanTime,
+  formatLocalHumanTime,
   formatPercentRange,
   formatRelativeUpdatedLabel,
+  getTimeZoneLabel,
   summarizeResetForecast,
   type RadarResetData,
   type RadarResetRange,
@@ -102,7 +103,8 @@ function CalendarDayCell({ cell }: { cell: ResetCalendarDay }) {
     );
   }
 
-  const tipLines = cell.events.map((ev) => `北京时间 ${ev.timeLabel}`);
+  const tzLabel = getTimeZoneLabel();
+  const tipLines = cell.events.map((ev) => `${tzLabel} ${ev.timeLabel}`);
 
   return (
     <HoverTip content={tipLines.join(" / ")}>
@@ -167,12 +169,13 @@ export function RadarResetView({
   }
 
   const data = snapshot.data;
+  const tzLabel = getTimeZoneLabel();
   const summary = summarizeResetForecast(data, nowSeconds);
   const waitDetail = describeResetWaitDetail(data);
   const calendar = data.history
-    ? buildBeijingResetCalendar(data.history, data.updated_at || nowSeconds)
+    ? buildResetCalendar(data.history, data.updated_at || nowSeconds)
     : null;
-  const hourly = computeBeijingHourlyDistribution(
+  const hourly = computeHourlyDistribution(
     data.history?.times ?? [],
     data.history?.coverage_start,
   );
@@ -239,11 +242,13 @@ export function RadarResetView({
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-caption tabular-nums text-fg-2">
               {startAt != null && (
                 <span>
-                  预告起点：北京时间 {formatBeijingHumanTime(startAt)}
+                  预告起点：{tzLabel} {formatLocalHumanTime(startAt)}
                 </span>
               )}
               {endAt != null && (
-                <span>截止时间：北京时间 {formatBeijingHumanTime(endAt)}</span>
+                <span>
+                  截止时间：{tzLabel} {formatLocalHumanTime(endAt)}
+                </span>
               )}
             </div>
           )}
@@ -369,11 +374,11 @@ export function RadarResetView({
               <span className="text-caption text-fg-2">上次重置</span>
               <span className="truncate text-body font-semibold tabular-nums text-fg-1">
                 {data.last_reset_at != null && data.last_reset_at > 0
-                  ? formatBeijingHumanTime(data.last_reset_at)
+                  ? formatLocalHumanTime(data.last_reset_at)
                   : "—"}
               </span>
               {data.last_reset_at != null && data.last_reset_at > 0 && (
-                <span className="text-caption text-fg-3">北京时间</span>
+                <span className="text-caption text-fg-3">{tzLabel}</span>
               )}
             </div>
 
@@ -496,7 +501,7 @@ export function RadarResetView({
       <RadarCardShell
         titleId="radar-reset-hourly-title"
         title="一天里的时间分布"
-        subtitle={`北京时间 · 样本 ${hourly.sampleCount} 次`}
+        subtitle={`${tzLabel} · 样本 ${hourly.sampleCount} 次`}
         fetchedAt={snapshot.fetchedAt}
         stale={snapshot.stale}
         nowSeconds={nowSeconds}
@@ -512,7 +517,7 @@ export function RadarResetView({
           <div className="flex flex-col gap-2.5 px-4 py-3">
             {hourly.peakHours.length > 0 && (
               <p className="m-0 text-caption tabular-nums text-fg-2">
-                出现最多的北京时间时段：
+                出现最多的{tzLabel}时段：
                 <strong className="font-semibold text-fg-1">
                   {hourly.peakHours
                     .map((h) => `${String(h).padStart(2, "0")}:00`)
@@ -522,7 +527,7 @@ export function RadarResetView({
             )}
             <div
               role="img"
-              aria-label={`按北京时间分小时重置次数分布，样本 ${hourly.sampleCount} 次`}
+              aria-label={`按${tzLabel}分小时重置次数分布，样本 ${hourly.sampleCount} 次`}
               className="grid gap-1"
               style={{
                 gridTemplateColumns: compact
@@ -540,7 +545,7 @@ export function RadarResetView({
                 return (
                   <HoverTip
                     key={hr}
-                    content={`北京时间 ${label}:00–${label}:59 · ${count} 次（${sharePct}%）`}
+                    content={`${tzLabel} ${label}:00–${label}:59 · ${count} 次（${sharePct}%）`}
                   >
                     <div className="flex cursor-default flex-col items-center gap-1">
                       <span className="flex h-3.5 items-center justify-center text-[10px] leading-none tabular-nums text-fg-3">

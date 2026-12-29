@@ -1,5 +1,12 @@
 import type { Pool } from "./types";
 import {
+  getLocalTimeParts,
+  getTimeZoneLabel,
+  type LocalTimeParts,
+} from "./timezone";
+
+export { getLocalTimeParts, getTimeZoneLabel, type LocalTimeParts };
+import {
   parseRadarCurve,
   parseRadarEffort,
   parseRadarIq,
@@ -144,50 +151,10 @@ export function resolveActiveRadarModels(pools: Pool[]): ActivePoolScope {
   return { kind: "ready", models, poolTitles };
 }
 
-// ── 北京时间（Asia/Shanghai，24 小时制）与相对时间 ────────────────────────────
+// ── 本机时区（24 小时制）与相对时间 ────────────────────────────────────────────
 
-const BEIJING_PARTS_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
-});
-
-export function getBeijingParts(unixSeconds: number): {
-  year: string;
-  month: string;
-  day: string;
-  hour: string;
-  minute: string;
-  second: string;
-} | null {
-  if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return null;
-  const parts = BEIJING_PARTS_FORMATTER.formatToParts(
-    new Date(unixSeconds * 1000),
-  );
-  const map: Record<string, string> = {};
-  for (const part of parts) {
-    if (part.type !== "literal") map[part.type] = part.value;
-  }
-  if (!map.year || !map.month || !map.day || !map.hour || !map.minute) {
-    return null;
-  }
-  return {
-    year: map.year,
-    month: map.month,
-    day: map.day,
-    hour: map.hour,
-    minute: map.minute,
-    second: map.second ?? "00",
-  };
-}
-
-export function formatBeijingFullDateTime(unixSeconds: number): string {
-  const parts = getBeijingParts(unixSeconds);
+export function formatLocalFullDateTime(unixSeconds: number): string {
+  const parts = getLocalTimeParts(unixSeconds);
   if (!parts) return "—";
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
@@ -208,32 +175,32 @@ export function formatRelativeUpdatedLabel(
   return `${Math.floor(hours / 24)} 天前更新`;
 }
 
-export function formatBeijingHumanTime(unixSeconds: number): string {
-  const parts = getBeijingParts(unixSeconds);
+export function formatLocalHumanTime(unixSeconds: number): string {
+  const parts = getLocalTimeParts(unixSeconds);
   if (!parts) return "—";
   return `${Number(parts.month)} 月 ${Number(parts.day)} 日 ${parts.hour}:${parts.minute}`;
 }
 
-export function formatBeijingStamp(unixSeconds: number): string {
-  const parts = getBeijingParts(unixSeconds);
+export function formatLocalStamp(unixSeconds: number): string {
+  const parts = getLocalTimeParts(unixSeconds);
   if (!parts) return "—";
   return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
-export function formatBeijingHourMinute(unixSeconds: number): string {
-  const parts = getBeijingParts(unixSeconds);
+export function formatLocalHourMinute(unixSeconds: number): string {
+  const parts = getLocalTimeParts(unixSeconds);
   if (!parts) return "—";
   return `${parts.hour}:${parts.minute}`;
 }
 
-export function formatBeijingMonthDay(unixSeconds: number): string {
-  const parts = getBeijingParts(unixSeconds);
+export function formatLocalMonthDay(unixSeconds: number): string {
+  const parts = getLocalTimeParts(unixSeconds);
   if (!parts) return "—";
   return `${Number(parts.month)}/${Number(parts.day)}`;
 }
 
-export function beijingDayKey(unixSeconds: number): string {
-  const parts = getBeijingParts(unixSeconds);
+export function localDayKey(unixSeconds: number): string {
+  const parts = getLocalTimeParts(unixSeconds);
   if (!parts) return String(unixSeconds);
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
@@ -269,14 +236,14 @@ export function formatPercentRange(range?: RadarResetRange | null): string {
   return `${Math.round(range.lower * 100)}%–${Math.round(range.upper * 100)}%`;
 }
 
-export function formatBeijingMonthDayCn(
+export function formatLocalMonthDayCn(
   unixSeconds: number,
   referenceNowSeconds?: number,
 ): string {
-  const parts = getBeijingParts(unixSeconds);
+  const parts = getLocalTimeParts(unixSeconds);
   if (!parts) return "—";
   const refParts =
-    referenceNowSeconds != null ? getBeijingParts(referenceNowSeconds) : null;
+    referenceNowSeconds != null ? getLocalTimeParts(referenceNowSeconds) : null;
   const month = Number(parts.month);
   const day = Number(parts.day);
   if (refParts && refParts.year !== parts.year) {
@@ -330,20 +297,22 @@ export function summarizeResetForecast(
   let headline = "暂无预告";
   let countdown: string | null = null;
 
+  const tzLabel = getTimeZoneLabel();
+
   if (alert != null) {
     if (alert.kind === "watch" && alert.state === "active") {
       if (endAt != null && endAt <= nowSeconds) {
         statusKind = "expired";
         badgeLabel = "预告已过期";
         badgeTone = "outline";
-        headline = `预告已过期 · 原截止时间 北京时间 ${formatBeijingHumanTime(endAt)}`;
+        headline = `预告已过期 · 原截止时间 ${tzLabel} ${formatLocalHumanTime(endAt)}`;
       } else {
         statusKind = "active";
         badgeLabel = "预告进行中";
         badgeTone = "warning";
         const verb = hasCommitmentValue ? "Tibo 承诺重置" : "Tibo 预告重置";
         if (endAt != null) {
-          headline = `${verb} · 北京时间 ${formatBeijingHumanTime(endAt)} 前`;
+          headline = `${verb} · ${tzLabel} ${formatLocalHumanTime(endAt)} 前`;
           countdown = formatCountdownText(endAt, nowSeconds);
         } else {
           headline = verb;
@@ -355,7 +324,7 @@ export function summarizeResetForecast(
       badgeTone = "outline";
       headline =
         endAt != null
-          ? `预告已过期 · 原截止时间 北京时间 ${formatBeijingHumanTime(endAt)}`
+          ? `预告已过期 · 原截止时间 ${tzLabel} ${formatLocalHumanTime(endAt)}`
           : "预告已过期";
     } else if (alert.kind === "reset" && alert.state === "confirmed") {
       statusKind = "confirmed";
@@ -436,7 +405,7 @@ export function summarizeResetForecast(
     const total = global + banked || times.length;
     if (total > 0) {
       if (coverage_start != null && coverage_start > 0) {
-        const startLabel = formatBeijingMonthDayCn(coverage_start, nowSeconds);
+        const startLabel = formatLocalMonthDayCn(coverage_start, nowSeconds);
         historyCountText = `${startLabel}以来 ${total} 次（全局 ${global}、备用 ${banked}）`;
       } else {
         historyCountText = `统计期内 ${total} 次（全局 ${global}、备用 ${banked}）`;
@@ -473,7 +442,7 @@ export function summarizeResetForecast(
 
 export const RESET_HOURLY_MIN_SAMPLE = 10;
 
-export function computeBeijingHourlyDistribution(
+export function computeHourlyDistribution(
   times: readonly number[],
   coverageStart?: number | null,
 ): {
@@ -490,7 +459,7 @@ export function computeBeijingHourlyDistribution(
   let valid = 0;
   for (const ts of times) {
     if (minTs != null && ts < minTs) continue;
-    const parts = getBeijingParts(ts);
+    const parts = getLocalTimeParts(ts);
     if (!parts) continue;
     const h = Number(parts.hour);
     if (h >= 0 && h < 24) {
@@ -523,9 +492,10 @@ export interface ResetWaitDetail {
 export function describeResetWaitDetail(
   reset: RadarResetData,
 ): ResetWaitDetail {
+  const tzLabel = getTimeZoneLabel();
   const lastResetText =
     reset.last_reset_at != null && reset.last_reset_at > 0
-      ? `北京时间 ${formatBeijingHumanTime(reset.last_reset_at)}`
+      ? `${tzLabel} ${formatLocalHumanTime(reset.last_reset_at)}`
       : null;
   const waitingDaysText =
     reset.waiting_days != null && Number.isFinite(reset.waiting_days)
@@ -603,7 +573,7 @@ export interface ResetCalendarMonth {
   days: ResetCalendarDay[];
 }
 
-export function buildBeijingResetCalendar(
+export function buildResetCalendar(
   history: NonNullable<RadarResetData["history"]>,
   referenceEndSeconds?: number,
 ): {
@@ -614,7 +584,7 @@ export function buildBeijingResetCalendar(
     history.coverage_start != null && history.coverage_start > 0
       ? history.coverage_start
       : null;
-  const startParts = startTs != null ? getBeijingParts(startTs) : null;
+  const startParts = startTs != null ? getLocalTimeParts(startTs) : null;
   const coverageStartDateKey = startParts
     ? `${startParts.year}-${startParts.month}-${startParts.day}`
     : null;
@@ -623,7 +593,7 @@ export function buildBeijingResetCalendar(
   const validTimestamps: number[] = [];
   for (const at of history.times) {
     if (startTs != null && at < startTs) continue;
-    const parts = getBeijingParts(at);
+    const parts = getLocalTimeParts(at);
     if (!parts) continue;
     validTimestamps.push(at);
     const dateKey = `${parts.year}-${parts.month}-${parts.day}`;
@@ -676,7 +646,7 @@ export function buildBeijingResetCalendar(
         ? referenceEndSeconds
         : startTs!,
     );
-    const endParts = getBeijingParts(maxTs) ?? startParts;
+    const endParts = getLocalTimeParts(maxTs) ?? startParts;
     const endYear = Number(endParts.year);
     const endMonth = Number(endParts.month);
     const months: ResetCalendarMonth[] = [];
@@ -974,7 +944,7 @@ export interface FormattedCurveAxisData {
 }
 
 /**
- * 速度曲线仅保留最近 24 小时的数据点；当窗口跨北京时间自然日时，
+ * 速度曲线仅保留最近 24 小时的数据点；当窗口跨本机时区自然日时，
  * 在换日首个采样点标出 `M/D HH:mm` 并确保换日刻度进入横轴 ticks。
  */
 export function buildRecent24hCurveAxis(
@@ -999,21 +969,22 @@ export function buildRecent24hCurveAxis(
     return { points: [], xTicks: [] };
   }
 
-  const firstDay = beijingDayKey(recent[0].at);
-  const lastDay = beijingDayKey(recent[recent.length - 1].at);
+  const tzLabel = getTimeZoneLabel();
+  const firstDay = localDayKey(recent[0].at);
+  const lastDay = localDayKey(recent[recent.length - 1].at);
   const spansMultipleDays = firstDay !== lastDay;
 
   let prevDay: string | null = null;
   const dayChangeIndices = new Set<number>();
   const points = recent.map((pt, idx) => {
-    const day = beijingDayKey(pt.at);
+    const day = localDayKey(pt.at);
     const isDayChange = prevDay !== null && day !== prevDay;
     if (isDayChange) {
       dayChangeIndices.add(idx);
     }
     prevDay = day;
-    const hm = formatBeijingHourMinute(pt.at);
-    const md = formatBeijingMonthDay(pt.at);
+    const hm = formatLocalHourMinute(pt.at);
+    const md = formatLocalMonthDay(pt.at);
     const label =
       isDayChange || (spansMultipleDays && idx === 0) ? `${md} ${hm}` : hm;
     return {
@@ -1021,7 +992,7 @@ export function buildRecent24hCurveAxis(
       at: pt.at,
       tok_s: pt.tok_s,
       label,
-      tooltipHeading: `北京时间 ${formatBeijingStamp(pt.at)}`,
+      tooltipHeading: `${tzLabel} ${formatLocalStamp(pt.at)}`,
       isDayChange,
     };
   });

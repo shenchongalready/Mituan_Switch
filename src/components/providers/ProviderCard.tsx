@@ -595,6 +595,7 @@ export function ProviderCard({
             ))}
             {appId === "grokbuild" &&
               !isOfficial &&
+              !managed(provider.id) && // MITUAN
               provider.meta?.grokDesktopSync && (
                 <CardChipBadge
                   chip={{

@@ -20,6 +20,7 @@ import {
   useMituanAppVersion,
 } from "./MituanWhatsNewDialog";
 import { filterMituanEntriesUpTo, getMituanWhatsNewEntries } from "./whatsNew";
+import { ServiceAnnouncementsSection } from "./ServiceAnnouncementsSection";
 import {
   formatSummaryQuota,
   formatSummaryQuotaWithUnit,
@@ -346,6 +347,8 @@ export function AccountSignedInView({
           </div>
         )}
       </SettingsBlock>
+
+      <ServiceAnnouncementsSection username={username} />
 
       <footer
         data-mituan-version-footer
