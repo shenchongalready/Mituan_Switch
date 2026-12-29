@@ -691,6 +691,7 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
           return { supported: true, installed: false, configured: false };
         case "get_agy_desktop_status":
         case "get_dsh_desktop_status":
+        case "get_grokbuild_desktop_status":
         case "get_opencode_desktop_status":
           return {
             supported: true,

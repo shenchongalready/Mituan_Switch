@@ -24,6 +24,7 @@ export type PoolQuotaLocale = "zh" | "zh-TW" | "en";
 
 export const POOL_QUOTA_TEMPLATES = {
   zh: {
+    "quota.percent": "{{value}}%",
     "quota.tierShort": "{{label}} {{value}}%",
     "quota.tierLeft": "{{labelSp}}剩余 {{value}}%",
     "quota.tierUsedUp": "{{labelSp}}已用完",
@@ -34,6 +35,7 @@ export const POOL_QUOTA_TEMPLATES = {
     "subscription.resetsIn": "{{time}}后重置",
   },
   "zh-TW": {
+    "quota.percent": "{{value}}%",
     "quota.tierShort": "{{label}} {{value}}%",
     "quota.tierLeft": "{{labelSp}}剩餘 {{value}}%",
     "quota.tierUsedUp": "{{labelSp}}已用完",
@@ -44,6 +46,7 @@ export const POOL_QUOTA_TEMPLATES = {
     "subscription.resetsIn": "{{time}} 後重設",
   },
   en: {
+    "quota.percent": "{{value}}%",
     "quota.tierShort": "{{label}} {{value}}%",
     "quota.tierLeft": "{{label}} {{value}}% left",
     "quota.tierUsedUp": "{{label}} used up",

@@ -87,7 +87,7 @@ pub(crate) struct SyncCursor {
     /// 外部重写；NULL 表示无指纹可校验。
     pub last_tail_fingerprint: Option<i64>,
     /// Parser context or generation at the byte offset (DSH's unfinished steps and effort,
-    /// Kimi's usage-parser generation, Pi's reasoning checkpoint). Committed with the cursor.
+    /// Kimi's usage-parser and ZCode's effort-rule generations, Pi's reasoning checkpoint). Committed with the cursor.
     pub parser_state: Option<String>,
     pub last_synced_at: i64,
     pub reasoning_effort_synced: bool,
@@ -154,7 +154,7 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
 // MITUAN: filter before workers are created, including manual sync and rebuild.
 pub(crate) fn enabled_usage_steps() -> Vec<SyncStep> {
     // 每一步读一个应用的会话日志；停用的应用不读，用量统计功能关着时一步都不跑。
-    let steps: [(AppType, &'static str, SyncStepFn); 18] = [
+    let steps: [(AppType, &'static str, SyncStepFn); 19] = [
         (AppType::Claude, "Claude", sync_claude_session_logs),
         (
             AppType::Codex,
@@ -176,6 +176,9 @@ pub(crate) fn enabled_usage_steps() -> Vec<SyncStep> {
             "Grok Build",
             crate::services::session_usage_grokbuild::sync_grokbuild_usage,
         ),
+        (AppType::GrokBuild, "Grok Build Desktop", |db, _cursors| {
+            crate::services::session_usage_grokbuild_desktop::sync_grok_desktop_usage(db)
+        }),
         (
             AppType::Pi,
             "Pi",

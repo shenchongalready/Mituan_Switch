@@ -229,14 +229,14 @@ function formatTrayPaceHint(
     .replace("{diff}", String(Math.abs(pace.deltaPercent)));
 }
 
-/** 单行正余额时收进标题行右侧纵向居中展示，省去一整行高度。 */
+/** 单行余额（含 0 / 欠费）收进标题行右侧纵向居中展示，省去一整行高度。 */
 function singleInlineBalance(quota: PanelQuota | null) {
   if (!quota || quota.note || (quota.resetCredits ?? 0) > 0) return null;
   if (quota.lines.length !== 1) return null;
   const line = quota.lines[0];
   if (line.mituan) return poolInlineBalance(line.mituan); // MITUAN
   if (line.left != null || !line.emphasis) return null;
-  return { ...line, className: undefined }; // MITUAN
+  return { ...line, className: line.warn ? "text-amber-600 dark:text-amber-400" : undefined }; // MITUAN
 }
 
 function ResetCreditsBadge({
@@ -256,15 +256,17 @@ function ResetCreditsBadge({
   );
 }
 
-/** 只给数值上绿色（「余额 82.10 CNY」里的金额），和主界面 `TONE_TEXT.normal` 同色。 */
+/** 只给未预警时的数值上绿色（「余额 82.10 CNY」里的金额），和主界面 `TONE_TEXT.normal` 同色。 */
 function EmphasizedText({
   text,
   emphasis,
+  warn = false,
 }: {
   text: string;
   emphasis: string | null;
+  warn?: boolean;
 }) {
-  const at = emphasis ? text.lastIndexOf(emphasis) : -1;
+  const at = !warn && emphasis ? text.lastIndexOf(emphasis) : -1;
   if (!emphasis || at < 0) return <>{text}</>;
   return (
     <>
@@ -447,7 +449,11 @@ function QuotaBlock({
                 line.warn ? "text-amber-500" : "text-muted-foreground",
               )}
             >
-              <EmphasizedText text={line.text} emphasis={line.emphasis} />
+              <EmphasizedText
+                text={line.text}
+                emphasis={line.emphasis}
+                warn={line.warn}
+              />
             </span>
             {line.left == null ? (
               <span />

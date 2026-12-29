@@ -573,7 +573,7 @@ fn display_and_device_card_scopes() {
 }
 
 #[test]
-fn usage_scans_only_the_twelve_visible_sources() {
+fn usage_scans_retained_sources_including_grok_desktop() {
     let names = crate::services::session_usage::enabled_usage_steps()
         .into_iter()
         .map(|(name, _)| name)
@@ -586,6 +586,7 @@ fn usage_scans_only_the_twelve_visible_sources() {
             "Gemini",
             "OpenCode",
             "Grok Build",
+            "Grok Build Desktop",
             "MCode",
             "Antigravity",
             "Kimi Code",
