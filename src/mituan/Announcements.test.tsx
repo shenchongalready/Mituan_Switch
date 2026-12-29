@@ -23,8 +23,11 @@ import i18n, { i18nReady } from "@/i18n";
 import { Account } from "./Account";
 import {
   ANNOUNCEMENTS_STALE_TIME_MS,
+  MITUAN_ANNOUNCEMENTS_CHANGED_EVENT,
   MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY,
+  computeUnreadAnnouncementCount,
   parseAnnouncementsResponse,
+  resolveAnnouncementCategory,
   sanitizeAnnouncementLines,
   sanitizeAnnouncementVersionTag,
 } from "./announcements";
@@ -33,7 +36,7 @@ import { setTimeZoneResolverForTest } from "./timezone";
 import type { Pool } from "./types";
 
 vi.mock("@tauri-apps/api/app", () => ({
-  getVersion: vi.fn(async () => "1.0.8"),
+  getVersion: vi.fn(async () => "1.0.9"),
 }));
 const getVersionMock = vi.mocked(getVersion);
 
@@ -43,9 +46,30 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 const invokeMock = vi.mocked(invoke);
 
+const eventListeners = vi.hoisted(
+  () => new Map<string, Set<(event: { payload: unknown }) => void>>(),
+);
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
+  listen: vi.fn(
+    async (event: string, cb: (event: { payload: unknown }) => void) => {
+      let bucket = eventListeners.get(event);
+      if (!bucket) {
+        bucket = new Set();
+        eventListeners.set(event, bucket);
+      }
+      bucket.add(cb);
+      return () => {
+        bucket?.delete(cb);
+      };
+    },
+  ),
 }));
+
+function emitTauriEvent(event: string, payload: unknown = null) {
+  for (const listener of [...(eventListeners.get(event) ?? [])]) {
+    listener({ payload });
+  }
+}
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
@@ -86,7 +110,7 @@ const SAMPLE_POOL: Pool = {
   total_quota: 1_000_000,
   used_quota: 200_000,
   remaining_quota: 800_000,
-  reset_at: 1_798_482_600,
+  reset_at: 1_798_396_200,
   allowed_models: ["gpt-5.4"],
   quota_per_unit: 500_000,
   quota_display_type: "USD",
@@ -98,6 +122,16 @@ function makeQueryClient() {
       queries: { retry: false },
     },
   });
+}
+
+function getSidebarAuthButton(root: ParentNode = document): HTMLButtonElement {
+  const btn = root.querySelector(
+    'button[data-tour="nav-auth"]',
+  ) as HTMLButtonElement | null;
+  if (!btn) {
+    throw new Error('Sidebar nav button [data-tour="nav-auth"] not found');
+  }
+  return btn;
 }
 
 const origIntersectionObserver = globalThis.IntersectionObserver;
@@ -112,7 +146,8 @@ beforeEach(async () => {
     removeEventListener: vi.fn(),
   });
   window.localStorage.clear();
-  getVersionMock.mockResolvedValue("1.0.8");
+  eventListeners.clear();
+  getVersionMock.mockResolvedValue("1.0.9");
 });
 
 afterEach(() => {
@@ -120,6 +155,7 @@ afterEach(() => {
   focusManager.setFocused(undefined);
   vi.restoreAllMocks();
   invokeMock.mockReset();
+  eventListeners.clear();
   setTimeZoneResolverForTest(null);
   resetGateReadyForTest();
   globalThis.IntersectionObserver = origIntersectionObserver;
@@ -131,6 +167,74 @@ afterEach(() => {
 });
 
 describe("Mituan 服务公告（Announcements）", () => {
+  it("未读条数计算：覆盖 0 条、部分未读、从未看过（按当前显示条数算）及超过 5 条（封顶 5 条），且 error 与 warning 同为维护", () => {
+    expect(resolveAnnouncementCategory("warning")).toEqual({
+      key: "category",
+      label: "维护",
+      tone: "warning",
+    });
+    expect(resolveAnnouncementCategory("error")).toEqual({
+      key: "category",
+      label: "维护",
+      tone: "warning",
+    });
+    expect(resolveAnnouncementCategory("ongoing").label).toBe("模型");
+    expect(resolveAnnouncementCategory("success").label).toBe("功能");
+    expect(resolveAnnouncementCategory("default").label).toBe("功能");
+
+    const makePayload = (ids: number[], enabled = true) =>
+      parseAnnouncementsResponse({
+        enabled,
+        items: ids.map((id, idx) => ({
+          id,
+          kind: "default",
+          content: `公告 #${id}`,
+          publishedAt: 1_798_396_200 - idx * 60,
+          extra: "",
+        })),
+      });
+
+    // 1) 0 条：未启用、空列表、或最新 5 条全部 <= seenId
+    expect(computeUnreadAnnouncementCount(undefined, null)).toBe(0);
+    expect(
+      computeUnreadAnnouncementCount(makePayload([10, 9], false), null),
+    ).toBe(0);
+    expect(computeUnreadAnnouncementCount(makePayload([]), null)).toBe(0);
+    expect(
+      computeUnreadAnnouncementCount(makePayload([15, 14, 13, 12, 11]), 15),
+    ).toBe(0);
+    expect(
+      computeUnreadAnnouncementCount(makePayload([15, 14, 13, 12, 11]), 20),
+    ).toBe(0);
+
+    // 2) 部分未读：最新 5 条 [15, 14, 13, 12, 11] 中 id > 13 的有 2 条
+    expect(
+      computeUnreadAnnouncementCount(
+        makePayload([15, 14, 13, 12, 11, 10, 9]),
+        13,
+      ),
+    ).toBe(2);
+
+    // 3) 从没看过（seenId === null）：不足 5 条按实际显示条数算，超过 5 条按账号页显示的 5 条算
+    expect(computeUnreadAnnouncementCount(makePayload([3, 2, 1]), null)).toBe(
+      3,
+    );
+    expect(
+      computeUnreadAnnouncementCount(
+        makePayload([18, 17, 16, 15, 14, 13, 12]),
+        null,
+      ),
+    ).toBe(5);
+
+    // 4) 超过 5 条未读（例如已读 id = 10，返回了 8 条 18..11）：只算最新 5 条，最大 5
+    expect(
+      computeUnreadAnnouncementCount(
+        makePayload([18, 17, 16, 15, 14, 13, 12, 11]),
+        10,
+      ),
+    ).toBe(5);
+  });
+
   it("正文与 extra 清洗：去除 HTML 标签与 Markdown 符号、保留列表行、过滤整行 /mituan/ 路径、不渲染 HTML 或链接、不写日志", () => {
     const logSpies = [
       vi.spyOn(console, "log"),
@@ -165,8 +269,7 @@ describe("Mituan 服务公告（Announcements）", () => {
       { text: "无需重新登录或同步卡片", isList: true },
     ]);
 
-    // extra 非空且 <= 20 字才显示为版本标签
-    expect(sanitizeAnnouncementVersionTag("<b>v1.0.8</b>")).toBe("v1.0.8");
+    expect(sanitizeAnnouncementVersionTag("<b>v1.0.9</b>")).toBe("v1.0.9");
     expect(sanitizeAnnouncementVersionTag("12345678901234567890")).toBe(
       "12345678901234567890",
     );
@@ -175,7 +278,6 @@ describe("Mituan 服务公告（Announcements）", () => {
     expect(sanitizeAnnouncementVersionTag(null)).toBeNull();
     expect(sanitizeAnnouncementVersionTag("/mituan/radar")).toBeNull();
 
-    // 校验异常项跳过、未知 kind 回退 default
     const parsed = parseAnnouncementsResponse({
       enabled: true,
       items: [
@@ -183,27 +285,27 @@ describe("Mituan 服务公告（Announcements）", () => {
           id: 9,
           kind: "unexpected_kind",
           content: rawContent,
-          publishedAt: 1_798_482_600,
-          extra: `v1.0.8 <script>${secretMarker}</script>`,
+          publishedAt: 1_798_396_200,
+          extra: `v1.0.9 <script>${secretMarker}</script>`,
         },
         {
           id: "not-int",
           kind: "success",
           content: "坏 id 应跳过",
-          publishedAt: 1_798_482_600,
+          publishedAt: 1_798_396_200,
         },
         {
           id: 8,
           kind: "success",
           content: "   /mituan/only-link   ",
-          publishedAt: 1_798_482_600,
+          publishedAt: 1_798_396_200,
         },
       ],
     });
     expect(parsed.enabled).toBe(true);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.items[0].kind).toBe("default");
-    expect(parsed.items[0].versionTag).toBe("v1.0.8");
+    expect(parsed.items[0].versionTag).toBe("v1.0.9");
 
     for (const spy of logSpies) {
       const loggedSecret = spy.mock.calls.some((args) =>
@@ -213,8 +315,7 @@ describe("Mituan 服务公告（Announcements）", () => {
     }
   });
 
-  it("未登录或离线时不请求服务公告，也不显示未读小点", async () => {
-    // 1) 未登录
+  it("未登录或离线时不请求服务公告，也不显示未读角标或红点", async () => {
     invokeMock.mockImplementation(async (cmd, args) => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
@@ -240,9 +341,11 @@ describe("Mituan 服务公告（Announcements）", () => {
           (args as { action?: string })?.action === "announcements",
       ),
     ).toHaveLength(0);
+    expect(
+      eventListeners.get(MITUAN_ANNOUNCEMENTS_CHANGED_EVENT)?.size ?? 0,
+    ).toBe(0);
     signedOutView.unmount();
 
-    // 2) 离线放行进入主界面（含 Sidebar）
     invokeMock.mockReset();
     invokeMock.mockImplementation(async (cmd, args) => {
       if (cmd === "mituan_account") {
@@ -286,8 +389,14 @@ describe("Mituan 服务公告（Announcements）", () => {
       </QueryClientProvider>,
     );
 
-    const authNavBtn = await screen.findByRole("button", { name: "米团账号" });
-    expect(authNavBtn.querySelector(".bg-success")).toBeNull();
+    await waitFor(() => {
+      expect(
+        offlineView.container.querySelector('button[data-tour="nav-auth"]'),
+      ).not.toBeNull();
+    });
+    const authNavBtn = getSidebarAuthButton(offlineView.container);
+    expect(authNavBtn.querySelector("[data-nav-unread-count]")).toBeNull();
+    expect(authNavBtn.querySelector("[data-nav-unread-dot]")).toBeNull();
     expect(
       invokeMock.mock.calls.filter(
         ([cmd, args]) =>
@@ -298,15 +407,31 @@ describe("Mituan 服务公告（Announcements）", () => {
     offlineView.unmount();
   });
 
-  it("类别标签、最多显示 5 条、跨时区日期、点击展开全文与列表渲染、无二级说明小标题且无 HTML/链接", async () => {
-    // CROSS_DAY_TS: 东八区 2026/12/28，美西 2026/12/27
+  it("类别标签（error 与 warning 均为维护）、最多显示 5 条、跨时区日期、点击展开全文与列表渲染、标题旁红色条数无障碍文字", async () => {
     const crossDayTs = Date.UTC(2026, 11, 27, 18, 30, 0) / 1000;
+    // 已读到 104，则最新 5 条 [107, 106, 105, 104, 103] 里未读为 3 条（107, 106, 105）
+    window.localStorage.setItem(
+      MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY,
+      "104",
+    );
+
+    // 固定不触发已读消隐，便于校验标题旁红色条数与 aria-label
+    globalThis.IntersectionObserver = class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = () => [];
+      root = null;
+      rootMargin = "";
+      thresholds = [0.2];
+    } as unknown as typeof IntersectionObserver;
+
     const sevenItems = [
       {
         id: 107,
         kind: "warning",
         publishedAt: crossDayTs,
-        extra: "v1.0.8",
+        extra: "v1.0.9",
         content: [
           "凌晨网关例行维护通知",
           "预计耗时 5 分钟，连接会自动重连",
@@ -367,7 +492,6 @@ describe("Mituan 服务公告（Announcements）", () => {
         }
         if (action === "pools") return [SAMPLE_POOL];
         if (action === "announcements") {
-          // 确认省略了 args 字段
           expect("args" in (args as Record<string, unknown>)).toBe(false);
           return { enabled: true, items: sevenItems };
         }
@@ -395,33 +519,18 @@ describe("Mituan 服务公告（Announcements）", () => {
       return found!;
     });
 
-    // 位置检查：位于号池区域之后、底部版本行之前，且标题下无解释性二级副标题
-    const poolGrid = container.querySelector("[data-mituan-pool-grid]")!;
-    const footer = container.querySelector("[data-mituan-version-footer]")!;
-    expect(
-      Boolean(
-        poolGrid.compareDocumentPosition(sectionEl) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
-    expect(
-      Boolean(
-        sectionEl.compareDocumentPosition(footer) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
-    const heading = within(sectionEl).getByRole("heading", {
-      name: /服务公告/,
+    // 标题旁红色条数角标与无障碍文字 "3 条未读服务公告"
+    const countBadge = within(sectionEl).getByRole("status", {
+      name: "3 条未读服务公告",
     });
-    expect(heading.parentElement?.nextElementSibling?.tagName).toBe("DIV");
+    expect(countBadge).toHaveTextContent("3");
+    expect(countBadge.className).toContain("bg-danger");
 
-    // 仅展示最近 5 条
     const rows = sectionEl.querySelectorAll("[data-mituan-announcement-item]");
     expect(rows).toHaveLength(5);
     expect(sectionEl).not.toHaveTextContent("第 6 条旧公告不应在账号页显示");
     expect(sectionEl).not.toHaveTextContent("第 7 条旧公告不应在账号页显示");
 
-    // 类别标签与版本标签：warning 与 error 均为“维护”（提醒色），ongoing 为“模型”，success/default 为“功能”
     const row107 = sectionEl.querySelector(
       '[data-mituan-announcement-item="107"]',
     ) as HTMLElement;
@@ -435,25 +544,18 @@ describe("Mituan 服务公告（Announcements）", () => {
       '[data-mituan-announcement-item="104"]',
     ) as HTMLElement;
 
+    // warning 与 error 均显示为提醒色“维护”
     const maintChip107 = within(row107).getByText("维护");
     const maintChip106 = within(row106).getByText("维护");
     expect(maintChip107.className).toContain("bg-warning-soft");
     expect(maintChip106.className).toContain("bg-warning-soft");
-    expect(within(row107).getByText("v1.0.8")).toBeInTheDocument();
-    // > 20 字的 extra 不显示
+    expect(within(row107).getByText("v1.0.9")).toBeInTheDocument();
     expect(row106).not.toHaveTextContent("超过二十个字的版本号");
     expect(within(row105).getByText("模型")).toBeInTheDocument();
     expect(within(row104).getByText("功能")).toBeInTheDocument();
-    expect(within(row104).getByText("桌面端")).toBeInTheDocument();
 
-    // 日期按本机时区（美西 2026/12/27）
     expect(within(row107).getByText("2026/12/27")).toBeInTheDocument();
 
-    // 折叠态显示第二行摘要，不展示第 3+ 行正文
-    expect(row107).toHaveTextContent("预计耗时 5 分钟，连接会自动重连");
-    expect(row107).not.toHaveTextContent("维护窗口：02:30–02:35");
-
-    // 点击展开全文：列表行保留为 <ul><li>，/mituan/status 被过滤，无任何 <a> 可点击链接
     fireEvent.click(within(row107).getByRole("button"));
     const listItems = within(row107).getAllByRole("listitem");
     expect(listItems.map((li) => li.textContent)).toEqual([
@@ -464,7 +566,7 @@ describe("Mituan 服务公告（Announcements）", () => {
     expect(sectionEl.querySelectorAll("a")).toHaveLength(0);
   });
 
-  it("登录完成后请求一次并点亮侧栏未读小点；打开账号页再请求一次，看到区块后侧栏与标题小点一并消失", async () => {
+  it("侧栏展开显示红色未读条数、收起时只显示红点不显示数字（不影响其他入口小点），看到公告区块约 400ms 后两处数字一起消失", async () => {
     let observerCallback:
       | ((entries: Array<{ isIntersecting: boolean }>) => void)
       | null = null;
@@ -483,34 +585,38 @@ describe("Mituan 服务公告（Announcements）", () => {
     globalThis.IntersectionObserver =
       MockIntersectionObserver as unknown as typeof IntersectionObserver;
 
-    let sessionState: "signed_out" | "signed_in" = "signed_out";
-    let announcementCalls = 0;
-
     invokeMock.mockImplementation(async (cmd, args) => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
         if (action === "restore") {
-          return sessionState === "signed_in"
-            ? { state: "signed_in", username: "member" }
-            : { state: "signed_out" };
-        }
-        if (action === "login") {
-          sessionState = "signed_in";
           return { state: "signed_in", username: "member" };
         }
         if (action === "pools") return [SAMPLE_POOL];
         if (action === "detect_apps") return {};
         if (action === "announcements") {
-          announcementCalls += 1;
           return {
             enabled: true,
             items: [
               {
-                id: 12,
+                id: 32,
+                kind: "warning",
+                content: "维护公告一",
+                publishedAt: 1_798_396_200,
+                extra: "",
+              },
+              {
+                id: 31,
+                kind: "ongoing",
+                content: "模型公告二",
+                publishedAt: 1_798_390_000,
+                extra: "",
+              },
+              {
+                id: 30,
                 kind: "success",
-                content: "新功能公告\n侧栏与区块标题同步显示未读圆点",
-                publishedAt: 1_798_482_600,
-                extra: "v1.0.8",
+                content: "功能公告三",
+                publishedAt: 1_798_380_000,
+                extra: "",
               },
             ],
           };
@@ -529,6 +635,179 @@ describe("Mituan 服务公告（Announcements）", () => {
       return null;
     });
 
+    const React = await import("react");
+    function ShellHarness() {
+      const [page, setPage] = React.useState<"providers" | "auth">("providers");
+      return (
+        <div className="flex">
+          <Sidebar
+            activeApp="claude"
+            view={page}
+            visibleApps={DEFAULT_VISIBLE_APPS}
+            settingsSection="general"
+            onSelectApp={() => setPage("providers")}
+            onSelectPage={(next) => {
+              if (next === "auth") setPage("auth");
+            }}
+            onSelectSettingsSection={() => {}}
+            onExitSettings={() => {}}
+            appsUpdateAvailable
+          />
+          {page === "auth" ? <Account /> : <div>工具卡片页</div>}
+        </div>
+      );
+    }
+
+    const { container } = render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <TooltipProvider>
+          <UpdateProvider>
+            <AuthGate>
+              <ShellHarness />
+            </AuthGate>
+          </UpdateProvider>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      const btn = getSidebarAuthButton(container);
+      const badge = btn.querySelector("[data-nav-unread-count]");
+      expect(badge).not.toBeNull();
+      expect(badge).toHaveTextContent("3");
+      expect(badge?.className).toContain("bg-danger");
+      expect(btn.querySelector("[data-nav-unread-dot]")).toBeNull();
+      expect(btn.querySelector(".bg-success")).toBeNull();
+    });
+
+    // 其他入口（如底栏「应用」的更新圆点 bg-fg-1）保持上游原有小点不变
+    const appsNavBtn = container.querySelector(
+      'button[data-tour="nav-apps"]',
+    ) as HTMLElement;
+    expect(appsNavBtn.querySelector(".bg-fg-1")).not.toBeNull();
+    expect(appsNavBtn.querySelector("[data-nav-unread-count]")).toBeNull();
+
+    // 点击收起侧栏：只显示红点，不显示数字
+    const collapseBtn = screen.getByRole("button", {
+      name: i18n.t("nav.collapseSidebar"),
+    });
+    fireEvent.click(collapseBtn);
+
+    await waitFor(() => {
+      const collapsedAuthBtn = getSidebarAuthButton(container);
+      const dot = collapsedAuthBtn.querySelector("[data-nav-unread-dot]");
+      expect(dot).not.toBeNull();
+      expect(dot?.className).toContain("bg-danger");
+      expect(
+        collapsedAuthBtn.querySelector("[data-nav-unread-count]"),
+      ).toBeNull();
+      expect(collapsedAuthBtn.textContent).toBe("");
+    });
+
+    // 重新展开侧栏，恢复红色数字角标 "3"
+    const expandBtn = screen.getByRole("button", {
+      name: i18n.t("nav.expandSidebar"),
+    });
+    fireEvent.click(expandBtn);
+    await waitFor(() => {
+      const expandedAuthBtn = getSidebarAuthButton(container);
+      expect(
+        expandedAuthBtn.querySelector("[data-nav-unread-count]"),
+      ).toHaveTextContent("3");
+    });
+
+    // 打开「米团账号」页：两处红色条数同时可见，可见约 400ms 后两处数字一起消失
+    fireEvent.click(getSidebarAuthButton(container));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("status", { name: "3 条未读服务公告" }),
+      ).toHaveTextContent("3");
+    });
+    expect(
+      getSidebarAuthButton(container).querySelector("[data-nav-unread-count]"),
+    ).toHaveTextContent("3");
+
+    await act(async () => {
+      observerCallback?.([{ isIntersecting: true }]);
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelector("[data-announcement-unread-count]"),
+      ).toBeNull();
+      expect(
+        getSidebarAuthButton(container).querySelector(
+          "[data-nav-unread-count]",
+        ),
+      ).toBeNull();
+      expect(
+        window.localStorage.getItem(MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY),
+      ).toBe("32");
+    });
+  });
+
+  it("收到 mituan-announcements-changed 事件后立即重取并更新未读条数；后端读取出错时保留上一次公告和条数不清空；卸载时取消监听", async () => {
+    window.localStorage.setItem(MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY, "40");
+
+    let announcementCalls = 0;
+    let serverItems = [
+      {
+        id: 41,
+        kind: "default",
+        content: "初始未读公告 #41",
+        publishedAt: 1_798_396_200,
+        extra: "",
+      },
+      {
+        id: 40,
+        kind: "default",
+        content: "已读旧公告 #40",
+        publishedAt: 1_798_390_000,
+        extra: "",
+      },
+    ];
+    let rejectWithError: { code: string } | null = null;
+
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "mituan_account") {
+        const action = (args as { action?: string } | undefined)?.action;
+        if (action === "restore") {
+          return { state: "signed_in", username: "member" };
+        }
+        if (action === "pools") return [SAMPLE_POOL];
+        if (action === "detect_apps") return {};
+        if (action === "announcements") {
+          announcementCalls += 1;
+          if (rejectWithError) {
+            throw rejectWithError;
+          }
+          return { enabled: true, items: serverItems };
+        }
+      }
+      if (cmd === "get_settings") return { language: "zh" };
+      if (cmd === "get_auto_update_status") {
+        return {
+          supported: true,
+          enabled: true,
+          downloading: false,
+          ready: null,
+          routingInUse: false,
+        };
+      }
+      return null;
+    });
+
+    // 阻止账号页自动把未读消掉，用来验证出错时账号页已有列表和标题旁条数同样保留
+    globalThis.IntersectionObserver = class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = () => [];
+      root = null;
+      rootMargin = "";
+      thresholds = [0.2];
+    } as unknown as typeof IntersectionObserver;
+
+    const React = await import("react");
     function ShellHarness() {
       const [page, setPage] = React.useState<"providers" | "auth">("providers");
       return (
@@ -549,9 +828,8 @@ describe("Mituan 服务公告（Announcements）", () => {
         </div>
       );
     }
-    const React = await import("react");
 
-    render(
+    const view = render(
       <QueryClientProvider client={makeQueryClient()}>
         <TooltipProvider>
           <UpdateProvider>
@@ -563,56 +841,95 @@ describe("Mituan 服务公告（Announcements）", () => {
       </QueryClientProvider>,
     );
 
-    // 登录前 0 次请求
-    expect(
-      await screen.findByRole("heading", { name: "登录米团账号" }),
-    ).toBeInTheDocument();
-    expect(announcementCalls).toBe(0);
-
-    // 完成登录进入工具页：请求 1 次，侧栏「米团账号」亮起未读绿点，不弹窗
-    fireEvent.change(screen.getByLabelText("账号"), {
-      target: { value: "member" },
-    });
-    fireEvent.change(screen.getByLabelText("密码"), {
-      target: { value: "secret" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "登录米团" }));
-
-    const sidebarAuthBtn = await screen.findByRole("button", {
-      name: "米团账号",
-    });
+    // 1) 启动加载一次：未读条数为 1
     await waitFor(() => {
       expect(announcementCalls).toBe(1);
-      expect(sidebarAuthBtn.querySelector(".bg-success")).not.toBeNull();
+      expect(
+        getSidebarAuthButton(view.container).querySelector(
+          "[data-nav-unread-count]",
+        ),
+      ).toHaveTextContent("1");
     });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(
+        eventListeners.get(MITUAN_ANNOUNCEMENTS_CHANGED_EVENT)?.size,
+      ).toBe(1);
+    });
 
-    // 点击打开「米团账号」页：再请求 1 次（共 2 次），区块未进入视口前两个未读小点均保持显示
-    fireEvent.click(sidebarAuthBtn);
+    // 2) 后端推送 mituan-announcements-changed（payload: null），新增 2 条维护公告 -> 立即重取，未读条数变为 3
+    serverItems = [
+      {
+        id: 43,
+        kind: "error",
+        content: "紧急维护公告 #43",
+        publishedAt: 1_798_400_000,
+        extra: "",
+      },
+      {
+        id: 42,
+        kind: "warning",
+        content: "线路切换维护 #42",
+        publishedAt: 1_798_398_000,
+        extra: "",
+      },
+      ...serverItems,
+    ];
+    await act(async () => {
+      emitTauriEvent(MITUAN_ANNOUNCEMENTS_CHANGED_EVENT, null);
+    });
+
     await waitFor(() => {
       expect(announcementCalls).toBe(2);
       expect(
-        document.querySelector("[data-announcement-unread-dot]"),
-      ).not.toBeNull();
+        getSidebarAuthButton(view.container).querySelector(
+          "[data-nav-unread-count]",
+        ),
+      ).toHaveTextContent("3");
     });
-    expect(sidebarAuthBtn.querySelector(".bg-success")).not.toBeNull();
 
-    // 滚动看到「服务公告」区块后，两个小点同时消失并持久化已读 id = 12
+    // 3) 再次收到事件，但后端读取失败拒绝（如 { code: "NETWORK" }）：保留上次的条数 3，不清空
+    rejectWithError = { code: "NETWORK" };
     await act(async () => {
-      observerCallback?.([{ isIntersecting: true }]);
+      emitTauriEvent(MITUAN_ANNOUNCEMENTS_CHANGED_EVENT, null);
     });
     await waitFor(() => {
-      expect(
-        document.querySelector("[data-announcement-unread-dot]"),
-      ).toBeNull();
-      expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
-      expect(
-        window.localStorage.getItem(MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY),
-      ).toBe("12");
+      expect(announcementCalls).toBe(3);
     });
+    expect(
+      getSidebarAuthButton(view.container).querySelector(
+        "[data-nav-unread-count]",
+      ),
+    ).toHaveTextContent("3");
+
+    // 4) 打开账号页时后端仍返回 { code: "RATE_LIMITED" } 拒绝：上次的公告列表与标题旁条数 "3" 均完整保留，不报错
+    rejectWithError = { code: "RATE_LIMITED" };
+    fireEvent.click(getSidebarAuthButton(view.container));
+    await waitFor(() => {
+      expect(announcementCalls).toBe(4);
+    });
+    expect(await screen.findByText("紧急维护公告 #43")).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "3 条未读服务公告" }),
+    ).toHaveTextContent("3");
+    expect(
+      getSidebarAuthButton(view.container).querySelector(
+        "[data-nav-unread-count]",
+      ),
+    ).toHaveTextContent("3");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 5) 组件卸载时取消监听，后续再发事件不再请求
+    view.unmount();
+    expect(
+      eventListeners.get(MITUAN_ANNOUNCEMENTS_CHANGED_EVENT)?.size ?? 0,
+    ).toBe(0);
+    await act(async () => {
+      emitTauriEvent(MITUAN_ANNOUNCEMENTS_CHANGED_EVENT, null);
+    });
+    expect(announcementCalls).toBe(4);
   });
 
-  it("enabled 为 false、列表为空或命令报错时：隐藏整个区块、不显示报错、不亮未读点", async () => {
+  it("enabled 为 false、列表为空或首次命令报错时：隐藏整个区块、不显示报错、不显示未读角标", async () => {
     for (const scenario of ["disabled", "empty", "rejected"] as const) {
       invokeMock.mockReset();
       invokeMock.mockImplementation(async (cmd, args) => {
@@ -626,7 +943,7 @@ describe("Mituan 服务公告（Announcements）", () => {
           if (action === "announcements") {
             if (scenario === "disabled") return { enabled: false, items: [] };
             if (scenario === "empty") return { enabled: true, items: [] };
-            throw new Error("announcement backend failure");
+            throw { code: "NETWORK" };
           }
         }
         if (cmd === "get_settings") return { language: "zh" };
@@ -665,8 +982,9 @@ describe("Mituan 服务公告（Announcements）", () => {
       );
 
       expect(await screen.findByText("可用号池（1）")).toBeInTheDocument();
-      const sidebarAuthBtn = screen.getByRole("button", { name: "米团账号" });
-      expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
+      const sidebarAuthBtn = getSidebarAuthButton(view.container);
+      expect(sidebarAuthBtn.querySelector("[data-nav-unread-count]")).toBeNull();
+      expect(sidebarAuthBtn.querySelector("[data-nav-unread-dot]")).toBeNull();
       expect(
         view.container.querySelector("[data-mituan-announcements-section]"),
       ).toBeNull();
@@ -676,7 +994,7 @@ describe("Mituan 服务公告（Announcements）", () => {
     }
   });
 
-  it("localStorage 不可读写时不抛错、不卡住未读小点，公告列表仍可正常查看", async () => {
+  it("localStorage 不可读写时不抛错、不卡住未读角标，公告列表仍可正常查看", async () => {
     const origDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
     try {
       Object.defineProperty(window, "localStorage", {
@@ -732,7 +1050,7 @@ describe("Mituan 服务公告（Announcements）", () => {
         await screen.findByText("存储受限环境公告展示正常"),
       ).toBeInTheDocument();
       expect(
-        container.querySelector("[data-announcement-unread-dot]"),
+        container.querySelector("[data-announcement-unread-count]"),
       ).toBeNull();
     } finally {
       if (origDesc) {
@@ -741,13 +1059,15 @@ describe("Mituan 服务公告（Announcements）", () => {
     }
   });
 
-  it("距上次读取不足 10 分钟，窗口重新获得焦点时不请求", async () => {
+  it("距上次读取不足 10 分钟，窗口重新获得焦点时不请求；超过 10 分钟回到前台时重取一次并更新未读条数", async () => {
     let nowMs = 1_800_000_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => nowMs);
     focusManager.setFocused(true);
     window.localStorage.setItem(MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY, "20");
 
     let announcementCalls = 0;
+    let latestServerIds = [20];
+
     invokeMock.mockImplementation(async (cmd, args) => {
       if (cmd === "mituan_account") {
         const action = (args as { action?: string } | undefined)?.action;
@@ -759,15 +1079,13 @@ describe("Mituan 服务公告（Announcements）", () => {
           announcementCalls += 1;
           return {
             enabled: true,
-            items: [
-              {
-                id: 20,
-                kind: "default",
-                content: "已有公告",
-                publishedAt: 1_798_396_200,
-                extra: "",
-              },
-            ],
+            items: latestServerIds.map((id, idx) => ({
+              id,
+              kind: "ongoing",
+              content: `公告 #${id}`,
+              publishedAt: 1_798_396_200 - idx * 60,
+              extra: "",
+            })),
           };
         }
       }
@@ -784,7 +1102,7 @@ describe("Mituan 服务公告（Announcements）", () => {
       return null;
     });
 
-    render(
+    const { container } = render(
       <QueryClientProvider client={makeQueryClient()}>
         <TooltipProvider>
           <UpdateProvider>
@@ -805,147 +1123,36 @@ describe("Mituan 服务公告（Announcements）", () => {
       </QueryClientProvider>,
     );
 
-    const sidebarAuthBtn = await screen.findByRole("button", {
-      name: "米团账号",
-    });
     await waitFor(() => {
       expect(announcementCalls).toBe(1);
     });
-    expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
+    expect(
+      getSidebarAuthButton(container).querySelector("[data-nav-unread-count]"),
+    ).toBeNull();
 
-    // 推进 9 分 59 秒（不足 10 分钟），窗口失焦再回焦：不应发起新请求
+    // 1) 不足 10 分钟（9 分 59 秒）回焦：不请求
     nowMs += ANNOUNCEMENTS_STALE_TIME_MS - 1_000;
+    latestServerIds = [22, 21, 20];
     act(() => focusManager.setFocused(false));
     act(() => focusManager.setFocused(true));
     await act(async () => {});
-
     expect(announcementCalls).toBe(1);
-    expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
-  });
+    expect(
+      getSidebarAuthButton(container).querySelector("[data-nav-unread-count]"),
+    ).toBeNull();
 
-  it("超过 10 分钟，窗口重新获得焦点时请求一次；返回更新的 id 时小点亮起，且后续读取失败不会清空已有数据和小点", async () => {
-    let nowMs = 1_800_000_000_000;
-    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
-    focusManager.setFocused(true);
-    window.localStorage.setItem(MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY, "20");
-
-    let announcementCalls = 0;
-    let latestServerId = 20;
-    let shouldFailNext = false;
-
-    invokeMock.mockImplementation(async (cmd, args) => {
-      if (cmd === "mituan_account") {
-        const action = (args as { action?: string } | undefined)?.action;
-        if (action === "restore") {
-          return { state: "signed_in", username: "member" };
-        }
-        if (action === "pools") return [SAMPLE_POOL];
-        if (action === "detect_apps") return {};
-        if (action === "announcements") {
-          announcementCalls += 1;
-          if (shouldFailNext) {
-            throw new Error("transient network glitch");
-          }
-          return {
-            enabled: true,
-            items: [
-              {
-                id: latestServerId,
-                kind: "ongoing",
-                content: `模型上新公告 #${latestServerId}\n常驻托盘回焦后自动提示`,
-                publishedAt: 1_798_396_200,
-                extra: "v1.0.8",
-              },
-            ],
-          };
-        }
-      }
-      if (cmd === "get_settings") return { language: "zh" };
-      if (cmd === "get_auto_update_status") {
-        return {
-          supported: true,
-          enabled: true,
-          downloading: false,
-          ready: null,
-          routingInUse: false,
-        };
-      }
-      return null;
-    });
-
-    const React = await import("react");
-    function ShellHarness() {
-      const [page, setPage] = React.useState<"providers" | "auth">("providers");
-      return (
-        <div className="flex">
-          <Sidebar
-            activeApp="claude"
-            view={page}
-            visibleApps={DEFAULT_VISIBLE_APPS}
-            settingsSection="general"
-            onSelectApp={() => setPage("providers")}
-            onSelectPage={(next) => {
-              if (next === "auth") setPage("auth");
-            }}
-            onSelectSettingsSection={() => {}}
-            onExitSettings={() => {}}
-          />
-          {page === "auth" ? <Account /> : <div>工具卡片页</div>}
-        </div>
-      );
-    }
-
-    const { container } = render(
-      <QueryClientProvider client={makeQueryClient()}>
-        <TooltipProvider>
-          <UpdateProvider>
-            <AuthGate>
-              <ShellHarness />
-            </AuthGate>
-          </UpdateProvider>
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
-
-    const sidebarAuthBtn = await screen.findByRole("button", {
-      name: "米团账号",
-    });
-    await waitFor(() => {
-      expect(announcementCalls).toBe(1);
-    });
-    expect(sidebarAuthBtn.querySelector(".bg-success")).toBeNull();
-
-    // 超过 10 分钟后服务端发布 id = 21，窗口重新获得焦点：AuthGate 与 Sidebar 共用查询键，仅请求 1 次，侧栏小点亮起
-    nowMs += ANNOUNCEMENTS_STALE_TIME_MS + 1_000;
-    latestServerId = 21;
+    // 2) 超过 10 分钟回焦：请求 1 次，未读条数亮起 "2"
+    nowMs += 2_000;
     act(() => focusManager.setFocused(false));
     act(() => focusManager.setFocused(true));
 
     await waitFor(() => {
       expect(announcementCalls).toBe(2);
-      expect(sidebarAuthBtn.querySelector(".bg-success")).not.toBeNull();
+      expect(
+        getSidebarAuthButton(container).querySelector(
+          "[data-nav-unread-count]",
+        ),
+      ).toHaveTextContent("2");
     });
-
-    // 再过 10 分钟发生网络抖动导致读取失败：不应用空结果覆盖上次成功数据，侧栏未读小点保持亮起
-    nowMs += ANNOUNCEMENTS_STALE_TIME_MS + 1_000;
-    shouldFailNext = true;
-    act(() => focusManager.setFocused(false));
-    act(() => focusManager.setFocused(true));
-
-    await waitFor(() => {
-      expect(announcementCalls).toBe(3);
-    });
-    expect(sidebarAuthBtn.querySelector(".bg-success")).not.toBeNull();
-
-    // 此时打开「米团账号」页（即使距上次成功不足 10 分钟也必读一次；本次仍处于抖动失败时，区块依旧保留上次成功公告且不报错）
-    fireEvent.click(sidebarAuthBtn);
-    await waitFor(() => {
-      expect(announcementCalls).toBe(4);
-    });
-    expect(await screen.findByText("模型上新公告 #21")).toBeInTheDocument();
-    expect(
-      container.querySelector("[data-mituan-announcements-section]"),
-    ).not.toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

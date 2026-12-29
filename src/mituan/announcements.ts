@@ -1,12 +1,15 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CardChip } from "@/components/providers/presentation";
 import { useMituanAuth } from "./AuthGate";
 import type { Session } from "./types";
 
 export const MITUAN_ANNOUNCEMENTS_SEEN_ID_STORAGE_KEY =
   "mituan-announcements-seen-id";
+export const MITUAN_ANNOUNCEMENTS_CHANGED_EVENT =
+  "mituan-announcements-changed";
 
 export const ANNOUNCEMENT_MAX_DISPLAY_ITEMS = 5;
 export const ANNOUNCEMENTS_STALE_TIME_MS = 10 * 60_000;
@@ -267,17 +270,33 @@ export function getLatestAnnouncementId(
   if (!payload || !payload.enabled || payload.items.length === 0) {
     return null;
   }
-  return payload.items[0].id;
+  const visibleItems = payload.items.slice(0, ANNOUNCEMENT_MAX_DISPLAY_ITEMS);
+  return Math.max(...visibleItems.map((item) => item.id));
+}
+
+/**
+ * 计算未读条数：只算账号页会显示的最新 5 条里 id 大于已读 id 的条目，最大 5。
+ * 从未看过的成员（seenId === null）按当前展示的条数计算。
+ */
+export function computeUnreadAnnouncementCount(
+  payload: AnnouncementsPayload | undefined,
+  seenId: number | null,
+): number {
+  if (!payload || !payload.enabled || payload.items.length === 0) {
+    return 0;
+  }
+  const visibleItems = payload.items.slice(0, ANNOUNCEMENT_MAX_DISPLAY_ITEMS);
+  if (seenId === null) {
+    return visibleItems.length;
+  }
+  return visibleItems.filter((item) => item.id > seenId).length;
 }
 
 export function computeHasUnreadAnnouncements(
   payload: AnnouncementsPayload | undefined,
   seenId: number | null,
 ): boolean {
-  const latestId = getLatestAnnouncementId(payload);
-  if (latestId === null) return false;
-  if (seenId === null) return true;
-  return latestId > seenId;
+  return computeUnreadAnnouncementCount(payload, seenId) > 0;
 }
 
 interface SeenAnnouncementSnapshot {
@@ -412,15 +431,48 @@ function buildSharedAnnouncementsQueryOptions(
   };
 }
 
-/** 登录在线后预拉服务公告，窗口重新获得焦点且距上次读取满 10 分钟时重取；离线或未登录不请求。 */
+/**
+ * 登录在线后预拉服务公告，并在主窗口监听 mituan-announcements-changed 事件实时重取；
+ * 窗口重新获得焦点且距上次读取满 10 分钟时也会重取；离线或未登录不请求，卸载时取消监听。
+ */
 export function usePreloadAnnouncements(session: Session | undefined): void {
+  const queryClient = useQueryClient();
   const signedIn = hasTauriRuntime() && session?.state === "signed_in";
   const accountKey = resolveAnnouncementsAccountKey(session?.username);
   useQuery(buildSharedAnnouncementsQueryOptions(accountKey, signedIn));
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    void (async () => {
+      try {
+        const off = await listen(MITUAN_ANNOUNCEMENTS_CHANGED_EVENT, () => {
+          if (disposed) return;
+          void queryClient.invalidateQueries({
+            queryKey: announcementsKeys.byAccount(accountKey),
+          });
+        });
+        if (disposed) {
+          off();
+        } else {
+          unlisten = off;
+        }
+      } catch {
+        // ignore outside Tauri event runtime
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [signedIn, accountKey, queryClient]);
 }
 
-/** 侧栏「米团账号」入口读取未读状态；与预拉共用同一查询键和配置。 */
-export function useHasUnreadAnnouncements(): boolean {
+/** 侧栏「米团账号」入口读取未读条数（0–5）；与预拉共用同一查询键和配置。 */
+export function useUnreadAnnouncementCount(): number {
   const auth = useMituanAuth();
   const signedIn = hasTauriRuntime() && auth?.session?.state === "signed_in";
   const accountKey = resolveAnnouncementsAccountKey(auth?.session?.username);
@@ -430,13 +482,18 @@ export function useHasUnreadAnnouncements(): boolean {
     buildSharedAnnouncementsQueryOptions(accountKey, signedIn),
   );
 
-  if (!signedIn || !seenState.writable) return false;
-  return computeHasUnreadAnnouncements(data, seenState.seenId);
+  if (!signedIn || !seenState.writable) return 0;
+  return computeUnreadAnnouncementCount(data, seenState.seenId);
 }
 
-/** 打开「米团账号」页时必读一次；读取失败时保留上次成功数据，无缓存时静默隐藏且不报错。 */
+export function useHasUnreadAnnouncements(): boolean {
+  return useUnreadAnnouncementCount() > 0;
+}
+
+/** 打开「米团账号」页时必读一次；读取失败时保留上次成功数据与条数，无缓存时静默隐藏且不报错。 */
 export function useAccountPageAnnouncements(username?: string): {
   payload: AnnouncementsPayload;
+  unreadCount: number;
   hasUnread: boolean;
   latestId: number | null;
 } {
@@ -455,10 +512,15 @@ export function useAccountPageAnnouncements(username?: string): {
 
   const payload = enabled && data ? data : EMPTY_ANNOUNCEMENTS;
   const latestId = getLatestAnnouncementId(payload);
-  const hasUnread =
-    enabled &&
-    seenState.writable &&
-    computeHasUnreadAnnouncements(payload, seenState.seenId);
+  const unreadCount =
+    enabled && seenState.writable
+      ? computeUnreadAnnouncementCount(payload, seenState.seenId)
+      : 0;
 
-  return { payload, hasUnread, latestId };
+  return {
+    payload,
+    unreadCount,
+    hasUnread: unreadCount > 0,
+    latestId,
+  };
 }

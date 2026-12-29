@@ -1,6 +1,6 @@
 import { upstreamExtras } from "@/mituan/policy"; // MITUAN
 import { SidebarAppGroups } from "@/mituan/SidebarAppGroups"; // MITUAN
-import { useHasUnreadAnnouncements } from "@/mituan/announcements"; // MITUAN
+import { useUnreadAnnouncementCount } from "@/mituan/announcements"; // MITUAN
 import { useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -234,7 +234,7 @@ function MainDirectory({
   const { moneyShort } = useMoneyFormat();
   const { data: settings } = useSettingsQuery();
   const { hasUpdate } = useUpdate();
-  const unreadAnnouncements = useHasUnreadAnnouncements(); // MITUAN
+  const unreadAnnouncements = useUnreadAnnouncementCount(); // MITUAN
   const {
     appStatus,
     todayCost,
@@ -364,7 +364,7 @@ function MainDirectory({
             trailing={item.trailing}
             trailingLabel={item.trailingLabel}
             alert={item.alert}
-            dot={item.page === "auth" && unreadAnnouncements} dotTone="success" endDot // MITUAN
+            count={item.page === "auth" ? unreadAnnouncements : undefined} // MITUAN
             tourAnchor={`nav-${item.page}` as TourAnchor}
             onClick={() => onSelectPage(item.page)}
           />
@@ -569,6 +569,7 @@ function NavItem({
   dot = false,
   dotTone = "neutral",
   endDot = false,
+  count, // MITUAN
   tourAnchor,
   onClick,
 }: {
@@ -591,12 +592,14 @@ function NavItem({
   dotTone?: "neutral" | "success";
   /** 圆点放在行尾（设置目录里的「关于」），而不是图标角上 */
   endDot?: boolean;
+  count?: number; // MITUAN
   /** 使用教程圈这一项时找它用 */
   tourAnchor?: TourAnchor;
   onClick: () => void;
 }) {
   const ring = selected ? "border-selected" : "border-sidebar";
   const dotFill = dotTone === "success" ? "bg-success" : "bg-fg-1";
+  const showCount = typeof count === "number" && count > 0; // MITUAN
   const trailingLines =
     trailing == null ? [] : Array.isArray(trailing) ? trailing : [trailing];
   const accessibleName = [
@@ -618,6 +621,9 @@ function NavItem({
           )}
         />
       )}
+      {collapsed && showCount && ( // MITUAN
+        <span data-nav-unread-dot className={cn("absolute -end-1 -top-[3px] h-2.5 w-2.5 rounded-full border-2 bg-danger", ring)} /> // MITUAN
+      )}{/* MITUAN */}
       {collapsed && alert && (
         <span
           className={cn(
@@ -720,6 +726,9 @@ function NavItem({
             className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotFill)}
           />
         )}
+        {showCount && ( // MITUAN
+          <span data-nav-unread-count className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-danger px-1 text-badge font-semibold tabular-nums leading-none text-action-fg">{count}</span> // MITUAN
+        )}{/* MITUAN */}
       </button>
     </HoverTip>
   );

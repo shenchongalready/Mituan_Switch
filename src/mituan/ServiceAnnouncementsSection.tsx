@@ -138,12 +138,13 @@ export function ServiceAnnouncementsSection({
 }: {
   username?: string;
 }) {
-  const { payload, hasUnread, latestId } = useAccountPageAnnouncements(username);
+  const { payload, unreadCount, latestId } =
+    useAccountPageAnnouncements(username);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!hasUnread || latestId === null) return;
+    if (unreadCount <= 0 || latestId === null) return;
     const node = containerRef.current;
     if (!node) return;
 
@@ -184,7 +185,7 @@ export function ServiceAnnouncementsSection({
       observer.disconnect();
       clearDwell();
     };
-  }, [hasUnread, latestId]);
+  }, [unreadCount, latestId]);
 
   if (!payload.enabled || payload.items.length === 0) {
     return null;
@@ -205,13 +206,15 @@ export function ServiceAnnouncementsSection({
         title={
           <span className="inline-flex items-center gap-2">
             <span>服务公告</span>
-            {hasUnread && (
+            {unreadCount > 0 && (
               <span
-                data-announcement-unread-dot
+                data-announcement-unread-count
                 role="status"
-                aria-label="有未读服务公告"
-                className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
-              />
+                aria-label={`${unreadCount} 条未读服务公告`}
+                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-danger px-1 text-badge font-semibold tabular-nums leading-none text-action-fg"
+              >
+                {unreadCount}
+              </span>
             )}
           </span>
         }
