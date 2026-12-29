@@ -127,8 +127,8 @@ impl UsageExportSpec {
             None => format!("All-{end}"),
         };
         let prefix = match self.format {
-            UsageExportFormat::Xlsx => "CC-Switch-Usage",
-            UsageExportFormat::Csv => "CC-Switch-Request-Logs",
+            UsageExportFormat::Xlsx => "Mituan-Switch-Usage", // MITUAN
+            UsageExportFormat::Csv => "Mituan-Switch-Request-Logs", // MITUAN
         };
         format!("{prefix}-{range}.{}", self.format.extension())
     }
@@ -1262,8 +1262,8 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
         "Records matching the current filters"
     };
     let info_rows: Vec<(&str, String)> = vec![
-        ("Application", "CC Switch".to_string()),
-        ("Version", env!("CARGO_PKG_VERSION").to_string()),
+        ("Application", "Mituan Switch".to_string()), // MITUAN
+        ("Version", crate::panic_hook::APP_VERSION.to_string()), // MITUAN: same as the startup log
         (
             "Export Time",
             format_local_timestamp(meta.exported_at.timestamp()),
@@ -1303,7 +1303,7 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
         ),
         (
             "Cost Source",
-            "Stored per-request cost values (CC Switch estimate, not provider billing)".to_string(),
+            "Stored per-request cost values (Mituan Switch estimate, not provider billing)".to_string(), // MITUAN
         ),
         (
             "Token Semantics",
@@ -1323,7 +1323,7 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
         ),
         (
             "Application Notes",
-            "Application uses CC Switch app type identifiers such as claude, claude-desktop, codex, or gemini".to_string(),
+            "Application uses Mituan Switch app type identifiers such as claude, claude-desktop, codex, or gemini".to_string(), // MITUAN
         ),
         (
             "Pricing Tier Notes",

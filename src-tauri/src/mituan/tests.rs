@@ -2,6 +2,46 @@ use super::*;
 use crate::Database;
 use std::sync::Arc;
 
+#[test]
+fn usage_export_names_and_workbook_identify_mituan() {
+    use crate::services::usage_export::{export_usage_data, UsageExportSpec};
+    use chrono::{Local, TimeZone};
+    use std::io::Read;
+
+    let now = Local.with_ymd_and_hms(2026, 12, 18, 12, 0, 0).unwrap();
+    let mut xlsx = UsageExportSpec::new("xlsx", "filtered", None).unwrap();
+    xlsx.filters.start_date = Some(now.timestamp());
+    xlsx.filters.end_date = Some(now.timestamp());
+    let csv = UsageExportSpec::new("csv", "all", None).unwrap();
+    assert_eq!(
+        xlsx.default_file_name(now),
+        "Mituan-Switch-Usage-20261218-20261218.xlsx"
+    );
+    assert_eq!(
+        csv.default_file_name(now),
+        "Mituan-Switch-Request-Logs-All-20261218.csv"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(xlsx.default_file_name(now));
+    export_usage_data(&Database::memory().unwrap(), &path, &xlsx).unwrap();
+    let mut book = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut info = String::new();
+    book.by_name("xl/worksheets/sheet6.xml")
+        .unwrap()
+        .read_to_string(&mut info)
+        .unwrap();
+    for (key, value) in [
+        ("Application", "Mituan Switch"),
+        ("Version", crate::panic_hook::APP_VERSION),
+    ] {
+        assert!(info.split("</row>").any(|row| {
+            row.contains(&format!(">{key}</t>")) && row.contains(&format!(">{value}</t>"))
+        }));
+    }
+    assert!(!info.contains("CC Switch"));
+}
+
 pub(super) fn pool(gpt: bool) -> PoolView {
     PoolView {
         plan_id: Some(if gpt { "17" } else { "27" }.into()),
