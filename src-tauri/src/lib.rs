@@ -613,6 +613,7 @@ pub fn run() {
             }
         })
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init()) // MITUAN: maintenance notifications
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -1154,6 +1155,7 @@ pub fn run() {
             }
             app.manage(app_state);
             app.manage(mituan::Account::default()); // MITUAN
+            mituan::announcements::start(app.handle().clone()); // MITUAN
             app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mituan-notification",
+  "description": "MITUAN: notification plugin bootstrap can query permission only. Delivery stays in Rust.",
+  "windows": ["main", "tray-panel"],
+  "permissions": ["notification:allow-is-permission-granted"]
+}

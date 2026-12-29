@@ -36,6 +36,7 @@ log = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
 tauri = { version = "2.8.2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-log = "2"
+tauri-plugin-notification = "=2.4.0" # MITUAN: desktop maintenance announcements
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
@@ -142,6 +143,9 @@ rquickjs = { version = "0.8", features = ["bindgen"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 plist = "1"
+# MITUAN: use the plugin's UserNotifications backend and check real macOS permission.
+notify-rust = { version = "=4.19.1", features = ["preview-macos-un"] }
+mac-usernotifications = "=0.3.1"
 # 托盘面板的原生玻璃：NSGlassEffectView（macOS 26）/ NSVisualEffectView
 objc2 = "0.6"
 block2 = "0.6"

@@ -287,6 +287,11 @@ async fn check_forwarding() {
             assert!(!account_allowed(action));
         }
         assert!(account_allowed("restore"));
+        let account = crate::mituan::Account::default();
+        assert!(crate::mituan::announcements::read_if_online(&account)
+            .await
+            .is_none());
+        assert!(account.1.get().is_none(), "no client created for {session}");
         assert!(crate::deeplink::peek_pending_deeplink().is_none());
         assert!(current::is_proxy(&tool));
         assert!(state.proxy_service.is_running().await);

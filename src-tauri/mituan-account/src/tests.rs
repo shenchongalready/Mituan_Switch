@@ -378,27 +378,40 @@ async fn announcements_reuse_login_status_and_expose_only_public_fields() {
         {"id":8, "kind":"success", "content":"示例", "publishedAt":1767225601, "extra":"v1.2.3"},
         {"id":7, "kind":"success", "content":"示例", "publishedAt":1767225600, "extra":""}
     ]});
-    assert_eq!(json!(c.announcements().await), expected);
+    assert_eq!(json!(c.announcements().await.unwrap()), expected);
     let other = client(&[]).with_display_cache(c.display.clone());
-    assert_eq!(json!(other.announcements().await), expected);
+    assert_eq!(json!(other.announcements().await.unwrap()), expected);
     let rows = json!(c.display_pools().await.unwrap());
     assert_eq!(rows[0]["quota_per_unit"], 500);
     assert!(rows[0].get("announcements").is_none());
 }
 
 #[tokio::test]
-async fn announcements_disabled_or_invalid_flag_suppresses_items() {
-    for flag in [json!(false), json!("true"), Value::Null] {
-        let c = client(&[(
-            "/api/status",
-            json!({
-                "announcements_enabled":flag, "announcements":[announcement()]
-            }),
-        )]);
-        assert_eq!(
-            json!(c.announcements().await),
-            json!({"enabled":false,"items":[]})
-        );
+async fn announcements_disabled_suppresses_items() {
+    let c = client(&[(
+        "/api/status",
+        json!({"announcements_enabled":false, "announcements":[announcement()]}),
+    )]);
+    assert_eq!(
+        json!(c.announcements().await.unwrap()),
+        json!({"enabled":false,"items":[]})
+    );
+}
+
+#[tokio::test]
+async fn malformed_announcement_status_is_not_a_disabled_feed() {
+    for data in [
+        json!({}),
+        json!({"announcements_enabled":"true","announcements":[announcement()]}),
+        json!({"announcements_enabled":null}),
+        json!({"announcements_enabled":true}),
+        json!({"announcements_enabled":true,"announcements":{}}),
+    ] {
+        let c = client(&[("/api/status", data)]);
+        assert!(matches!(
+            c.announcements().await,
+            Err(ApiError::Incompatible { .. })
+        ));
     }
 }
 
@@ -422,15 +435,19 @@ async fn announcements_skip_malformed_entries_without_affecting_login() {
     flags["announcements"] = json!(items);
     let c = client(&[("/api/status", flags), (LOGIN, session())]);
     login(&c).await;
-    let notices = json!(c.announcements().await);
+    let notices = json!(c.announcements().await.unwrap());
     assert_eq!(notices["items"].as_array().unwrap().len(), 1);
     assert_eq!(notices["items"][0]["id"], 7);
 }
 
 fn parsed_announcement(row: Value) -> Value {
-    json!(crate::Announcements::read(&json!({
-        "announcements_enabled":true, "announcements":[row]
-    })))["items"].clone()
+    json!(
+        crate::Announcements::read(&json!({
+            "announcements_enabled":true, "announcements":[row]
+        }))
+        .unwrap()
+    )["items"]
+        .clone()
 }
 
 #[test]
@@ -485,7 +502,7 @@ async fn announcements_cap_after_sort_and_truncate_by_character() {
             "announcements_enabled":true, "announcements":items
         }),
     )]);
-    let notices = json!(c.announcements().await);
+    let notices = json!(c.announcements().await.unwrap());
     let rows = notices["items"].as_array().unwrap();
     assert_eq!(rows.len(), 20);
     assert_eq!(rows[0]["id"], 21);
@@ -495,25 +512,78 @@ async fn announcements_cap_after_sort_and_truncate_by_character() {
 
 #[tokio::test]
 async fn announcements_failed_reads_are_cached_and_do_not_block_login_or_ledger() {
-    for response in [json!({"disconnect":true}), json!({"mock_status":401})] {
+    for response in [
+        json!({"disconnect":true}),
+        json!({"mock_status":401}),
+        json!({"mock_status":401,"mock_body":{"code":"AUTH_USER_DISABLED"}}),
+        json!({"mock_status":429}),
+        json!({"mock_status":200,"mock_body":{"success":true,"data":null}}),
+    ] {
+        let mut flags = status();
+        flags["announcements_enabled"] = json!(false);
         let c = client(&[
             ("/api/status", response),
-            ("/api/status", status()),
+            ("/api/status", flags),
             (LOGIN, session()),
             (MANAGED, pool()),
             (DISPLAY_USAGE, display_bill()),
         ]);
         let (a, b) = tokio::join!(c.announcements(), c.announcements());
-        for result in [a, b] {
-            assert_eq!(json!(result), json!({"enabled":false,"items":[]}));
-        }
+        let (Err(first), Err(second)) = (a, b) else {
+            panic!("failed status reads must not be treated as disabled announcements");
+        };
+        assert_eq!(
+            std::mem::discriminant(&first),
+            std::mem::discriminant(&second)
+        );
+        assert!(matches!(
+            first,
+            ApiError::Network(_)
+                | ApiError::Rejected(_)
+                | ApiError::RateLimited
+                | ApiError::Incompatible { .. }
+        ));
         login(&c).await;
+        assert!(!c.announcements().await.unwrap().enabled);
         assert_eq!(
             json!(c.display_usage("17").await.unwrap())["used_quota"],
             467
         );
         assert!(c.replies.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn announcement_refresh_replaces_shared_success_and_failure_snapshots() {
+    let mut urgent = announcement();
+    urgent["type"] = json!("error");
+    let c = client(&[
+        ("/api/status", json!({"announcements_enabled":false})),
+        ("/api/status", json!({"disconnect":true})),
+        (
+            "/api/status",
+            json!({"announcements_enabled":true,"announcements":[urgent]}),
+        ),
+    ]);
+    let other = client(&[]).with_display_cache(c.display.clone());
+    assert!(!c.announcements().await.unwrap().enabled);
+    assert!(matches!(
+        c.refresh_announcements().await,
+        Err(ApiError::Network(_))
+    ));
+    assert!(matches!(
+        other.announcements().await,
+        Err(ApiError::Network(_))
+    ));
+    let refreshed = c.refresh_announcements().await.unwrap();
+    let shared = other.announcements().await.unwrap();
+    assert_eq!(json!(refreshed), json!(shared));
+    assert!(shared.enabled);
+    assert_eq!(shared.items.len(), 1);
+    assert_eq!(shared.items[0].id, 7);
+    assert_eq!(shared.items[0].kind, "error");
+    assert_eq!(shared.items[0].content, "示例");
+    assert!(c.replies.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

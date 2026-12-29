@@ -1,5 +1,6 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
 mod additive;
+pub(crate) mod announcements;
 pub(crate) mod return_files;
 pub(crate) mod coexist;
 mod error;
@@ -609,7 +610,7 @@ pub async fn mituan_account(
         let result = WAIT_MS
             .scope(started.elapsed().as_millis(), async {
                 match action.as_str() {
-                    "announcements" => Ok(json!(client.announcements().await)),
+                    "announcements" => Ok(json!(client.announcements().await?)),
                     "pools" => quota::snapshot(&app, &state, &account, client)
                         .await
                         .map(|(_, pools)| pools),

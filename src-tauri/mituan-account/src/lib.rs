@@ -8,7 +8,7 @@ mod announcements;
 mod auth;
 mod desktop;
 mod display;
-pub use announcements::Announcements;
+pub use announcements::{Announcement, Announcements};
 pub use display::{DisplayCache, DisplayView};
 mod health;
 mod password;

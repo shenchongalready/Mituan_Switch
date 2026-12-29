@@ -1,22 +1,23 @@
 //! MITUAN: only the public announcement fields are allowed through IPC.
+use crate::{Result, display::STATUS, transport::incompatible};
 use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;
 
 #[derive(Clone, Default, Serialize)]
 pub struct Announcements {
-    enabled: bool,
-    items: Vec<Announcement>,
+    pub enabled: bool,
+    pub items: Vec<Announcement>,
 }
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Announcement {
-    id: i64,
-    kind: String,
-    content: String,
-    published_at: i64,
-    extra: String,
+pub struct Announcement {
+    pub id: i64,
+    pub kind: String,
+    pub content: String,
+    pub published_at: i64,
+    pub extra: String,
 }
 
 impl Announcement {
@@ -42,21 +43,23 @@ impl Announcement {
 }
 
 impl Announcements {
-    pub(crate) fn read(data: &Value) -> Self {
-        if data["announcements_enabled"] != true {
-            return Self::default();
+    pub(crate) fn read(data: &Value) -> Result<Self> {
+        match data["announcements_enabled"].as_bool() {
+            Some(false) => return Ok(Self::default()),
+            Some(true) => {}
+            None => return Err(incompatible(STATUS, "announcements_enabled")),
         }
         let mut items: Vec<_> = data["announcements"]
             .as_array()
-            .into_iter()
-            .flatten()
+            .ok_or_else(|| incompatible(STATUS, "announcements"))?
+            .iter()
             .filter_map(Announcement::read)
             .collect();
         items.sort_by_key(|item| std::cmp::Reverse(item.published_at));
         items.truncate(20);
-        Self {
+        Ok(Self {
             enabled: true,
             items,
-        }
+        })
     }
 }
