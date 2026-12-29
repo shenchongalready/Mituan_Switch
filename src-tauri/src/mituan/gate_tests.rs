@@ -61,6 +61,7 @@ fn locked_ipc_rejects_main_and_panel_before_dispatch() {
         "pools",
         "usage",
         "radar",
+        "announcements",
         "add",
         "sync_cards",
         "apply_defaults",
@@ -280,6 +281,7 @@ async fn check_forwarding() {
             "pools",
             "usage",
             "radar",
+            "announcements",
             "apply_defaults",
         ] {
             assert!(!account_allowed(action));

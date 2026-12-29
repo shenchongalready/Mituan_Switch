@@ -30,7 +30,7 @@ use crate::scope::Feature;
 use crate::sync_utils::MutexExt;
 
 /// 认出 `hooks.json` 里哪条是我们的，就看命令里有没有它。改名会认不出旧条目。
-const SCRIPT_STEM: &str = "cc-switch-grok-desktop-usage";
+const SCRIPT_STEM: &str = "mituan-switch-grok-desktop-usage"; // MITUAN: 与原版共用 hooks.json，按各自的脚本名维护。
 
 #[cfg(windows)]
 const SCRIPT: (&str, &str) = ("ps1", include_str!("record.ps1"));

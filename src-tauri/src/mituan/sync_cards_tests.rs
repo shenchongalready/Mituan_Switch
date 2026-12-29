@@ -25,7 +25,7 @@ fn disabled_app_has_its_own_non_retryable_reason() {
 #[test]
 fn isolated_sync() {
     let Ok(case) = std::env::var("MITUAN_SYNC_CASE") else {
-        let cases="pick listed unlisted edit-key edit-url grok-other all direct route stack failures protection partial changed change-model restore extra defer legacy race private expired readback readback-key readback-model readback-edit-key readback-edit-url readback-edit-limit";
+        let cases="pick listed unlisted edit-key edit-url grok-other all direct route stack failures protection partial changed change-model restore extra defer legacy race private expired readback readback-key readback-model readback-edit-key readback-edit-url readback-edit-limit readback-grok-desktop";
         for case in cases.split_whitespace() {
             let home = tempfile::tempdir().unwrap();
             let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
@@ -244,6 +244,65 @@ fn isolated_sync() {
                         )));
                 assert_eq!(snapshot(), before);
             }
+        }
+        "readback-grok-desktop" => {
+            use crate::grok_desktop_usage as usage;
+            use crate::services::grokbuild_desktop_account as desktop;
+            let byok = home.join(".grok/build-desktop/byok.json");
+            fs::create_dir_all(byok.parent().unwrap()).unwrap();
+            fs::write(&byok, "{}").unwrap();
+            let hooks = home.join(".cursor/hooks.json");
+            fs::create_dir_all(hooks.parent().unwrap()).unwrap();
+            let upstream = json!({
+                "command": "'/home/u/.cc-switch/hooks/cc-switch-grok-desktop-usage.sh'",
+                "timeout": 3, "hooks": []
+            });
+            let original = json!({"version": 1, "hooks": {"stop": [upstream]}});
+            fs::write(&hooks, original.to_string()).unwrap();
+            let read = || serde_json::from_slice::<Value>(&fs::read(&hooks).unwrap()).unwrap();
+            usage::reconcile_logged();
+            let installed = read();
+            let stop = installed["hooks"]["stop"].as_array().unwrap();
+            assert_eq!(stop.len(), 2);
+            assert_eq!(stop[0], upstream);
+            let script = home
+                .join(".mituan-switch/hooks/mituan-switch-grok-desktop-usage")
+                .with_extension(if cfg!(windows) { "ps1" } else { "sh" });
+            let contents = fs::read(&script).unwrap();
+            assert!(stop[1]["command"]
+                .as_str()
+                .unwrap()
+                .contains("mituan-switch-grok-desktop-usage"));
+            let mut stale = installed.clone();
+            stale["hooks"]["stop"][1]["timeout"] = json!(99);
+            fs::write(&hooks, stale.to_string()).unwrap();
+            fs::write(&script, "outdated").unwrap();
+            usage::reconcile_logged();
+            assert_eq!(read(), installed);
+            assert_eq!(fs::read(&script).unwrap(), contents);
+
+            let accounts = desktop::GrokBuildDesktopAccountManager::new(home.join(".mituan-switch"));
+            assert!(begin_login(&s).unwrap());
+            for (run, key) in [(Run::Login, "first"), (Run::Sync, "next")] {
+                assert_eq!(run_cards(run, &[GrokBuild], dual(), key).1, 2);
+                assert_eq!(selection(&GrokBuild), Some(id(&GrokBuild, true)));
+                for g in [true, false] {
+                    let card = row(&GrokBuild, g).unwrap();
+                    assert!(card_key(&card.settings_config)
+                        .unwrap()
+                        .starts_with(&format!("sk-{key}-")));
+                    assert!(json!(card.meta).get("grokDesktopSync").is_none());
+                    assert!(!desktop::follows_card(&card));
+                    assert!(desktop::sync_after_switch(&card, &accounts).is_none());
+                    assert_eq!(fs::read_to_string(&byok).unwrap(), "{}");
+                }
+            }
+            rt.block_on(cleanup(&s, 4)).unwrap();
+            assert_eq!(read(), installed);
+            let _off = crate::scope::disable_features_for_test(&[crate::scope::Feature::Usage]);
+            usage::reconcile_logged();
+            assert_eq!(read(), original);
+            assert!(!script.exists());
         }
         "readback"
         | "readback-key"

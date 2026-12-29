@@ -353,6 +353,169 @@ fn display_bill() -> Value {
 }
 const DISPLAY_USAGE: &str = "/api/subscription/self/usage?group=custom";
 
+fn announcement() -> Value {
+    json!({"id": 7, "type": "success", "content": "示例", "extra": "",
+        "publishDate": "2026-01-01T08:00:00.900+08:00", "source": "ignored"})
+}
+
+#[tokio::test]
+async fn announcements_reuse_login_status_and_expose_only_public_fields() {
+    let mut flags = status();
+    flags["announcements_enabled"] = json!(true);
+    flags["quota_per_unit"] = json!(500);
+    let mut later = announcement();
+    later["id"] = json!(8);
+    later["publishDate"] = json!("2026-01-01T00:00:01Z");
+    later["extra"] = json!("v1.2.3");
+    flags["announcements"] = json!([announcement(), later]);
+    let c = client(&[
+        ("/api/status", flags),
+        (LOGIN, session()),
+        (MANAGED, pool()),
+    ]);
+    login(&c).await;
+    let expected = json!({"enabled":true,"items":[
+        {"id":8, "kind":"success", "content":"示例", "publishedAt":1767225601, "extra":"v1.2.3"},
+        {"id":7, "kind":"success", "content":"示例", "publishedAt":1767225600, "extra":""}
+    ]});
+    assert_eq!(json!(c.announcements().await), expected);
+    let other = client(&[]).with_display_cache(c.display.clone());
+    assert_eq!(json!(other.announcements().await), expected);
+    let rows = json!(c.display_pools().await.unwrap());
+    assert_eq!(rows[0]["quota_per_unit"], 500);
+    assert!(rows[0].get("announcements").is_none());
+}
+
+#[tokio::test]
+async fn announcements_disabled_or_invalid_flag_suppresses_items() {
+    for flag in [json!(false), json!("true"), Value::Null] {
+        let c = client(&[(
+            "/api/status",
+            json!({
+                "announcements_enabled":flag, "announcements":[announcement()]
+            }),
+        )]);
+        assert_eq!(
+            json!(c.announcements().await),
+            json!({"enabled":false,"items":[]})
+        );
+    }
+}
+
+#[tokio::test]
+async fn announcements_skip_malformed_entries_without_affecting_login() {
+    let mut bad_date = announcement();
+    bad_date["publishDate"] = json!("invalid");
+    let mut empty = announcement();
+    empty["content"] = json!("  ");
+    let mut items = vec![Value::Null, bad_date, empty];
+    for field in ["id", "content", "publishDate"] {
+        let mut row = announcement();
+        row.as_object_mut().unwrap().remove(field);
+        items.push(row.clone());
+        row[field] = json!({});
+        items.push(row);
+    }
+    let mut flags = status();
+    flags["announcements_enabled"] = json!(true);
+    items.push(announcement());
+    flags["announcements"] = json!(items);
+    let c = client(&[("/api/status", flags), (LOGIN, session())]);
+    login(&c).await;
+    let notices = json!(c.announcements().await);
+    assert_eq!(notices["items"].as_array().unwrap().len(), 1);
+    assert_eq!(notices["items"][0]["id"], 7);
+}
+
+fn parsed_announcement(row: Value) -> Value {
+    json!(crate::Announcements::read(&json!({
+        "announcements_enabled":true, "announcements":[row]
+    })))["items"].clone()
+}
+
+#[test]
+fn announcements_keep_missing_or_non_string_extra() {
+    let mut row = announcement();
+    row.as_object_mut().unwrap().remove("extra");
+    assert_eq!(parsed_announcement(row.clone())[0]["extra"], "");
+    for extra in [Value::Null, json!(false), json!({}), json!("")] {
+        row["extra"] = extra;
+        assert_eq!(parsed_announcement(row.clone())[0]["extra"], "");
+    }
+}
+
+#[test]
+fn announcements_keep_unknown_or_missing_type_as_default() {
+    let mut row = announcement();
+    row.as_object_mut().unwrap().remove("type");
+    assert_eq!(parsed_announcement(row.clone())[0]["kind"], "default");
+    for kind in [json!("other"), json!(1), Value::Null] {
+        row["type"] = kind;
+        assert_eq!(parsed_announcement(row.clone())[0]["kind"], "default");
+    }
+    for kind in ["default", "ongoing", "success", "warning", "error"] {
+        row["type"] = json!(kind);
+        assert_eq!(parsed_announcement(row.clone())[0]["kind"], kind);
+    }
+}
+
+#[test]
+fn announcements_skip_missing_publish_date() {
+    let mut row = announcement();
+    row.as_object_mut().unwrap().remove("publishDate");
+    assert_eq!(parsed_announcement(row), json!([]));
+}
+
+#[tokio::test]
+async fn announcements_cap_after_sort_and_truncate_by_character() {
+    let items: Vec<_> = (1..=21)
+        .map(|day| {
+            let mut row = announcement();
+            row["id"] = json!(day);
+            row["publishDate"] = json!(format!("2026-01-{day:02}T00:00:00Z"));
+            if day == 21 {
+                row["content"] = json!("中💡".repeat(2001));
+            }
+            row
+        })
+        .collect();
+    let c = client(&[(
+        "/api/status",
+        json!({
+            "announcements_enabled":true, "announcements":items
+        }),
+    )]);
+    let notices = json!(c.announcements().await);
+    let rows = notices["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 20);
+    assert_eq!(rows[0]["id"], 21);
+    assert_eq!(rows[0]["content"], "中💡".repeat(2000));
+    assert_eq!(rows[19]["id"], 2);
+}
+
+#[tokio::test]
+async fn announcements_failed_reads_are_cached_and_do_not_block_login_or_ledger() {
+    for response in [json!({"disconnect":true}), json!({"mock_status":401})] {
+        let c = client(&[
+            ("/api/status", response),
+            ("/api/status", status()),
+            (LOGIN, session()),
+            (MANAGED, pool()),
+            (DISPLAY_USAGE, display_bill()),
+        ]);
+        let (a, b) = tokio::join!(c.announcements(), c.announcements());
+        for result in [a, b] {
+            assert_eq!(json!(result), json!({"enabled":false,"items":[]}));
+        }
+        login(&c).await;
+        assert_eq!(
+            json!(c.display_usage("17").await.unwrap())["used_quota"],
+            467
+        );
+        assert!(c.replies.lock().unwrap().is_empty());
+    }
+}
+
 #[tokio::test]
 async fn pools_and_usage_reuse_login_status_even_across_ipc_clients() {
     let values = json!({"quota_per_unit":750000,"quota_display_type":"CUSTOM","usd_exchange_rate":7.1,

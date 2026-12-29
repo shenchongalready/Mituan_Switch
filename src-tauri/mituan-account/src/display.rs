@@ -1,5 +1,5 @@
-//! MITUAN: public panel formatting only. Never use these fields for billing or authorization.
-use crate::{Client, Result, transport::Response};
+//! MITUAN: public panel data only. Never use these fields for billing or authorization.
+use crate::{Announcements, Client, Result, transport::Response};
 use reqwest::{Method, header::HeaderMap};
 use serde::Serialize;
 use serde_json::{Number, Value};
@@ -35,9 +35,13 @@ impl Display {
     }
 }
 
-// The shared account client caches only public display settings here.
+type Snapshot<T> = Arc<Mutex<Option<(Instant, T)>>>;
+
 #[derive(Clone, Default)]
-pub struct DisplayCache(Arc<Mutex<Option<(Instant, Display)>>>);
+pub struct DisplayCache {
+    rates: Snapshot<Display>,
+    announcements: Snapshot<Announcements>,
+}
 
 #[derive(Serialize)]
 pub struct DisplayView<T> {
@@ -53,19 +57,44 @@ impl Client {
         self
     }
 
+    async fn fetch_status(&self) -> Result<Response> {
+        self.send(Method::GET, STATUS, HeaderMap::new(), None).await
+    }
+
     // Authentication always requests fresh flags. A failed refresh invalidates old rates.
     pub(crate) async fn public_status(&self) -> Result<Response> {
-        let mut cached = self.display.0.lock().await;
+        let mut cached = self.display.rates.lock().await;
         *cached = None;
-        let response = self
-            .send(Method::GET, STATUS, HeaderMap::new(), None)
-            .await?;
-        *cached = Some((Instant::now(), Display::read(response.data(STATUS)?)));
+        let response = self.fetch_status().await?;
+        let data = response.data(STATUS)?;
+        *cached = Some((Instant::now(), Display::read(data)));
+        // Reuse login/formatting reads, but never wait for a separate announcement fetch.
+        if let Ok(mut notices) = self.display.announcements.try_lock() {
+            *notices = Some((Instant::now(), Announcements::read(data)));
+        }
         Ok(response)
     }
 
+    pub async fn announcements(&self) -> Announcements {
+        let mut cached = self.display.announcements.lock().await;
+        if let Some((at, notices)) = cached.as_ref()
+            && at.elapsed() < Duration::from_secs(300)
+        {
+            return notices.clone();
+        }
+        // Restored sessions may lack a login snapshot. Cache failures too, without
+        // clearing rates or treating a public endpoint error as session expiry.
+        let notices = self
+            .fetch_status()
+            .await
+            .and_then(|response| response.data(STATUS).map(Announcements::read))
+            .unwrap_or_default();
+        *cached = Some((Instant::now(), notices.clone()));
+        notices
+    }
+
     async fn quota_display(&self) -> Display {
-        if let Some((at, display)) = self.display.0.lock().await.as_ref()
+        if let Some((at, display)) = self.display.rates.lock().await.as_ref()
             && at.elapsed() < Duration::from_secs(60)
         {
             return display.clone();
@@ -75,7 +104,7 @@ impl Client {
             return Display::default();
         }
         self.display
-            .0
+            .rates
             .lock()
             .await
             .as_ref()

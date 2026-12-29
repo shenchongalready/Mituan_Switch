@@ -581,12 +581,11 @@ async fn store_card(
     .map_err(|_| AccountError::CardWriteFailed)?
 }
 
-// Radar reads the pool list without an args object. Do not default missing
-// arguments for other actions, in particular logout and provisioning.
+// Only argument-free reads accept an omitted args object.
 fn account_args(action: &str, args: Option<Value>) -> AccountResult<Value> {
     match args {
         Some(args) => Ok(args),
-        None if action == "pools" => Ok(json!({})),
+        None if matches!(action, "pools" | "announcements") => Ok(json!({})),
         None => Err(AccountError::InvalidRequest),
     }
 }
@@ -602,7 +601,7 @@ pub async fn mituan_account(
     let started = std::time::Instant::now();
     let args = account_args(&action, args)?;
     let client = account.client();
-    if matches!(action.as_str(), "radar" | "usage" | "pools") {
+    if matches!(action.as_str(), "radar" | "usage" | "pools" | "announcements") {
         let _session = account.read().await;
         if !gate::account_allowed(&action) {
             return Err(AccountError::Unauthorized);
@@ -610,6 +609,7 @@ pub async fn mituan_account(
         let result = WAIT_MS
             .scope(started.elapsed().as_millis(), async {
                 match action.as_str() {
+                    "announcements" => Ok(json!(client.announcements().await)),
                     "pools" => quota::snapshot(&app, &state, &account, client)
                         .await
                         .map(|(_, pools)| pools),
