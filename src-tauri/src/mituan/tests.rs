@@ -66,6 +66,12 @@ fn cards_have_expected_shape() {
     {
         for g in [false, true] {
             let p = make_card(&app, 7, &pool(g), &Secret::new("sk-only-a-test")).unwrap();
+            assert_eq!(
+                p.settings_config
+                    .to_string()
+                    .contains("x-openai-actor-authorization"),
+                app == AppType::Codex && g
+            );
             assert_eq!(contains_key(&p.settings_config), Some("sk-only-a-test"));
             assert!(p.id.starts_with("mituan-device-7-"));
             assert_eq!(
@@ -129,6 +135,17 @@ fn cards_have_expected_shape() {
                         .and_then(|v| v.as_bool()),
                     g.then_some(true)
                 );
+                let headers = doc["model_providers"]["custom"].get("http_headers");
+                if g {
+                    let headers = headers.unwrap().as_table().unwrap();
+                    assert_eq!(headers.len(), 1);
+                    assert_eq!(
+                        headers["x-openai-actor-authorization"].as_str(),
+                        Some("mituan-switch")
+                    );
+                } else {
+                    assert!(headers.is_none());
+                }
             }
         }
     }
@@ -180,6 +197,7 @@ fn isolated_logout() {
         .local_addr()
         .unwrap()
         .port();
+    let proxy_port = g.listen_port;
     rt.block_on(s.db.update_global_proxy_config(g)).unwrap();
     let nonce = format!("sk-test-{}", uuid::Uuid::new_v4());
     let key = Secret::new(&nonce);
@@ -201,7 +219,20 @@ fn isolated_logout() {
     let mut legacy_configs = std::collections::HashMap::new();
     for app in STANDARD {
         if case != "fresh" && app != AppType::OpenCode {
-            let orig = make_card(&app, 99, &pool(true), &Secret::new("sk-original")).unwrap();
+            let mut orig = make_card(&app, 99, &pool(true), &Secret::new("sk-original")).unwrap();
+            if app == AppType::Codex {
+                // The member's original third-party endpoint has no Mituan marker.
+                let mut doc = orig.settings_config["config"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<toml_edit::DocumentMut>()
+                    .unwrap();
+                doc["model_providers"]["custom"]
+                    .as_table_mut()
+                    .unwrap()
+                    .remove("http_headers");
+                orig.settings_config["config"] = json!(doc.to_string());
+            }
             let mut orig = Provider::with_id(
                 prior.into(),
                 "My original".into(),
@@ -258,6 +289,18 @@ fn isolated_logout() {
                     .block_on(controller::set_stack_member(&s, &app, &mid, true))
                     .is_ok())
             }
+            if app == AppType::Codex {
+                let config =
+                    std::fs::read_to_string(crate::codex_config::get_codex_config_path()).unwrap();
+                let doc = config.parse::<toml::Table>().unwrap();
+                let table = &doc["model_providers"]["custom"];
+                let endpoint = url::Url::parse(table["base_url"].as_str().unwrap()).unwrap();
+                assert_eq!(endpoint.port(), Some(proxy_port));
+                assert_eq!(
+                    table["http_headers"]["x-openai-actor-authorization"].as_str(),
+                    Some("mituan-switch")
+                );
+            }
         }
     }
     if case == "disabled" {
@@ -283,6 +326,11 @@ fn isolated_logout() {
     }
     rt.block_on(cleanup(&s, 4)).unwrap();
     rt.block_on(cleanup(&s, 4)).unwrap();
+    assert!(
+        !std::fs::read_to_string(crate::codex_config::get_codex_config_path())
+            .unwrap_or_default()
+            .contains("x-openai-actor-authorization")
+    );
     if case == "fresh" {
         assert!(!crate::config::get_claude_settings_path().exists());
     }
@@ -401,6 +449,10 @@ fn codex_file_login_roundtrip() {
         let parsed = toml::from_str::<toml::Table>(&doc).unwrap();
         let provider = &parsed["model_providers"]["custom"];
         assert_eq!(provider["supports_websockets"].as_bool(), Some(true));
+        assert_eq!(
+            provider["http_headers"]["x-openai-actor-authorization"].as_str(),
+            Some("mituan-switch")
+        );
         let requires = provider
             .get("requires_openai_auth")
             .and_then(|v| v.as_bool())
@@ -420,9 +472,9 @@ fn codex_file_login_roundtrip() {
             ProviderService::switch(&s, app.clone(), official).unwrap();
         }
         let restored = read() == Some(login.clone());
-        let clean = !fs::read_to_string(&config)
-            .unwrap()
-            .contains("sk-local-probe");
+        let after = fs::read_to_string(&config).unwrap();
+        let clean = !after.contains("sk-local-probe");
+        assert!(!after.contains("x-openai-actor-authorization"));
         println!("preserve={preserve} live={live} stashed={stashed} routed_key={key} requires_openai_auth={requires} restored={restored} key_removed={clean}");
         assert_eq!(live, preserve);
         // A pre-existing imported row seeds LoginStash::seeded_from_rows even in preserve mode.
@@ -675,6 +727,10 @@ fn seven_tool_transports_and_aliases() {
                 p.plan_id
             );
             let row = make_card(&app, 4, &p, &Secret::new("fixture")).unwrap();
+            assert!(!row
+                .settings_config
+                .to_string()
+                .contains("x-openai-actor-authorization"));
             assert_eq!(
                 row.meta.as_ref().unwrap().api_format.as_deref(),
                 Some(format)

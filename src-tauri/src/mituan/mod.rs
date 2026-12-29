@@ -1,6 +1,7 @@
 //! MITUAN: account, provider creation and logout. Never serialize credentials into IPC results.
 mod additive;
 pub(crate) mod announcements;
+pub(crate) mod codex_images;
 pub(crate) mod return_files;
 pub(crate) mod coexist;
 mod error;
@@ -236,12 +237,8 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
                 "CLAUDE_CODE_SUBAGENT_MODEL":m}})
         }
         AppType::Codex => {
-            let ws = if g {
-                "supports_websockets = true\n"
-            } else {
-                ""
-            };
-            json!({"auth":{"OPENAI_API_KEY":key},"config":format!("model_provider = \"custom\"\nmodel = \"{m}\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"{API}/v1\"\nwire_api = \"responses\"\n{ws}"),"modelCatalog":{"models":models}})
+            // MITUAN: only GPT cards opt into Codex's built-in image tools.
+            json!({"auth":{"OPENAI_API_KEY":key},"config":codex_images::config(m, g),"modelCatalog":{"models":models}})
         }
         AppType::OpenCode => {
             json!({"npm":if g{"@ai-sdk/openai"}else{"@ai-sdk/anthropic"},"name":name,"options":{"baseURL":format!("{API}/v1"),"apiKey":key},"models":p.allowed_models.iter().map(|m|(m.clone(),json!({"name":m}))).collect::<serde_json::Map<_,_>>() })

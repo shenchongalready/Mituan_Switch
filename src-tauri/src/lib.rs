@@ -1153,6 +1153,7 @@ pub fn run() {
             if mituan::quota::backfill(&app_state).is_err() {
                 log::warn!("[MITUAN] 未能补齐额度模板，可在账号页同步卡片");
             }
+            if mituan::codex_images::backfill(&app_state).is_err() { log::warn!("[MITUAN] Codex 生图开关迁移未完成，将在下次启动重试"); } // MITUAN
             app.manage(app_state);
             app.manage(mituan::Account::default()); // MITUAN
             mituan::announcements::start(app.handle().clone()); // MITUAN

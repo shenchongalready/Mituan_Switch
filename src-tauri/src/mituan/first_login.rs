@@ -1428,6 +1428,15 @@ requires_openai_auth = false
             .unwrap();
         assert_eq!(report.enabled.len(), 2, "{:?}", report.skipped);
         assert_ne!(fs::read(&catalog).unwrap(), original_bytes);
+        let active = fs::read_to_string(&codex)
+            .unwrap()
+            .parse::<toml::Table>()
+            .unwrap();
+        assert_eq!(
+            active["model_providers"]["custom"]["http_headers"]["x-openai-actor-authorization"]
+                .as_str(),
+            Some("mituan-switch")
+        );
         let member = b"{\"member\":true}";
         if case == "return-file" {
             fs::write(&catalog, member).unwrap();
@@ -1460,6 +1469,7 @@ requires_openai_auth = false
             &reference
         };
         assert_eq!(doc["model_catalog_json"].as_str(), Some(expected));
+        assert!(!doc.to_string().contains("x-openai-actor-authorization"));
         if case == "return-file" {
             assert_eq!(fs::read(&catalog).unwrap(), member);
         } else {

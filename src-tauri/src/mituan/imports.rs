@@ -49,17 +49,44 @@ pub(crate) fn codex_return(
     {
         return None;
     }
-    let row = config(&from)?;
-    let mut expected = row
-        .get("model_providers")?
-        .get("custom")?
-        .as_table()?
-        .clone();
-    expected.insert(
-        "experimental_bearer_token",
-        toml_edit::value(card_key(&from.settings_config)?),
-    );
-    Some(CodexReturn(expected))
+    CodexReturn::from_card(&from)
+}
+
+impl CodexReturn {
+    pub(super) fn from_card(card: &Provider) -> Option<Self> {
+        let row = card.settings_config["config"]
+            .as_str()?
+            .parse::<toml_edit::DocumentMut>()
+            .ok()?;
+        let mut expected = row
+            .get("model_providers")?
+            .get("custom")?
+            .as_table()?
+            .clone();
+        expected.insert(
+            "experimental_bearer_token",
+            toml_edit::value(card_key(&card.settings_config)?),
+        );
+        Some(Self(expected))
+    }
+
+    pub(super) fn matches(&self, custom: &toml_edit::Table) -> bool {
+        use toml_edit::Item;
+        // The login-dependent flag is stamped at write time. The rest, including
+        // the credential, must be an exact match. Leave any member edits alone.
+        custom.len() == self.0.len() + 1
+            && custom
+                .get("requires_openai_auth")
+                .and_then(Item::as_bool)
+                .is_some()
+            && self.0.iter().all(|(key, item)| {
+                custom
+                    .get(key)
+                    .and_then(Item::as_value)
+                    .zip(item.as_value())
+                    .is_some_and(|(a, b)| crate::live::patch::toml::same_value(a, b))
+            })
+    }
 }
 
 impl crate::live::patch::toml::TomlDocPatch for CodexReturn {
@@ -88,21 +115,7 @@ impl crate::live::patch::toml::TomlDocPatch for CodexReturn {
         let Some(custom) = rows.get("custom").and_then(Item::as_table) else {
             return Ok(());
         };
-        // The login-dependent flag is stamped at write time. The rest, including
-        // the credential, must be an exact match. Leave any member edits alone.
-        if custom.len() == self.0.len() + 1
-            && custom
-                .get("requires_openai_auth")
-                .and_then(Item::as_bool)
-                .is_some()
-            && self.0.iter().all(|(key, item)| {
-                custom
-                    .get(key)
-                    .and_then(Item::as_value)
-                    .zip(item.as_value())
-                    .is_some_and(|(a, b)| crate::live::patch::toml::same_value(a, b))
-            })
-        {
+        if self.matches(custom) {
             rows.remove("custom");
         }
         Ok(())
