@@ -18,9 +18,10 @@ pub(crate) fn start(app: AppHandle) {
             Duration::from_secs(600),
         );
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut state = PollState::default();
         loop {
             timer.tick().await;
-            check(&app).await;
+            state.check(&app).await;
         }
     });
 }
@@ -33,66 +34,135 @@ pub(super) async fn read_if_online(account: &Account) -> Option<Announcements> {
     account.client().refresh_announcements().await.ok()
 }
 
-async fn check(app: &AppHandle) {
-    let account = app.state::<Account>();
-    let Some(feed) = read_if_online(&account).await else {
-        return;
-    };
-    let body = {
-        let _session = account.read().await;
-        if !gate::account_allowed("announcements") || !feed.enabled {
-            return;
-        }
-        let Some(change) = advance(&app.state::<AppState>().db, &feed) else {
-            return;
-        };
-        let _ = app.emit_to("main", CHANGED, ());
-        change.body
-    };
-    let Some(body) = body else { return };
-    const TITLE: &str = "Mituan Switch 维护公告";
-    #[cfg(not(target_os = "macos"))]
-    let _ = app.notification().builder().title(TITLE).body(body).show();
+const TITLE: &str = "Mituan Switch 维护公告";
+
+#[derive(Default)]
+struct PollState {
+    last_event: Option<i64>,
     #[cfg(target_os = "macos")]
-    tauri::async_runtime::spawn(async move {
-        // A pending system prompt must not stall polling or ask a second time.
-        static PENDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let Ok(_guard) = PENDING.try_lock() else {
-            return;
-        };
-        if mac_allowed().await && gate::account_allowed("announcements") {
-            // Use the plugin backend's async entry point. Its blocking variant
-            // rejects delivery when the main run loop is busy handling UI events.
-            let _ = notify_rust::Notification::new()
-                .summary(TITLE)
-                .body(&body)
-                .show_async()
-                .await;
-        }
-    });
+    permission: mac::Permission,
 }
 
-// The desktop plugin's permission_state() always reports Granted in 2.4.0.
+impl PollState {
+    async fn check(&mut self, app: &AppHandle) {
+        if !gate::account_allowed("announcements") {
+            return;
+        }
+        // Prompt on the first online tick, even when no new bulletin exists.
+        #[cfg(target_os = "macos")]
+        self.permission.prepare().await;
+
+        let account = app.state::<Account>();
+        let Some(feed) = read_if_online(&account).await else {
+            return;
+        };
+        let state = app.state::<AppState>();
+        let change = {
+            let _session = account.read().await;
+            if !gate::account_allowed("announcements") || !feed.enabled {
+                return;
+            }
+            let Some(change) = advance(&state.db, &feed) else {
+                return;
+            };
+            if self.observe(change.latest) {
+                let _ = app.emit_to("main", CHANGED, ());
+            }
+            change
+        };
+        let Some(body) = change.body else { return };
+        #[cfg(not(target_os = "macos"))]
+        let _ = app.notification().builder().title(TITLE).body(body).show();
+        #[cfg(target_os = "macos")]
+        if self
+            .permission
+            .deliver(&body, || gate::account_allowed("announcements"))
+            .await
+        {
+            let _ = state.db.set_setting(LAST_ID, &change.latest.to_string());
+        }
+    }
+
+    // A retry of notification delivery must not trigger another frontend refresh.
+    fn observe(&mut self, id: i64) -> bool {
+        if self.last_event.is_some_and(|last| last >= id) {
+            return false;
+        }
+        self.last_event = Some(id);
+        true
+    }
+}
+
 #[cfg(target_os = "macos")]
-async fn mac_allowed() -> bool {
+mod mac {
+    use super::{Duration, TITLE};
     use mac_usernotifications::{get_notification_settings, request_auth, AuthorizationStatus::*};
-    match get_notification_settings()
-        .await
-        .map(|s| s.authorization_status)
-    {
-        Ok(NotDetermined) => request_auth().await.unwrap_or(false),
-        Ok(Authorized | Provisional | Ephemeral) => true,
-        _ => false,
+    use tokio::time::{sleep, timeout, Instant};
+
+    #[derive(Default)]
+    pub(super) struct Permission {
+        requested: Option<Instant>,
+    }
+
+    // The plugin's desktop permission_state() always reports Granted in 2.4.0.
+    async fn status() -> mac_usernotifications::AuthorizationStatus {
+        match timeout(Duration::from_secs(5), get_notification_settings()).await {
+            Ok(Ok(settings)) => settings.authorization_status,
+            _ => Unknown,
+        }
+    }
+
+    impl Permission {
+        pub(super) async fn prepare(&mut self) {
+            if self.requested.is_none() && status().await == NotDetermined {
+                self.requested = Some(Instant::now());
+                // The OS may leave the completion pending. Never block the feed on it.
+                tauri::async_runtime::spawn(async {
+                    let _ = request_auth().await;
+                });
+            }
+        }
+
+        pub(super) async fn deliver(&self, body: &str, online: impl Fn() -> bool) -> bool {
+            loop {
+                let auth = status().await;
+                if !online() {
+                    return false;
+                }
+                // Clicking the prompt may open Settings before the switch is enabled.
+                let deciding = self
+                    .requested
+                    .is_some_and(|start| start.elapsed() < Duration::from_secs(120));
+                match auth {
+                    Authorized | Provisional | Ephemeral => {
+                        return notify_rust::Notification::new()
+                            .summary(TITLE)
+                            .body(body)
+                            .show_async()
+                            .await
+                            .is_ok();
+                    }
+                    NotDetermined | Denied if deciding => sleep(Duration::from_secs(2)).await,
+                    Denied => return true, // Respect refusal, do not replay later.
+                    _ => return false,     // Still undecided or unavailable. Keep the persisted ID.
+                }
+            }
+        }
     }
 }
 
 struct Change {
+    latest: i64,
     body: Option<String>,
 }
 
-// One writer. Persist before notifying so a restart or denied permission cannot
-// replay an alert. Announcement order is publication time, not necessarily ID.
 fn advance(db: &Database, feed: &Announcements) -> Option<Change> {
+    plan(db, feed, cfg!(target_os = "macos"))
+}
+
+// Only defer the cursor for a new Mac alert. Initial baseline, non-maintenance
+// and Windows keep the original write-before-notify semantics.
+fn plan(db: &Database, feed: &Announcements, defer_alert: bool) -> Option<Change> {
     let latest = feed.items.iter().map(|item| item.id).max().unwrap_or(0);
     let previous = db
         .get_setting(LAST_ID)
@@ -101,8 +171,10 @@ fn advance(db: &Database, feed: &Announcements) -> Option<Change> {
     if previous.is_some_and(|id| latest <= id) {
         return None;
     }
-    db.set_setting(LAST_ID, &latest.to_string()).ok()?;
-    let previous = previous?;
+    let Some(previous) = previous else {
+        db.set_setting(LAST_ID, &latest.to_string()).ok()?;
+        return None;
+    };
     let mut maintenance = feed
         .items
         .iter()
@@ -115,7 +187,10 @@ fn advance(db: &Database, feed: &Announcements) -> Option<Change> {
         }
         title
     });
-    Some(Change { body })
+    if !defer_alert || body.is_none() {
+        db.set_setting(LAST_ID, &latest.to_string()).ok()?;
+    }
+    Some(Change { latest, body })
 }
 
 fn title(content: &str) -> String {
@@ -201,6 +276,23 @@ mod tests {
     }
 
     #[test]
+    fn mac_alert_waits_for_authorization_and_delivery_without_repeating_the_event() {
+        let db = Database::memory().unwrap();
+        let mut state = PollState::default();
+        assert!(plan(&db, &feed(&[(1, "error", "旧公告")]), true).is_none());
+        let notices = feed(&[(3, "success", "模型"), (2, "warning", "维护 / Warning")]);
+        let pending = plan(&db, &notices, true).unwrap();
+        assert!(state.observe(pending.latest));
+        assert_eq!(pending.body.as_deref(), Some("维护"));
+        assert_eq!(db.get_setting(LAST_ID).unwrap().as_deref(), Some("1"));
+        let retry = plan(&db, &notices, true).unwrap();
+        assert!(!state.observe(retry.latest));
+        assert_eq!(retry.body, pending.body);
+        db.set_setting(LAST_ID, &retry.latest.to_string()).unwrap();
+        assert!(plan(&db, &notices, true).is_none());
+    }
+
+    #[test]
     fn new_maintenance_is_combined_once_and_only_uses_the_chinese_title() {
         let db = Database::memory().unwrap();
         db.set_setting(LAST_ID, "3").unwrap();
@@ -211,7 +303,7 @@ mod tests {
             (3, "warning", "旧"),
         ]);
         assert_eq!(
-            advance(&db, &notices).unwrap().body.as_deref(),
+            plan(&db, &notices, false).unwrap().body.as_deref(),
             Some("服务维护 等 2 条")
         );
         assert!(advance(&db, &notices).is_none());
