@@ -1,0 +1,13 @@
+{
+  "version": "1.0.10",
+  "items": [
+    {
+      "type": "new",
+      "text": "新增米团 MiniMax 卡的 Codex 对话生图，路由和聚合下可用"
+    },
+    {
+      "type": "fix",
+      "text": "修复退出账号后 Codex 目录残留多余的模型目录文件"
+    }
+  ]
+}

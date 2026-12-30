@@ -373,6 +373,20 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       },
     ]);
 
+    const v110 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.10");
+    expect(v110?.items).toEqual([
+      {
+        type: "new",
+        text: "新增米团 MiniMax 卡的 Codex 对话生图，路由和聚合下可用",
+      },
+      {
+        type: "fix",
+        text: "修复退出账号后 Codex 目录残留多余的模型目录文件",
+      },
+    ]);
+
     // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(
       validateWhatsNewFile("x/1.0.2.json", {
