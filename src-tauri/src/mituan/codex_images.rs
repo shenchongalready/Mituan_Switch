@@ -1,4 +1,4 @@
-//! Upgrade the local Codex GPT template without issuing a key or replaying a switch.
+//! Upgrade local Codex templates without issuing a key or replaying a switch.
 use super::*;
 use crate::{
     codex_config::get_codex_config_path,
@@ -26,39 +26,47 @@ fn original_config(model: &str, gpt: bool) -> String {
 
 pub(super) fn config(model: &str, gpt: bool) -> String {
     let mut text = original_config(model, gpt);
-    if gpt {
-        text.push_str(&format!(
-            "http_headers = {{ \"{ACTOR_AUTHORIZATION_HEADER}\" = \"mituan-switch\" }}\n"
-        ));
-    }
+    text.push_str(&format!(
+        "http_headers = {{ \"{ACTOR_AUTHORIZATION_HEADER}\" = \"mituan-switch\" }}\n"
+    ));
     text
 }
 
-fn old_model(row: &Provider) -> Option<&str> {
-    let (user, plan) = row.id.strip_prefix(PREFIX)?.split_once("-codex-gpt-")?;
+fn old_model(row: &Provider) -> Option<(&str, bool)> {
+    let (user, rest) = row.id.strip_prefix(PREFIX)?.split_once("-codex-")?;
+    let (pool, plan) = rest.split_once('-')?;
+    let gpt = match (pool, row.meta.as_ref()?.api_format.as_deref()?) {
+        ("gpt", "openai_responses") => true,
+        ("claude", "anthropic") => false,
+        _ => return None,
+    };
     if ![user, plan].iter().all(|id| {
         id.parse::<i64>()
             .is_ok_and(|n| n > 0 && n.to_string() == *id)
-    }) || row.meta.as_ref()?.api_format.as_deref()? != "openai_responses"
-        || row.has_official_category()
+    }) || row.has_official_category()
     {
         return None;
     }
     let settings = &row.settings_config;
     let model = settings["modelCatalog"]["models"][0]["model"].as_str()?;
-    (settings["config"].as_str()? == original_config(model, true)).then_some(model)
+    (settings["config"].as_str()? == original_config(model, gpt)).then_some((model, gpt))
 }
 
 // Cards predating the ownership receipt must still match the complete generated
 // template. A reserved-looking id or an imported endpoint alone is insufficient.
-fn legacy(row: &Provider, model: &str) -> bool {
-    let Some(suffix) = row.name.strip_prefix("米团 · GPT") else {
+fn legacy(row: &Provider, model: &str, gpt: bool) -> bool {
+    let (display, modes) = if gpt {
+        ("GPT", "直连、路由、聚合")
+    } else {
+        ("MiniMax", "路由、聚合")
+    };
+    let Some(suffix) = row.name.strip_prefix(&format!("米团 · {display}")) else {
         return false;
     };
     let settings = &row.settings_config;
     (suffix.is_empty() || suffix.starts_with(" · "))
         && row.notes.as_deref()
-            == Some(format!("GPT 池{suffix}｜默认模型 {model}｜适用模式 直连、路由、聚合").as_str())
+            == Some(format!("{display} 池{suffix}｜默认模型 {model}｜适用模式 {modes}").as_str())
         && settings.as_object().is_some_and(|v| v.len() == 3)
         && settings["auth"].as_object().is_some_and(|v| v.len() == 1)
         && settings["auth"]["OPENAI_API_KEY"]
@@ -133,21 +141,22 @@ pub(crate) fn backfill(s: &AppState) -> Result<()> {
     let _lock = controller::lock_settled_blocking(s, &app).map_err(err)?;
     let rows = s.db.get_all_providers(&app).map_err(err)?;
     for row in rows.values() {
-        let Some(model) = old_model(row) else {
+        let Some((model, gpt)) = old_model(row) else {
             continue;
         };
         let slot = extended::slot(&row.id);
         let stamp = s.db.get_setting(&slot).map_err(err)?;
         let owned = match &stamp {
             Some(value) => *value == extended::digest(row),
-            None => legacy(row, model),
+            None => legacy(row, model, gpt),
         };
         if !owned {
             continue;
         }
         let live = coexist::live().ok_or("无法核实当前模式")?;
         let state = live.apps.get(app.as_str()).cloned().unwrap_or_default();
-        let direct = crate::scope::app_enabled(&app)
+        let direct = gpt
+            && crate::scope::app_enabled(&app)
             && !state.attached
             && !state.mode_state().is_proxy()
             && state.pending.is_none()
@@ -159,7 +168,7 @@ pub(crate) fn backfill(s: &AppState) -> Result<()> {
             .then(|| AppWrite::begin(&s.db, app.as_str()))
             .transpose()
             .map_err(err)?;
-        let updated = config(model, true);
+        let updated = config(model, gpt);
         let mut next = row.clone();
         next.settings_config["config"] = json!(updated);
 
@@ -205,15 +214,15 @@ mod tests {
     use crate::mituan::tests::pool;
     use std::{fs, sync::Arc};
 
-    fn old(owner: i64) -> Provider {
-        let pool = pool(true);
+    fn old(owner: i64, gpt: bool) -> Provider {
+        let pool = pool(gpt);
         let mut row = make_card(&AppType::Codex, owner, &pool, &Secret::new("sk-fixture")).unwrap();
-        row.settings_config["config"] = json!(original_config(&pool.allowed_models[0], true));
+        row.settings_config["config"] = json!(original_config(&pool.allowed_models[0], gpt));
         row
     }
 
     fn current(s: &AppState) -> (Provider, String) {
-        let row = old(1);
+        let row = old(1, true);
         let app = AppType::Codex;
         save(s, app.clone(), row.clone()).unwrap();
         s.db.set_current_provider(&app, &row.id).unwrap();
@@ -240,27 +249,35 @@ mod tests {
         let login = br#"{"auth_mode":"chatgpt","fixture":"untouched"}"#;
         fs::write(&auth, login).unwrap();
         let app = AppType::Codex;
-        let legacy = old(2);
+        let legacy = old(2, true);
         s.db.save_provider(&app, &legacy).unwrap();
-        let mut member = old(3);
+        let mini = old(1, false);
+        save(&s, app.clone(), mini.clone()).unwrap();
+        let legacy_mini = old(2, false);
+        s.db.save_provider(&app, &legacy_mini).unwrap();
+        let mut member = old(3, true);
         save(&s, app.clone(), member.clone()).unwrap();
         member.settings_config["auth"]["OPENAI_API_KEY"] = json!("sk-member");
-        let mut manual = old(4);
+        let mut manual = old(4, true);
         manual.id = "local".into();
-        let mut imported = old(5);
+        let mut imported = old(5, true);
         imported.name = "Imported".into();
-        let mini = make_card(&app, 1, &pool(false), &Secret::new("sk-fixture")).unwrap();
-        let untouched = [&member, &manual, &imported, &mini];
+        let untouched = [&member, &manual, &imported];
         for other in untouched {
             s.db.save_provider(&app, other).unwrap();
         }
         let get = |p: &Provider| s.db.get_provider_by_id(&p.id, &app).unwrap().unwrap();
         backfill(&s).unwrap();
-        for prior in [&row, &legacy] {
+        for (prior, gpt) in [
+            (&row, true),
+            (&legacy, true),
+            (&mini, false),
+            (&legacy_mini, false),
+        ] {
             let after = get(prior);
             assert!(extended::owned(&s, &after).unwrap());
             let mut expected = prior.settings_config.clone();
-            expected["config"] = json!(config(&pool(true).allowed_models[0], true));
+            expected["config"] = json!(config(&pool(gpt).allowed_models[0], gpt));
             assert_eq!(after.settings_config, expected);
         }
         for other in untouched {
@@ -287,6 +304,102 @@ mod tests {
         fs::write(&path, &before).unwrap();
         backfill(&s).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn minimax_backfill_rejects_edits_and_lookalikes() {
+        let _home = crate::test_support::TestHome::new();
+        let s = AppState::new(Arc::new(crate::Database::memory().unwrap()));
+        let app = AppType::Codex;
+        let mut changed = old(3, false);
+        save(&s, app.clone(), changed.clone()).unwrap();
+        let receipt = extended::digest(&changed);
+        changed.settings_config["auth"]["OPENAI_API_KEY"] = json!("sk-member");
+        let mut notes = old(4, false);
+        notes.notes = None;
+        let mut wrong_format = old(5, false);
+        wrong_format.meta.as_mut().unwrap().api_format = Some("openai_responses".into());
+        let mut wrong_pool = old(6, false);
+        wrong_pool.id = wrong_pool.id.replace("-claude-", "-other-");
+        let mut header = old(7, false);
+        let config = header.settings_config["config"].as_str().unwrap();
+        header.settings_config["config"] = json!(format!(
+            "{config}http_headers = {{ X-OpenAI-Actor-Authorization = 'member' }}\n"
+        ));
+        let rows = [&changed, &notes, &wrong_format, &wrong_pool, &header];
+        for row in rows {
+            s.db.save_provider(&app, row).unwrap();
+        }
+        backfill(&s).unwrap();
+        for row in rows {
+            let after = s.db.get_provider_by_id(&row.id, &app).unwrap().unwrap();
+            assert_eq!(after.settings_config, row.settings_config);
+            assert_eq!(
+                s.db.get_setting(&extended::slot(&row.id))
+                    .unwrap()
+                    .as_deref(),
+                (row.id == changed.id).then_some(receipt.as_str())
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn minimax_route_and_stack_rebuild_on_startup_and_logout_removes_header() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for stack in [false, true] {
+            let home = crate::test_support::TestHome::new();
+            let path = get_codex_config_path();
+            assert!(path.starts_with(home.path()));
+            let app = AppType::Codex;
+            let s = AppState::new(Arc::new(crate::Database::memory().unwrap()));
+            let mut proxy = rt.block_on(s.db.get_global_proxy_config()).unwrap();
+            proxy.listen_port = 0;
+            rt.block_on(s.db.update_global_proxy_config(proxy)).unwrap();
+            let mut prior = old(1, true);
+            prior.id = "prior".into();
+            prior.settings_config["auth"]["OPENAI_API_KEY"] = json!("sk-original");
+            save(&s, app.clone(), prior).unwrap();
+            ProviderService::switch(&s, app.clone(), "prior").unwrap();
+            let mini = old(4, false);
+            save(&s, app.clone(), mini.clone()).unwrap();
+            assert!(ProviderService::switch(&s, app.clone(), &mini.id).is_err());
+            rt.block_on(controller::enter_with_route(
+                &s,
+                &app,
+                stack,
+                Some(&mini.id),
+            ))
+            .unwrap();
+            // An update can leave the router attached. A normal exit detaches it.
+            if stack {
+                rt.block_on(controller::detach_all(&s));
+            }
+            let before = fs::read_to_string(&path).unwrap();
+            assert!(!before.contains(ACTOR_AUTHORIZATION_HEADER));
+            backfill(&s).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            rt.block_on(controller::startup(&s));
+            assert!(current::mode_state(&app).attached);
+            assert_eq!(
+                current::provider_for(&s.db, &app, Purpose::InUse).unwrap(),
+                Some(mini.id)
+            );
+            let doc = fs::read_to_string(&path)
+                .unwrap()
+                .parse::<toml::Table>()
+                .unwrap();
+            let table = &doc["model_providers"]["custom"];
+            assert_eq!(
+                table["http_headers"][ACTOR_AUTHORIZATION_HEADER].as_str(),
+                Some("mituan-switch")
+            );
+            rt.block_on(cleanup(&s, 4)).unwrap();
+            assert!(!fs::read_to_string(&path)
+                .unwrap()
+                .contains(ACTOR_AUTHORIZATION_HEADER));
+        }
     }
 
     #[test]

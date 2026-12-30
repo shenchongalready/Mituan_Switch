@@ -50,10 +50,35 @@ fn catalog_ref(path: &Path, bytes: Option<&[u8]>) -> Result<Option<String>> {
 #[derive(Serialize, Deserialize)]
 struct Catalog {
     owner: String,
-    original: String,
+    original: Option<String>,
     bytes: Option<String>,
     pointer: Option<String>,
     written: Option<String>,
+    // Never infer ownership from the shared filename or a missing backup alone.
+    #[serde(default)]
+    created: bool,
+}
+
+fn direct_owner(db: &Database) -> Result<String> {
+    // Match mituan::original when no direct card has been selected yet.
+    Ok(current::provider_for(db, &AppType::Codex, Purpose::Direct)?
+        .unwrap_or_else(|| crate::database::CODEX_OFFICIAL_PROVIDER_ID.into()))
+}
+
+fn unreferenced(bytes: &[u8]) -> bool {
+    // A profile can still refer to the file, including by a relative path or an
+    // alias. Keep it if any catalog key remains or the result cannot be parsed.
+    fn refers(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Table(t) => t.contains_key(MODEL_CATALOG_JSON) || t.values().any(refers),
+            toml::Value::Array(a) => a.iter().any(refers),
+            _ => false,
+        }
+    }
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| s.parse::<toml::Value>().ok())
+        .is_some_and(|v| !refers(&v))
 }
 
 fn corrupt(_: impl std::fmt::Display) -> AppError {
@@ -70,7 +95,11 @@ pub(crate) fn codex(
     let record = write.store.file("mituan-codex-catalog.json");
     let saved = read(&record)?;
     let next = target.pointer.as_deref();
-    let entering = next.is_some_and(reserved);
+    // Entering a route (including Stack) does not change the direct pointer.
+    let entering = next.is_some_and(reserved)
+        || target.state.as_ref().is_some_and(|m| {
+            m.attached && m.is_proxy() && m.proxy_route.as_deref().is_some_and(reserved)
+        });
     if !entering && saved.is_none() {
         return write.run(op, changes, target);
     }
@@ -81,24 +110,22 @@ pub(crate) fn codex(
     let mut snapshot = if let Some(data) = saved.as_deref() {
         serde_json::from_slice::<Catalog>(data).map_err(corrupt)?
     } else {
-        let Some(original) = pointer.as_deref() else {
+        let owner = direct_owner(db)?;
+        if reserved(&owner) {
             return write.run(op, changes, target);
-        };
-        let Some(owner) =
-            current::provider_for(db, &AppType::Codex, Purpose::Direct)?.filter(|s| !reserved(s))
-        else {
-            return write.run(op, changes, target);
-        };
+        }
         let before = read(&file)?;
         Catalog {
             owner,
-            original: original.into(),
+            original: pointer.clone(),
             bytes: before.as_ref().map(|b| STANDARD.encode(b)),
             pointer: pointer.clone(),
             written: digest(before.as_deref()),
+            created: false,
         }
     };
-    let returning = next == Some(snapshot.owner.as_str());
+    let returning = next == Some(snapshot.owner.as_str())
+        || (matches!(op, op::EXIT | op::DETACH) && direct_owner(db)? == snapshot.owner);
     let mut output: Vec<_> = changes
         .iter()
         .filter(|c| c.file.path != file && c.file.path != path)
@@ -108,14 +135,15 @@ pub(crate) fn codex(
         })
         .collect();
     let config_guard;
+    let mut remove_created = false;
     if let Some(change) = changes.iter().find(|c| c.file.path == path) {
         let mut bytes = change.patch.apply(&path, old.as_deref())?;
-        if pointer != snapshot.pointer || returning {
+        if pointer != snapshot.pointer || (returning && snapshot.original.is_some()) {
             // Preserve a replacement/removal in the live file, including on a later refresh.
             let keep = if pointer != snapshot.pointer {
                 pointer.as_ref()
             } else {
-                Some(&snapshot.original)
+                snapshot.original.as_ref()
             };
             let mut doc = crate::live::patch::toml::parse(&path, Some(&bytes))?;
             match keep {
@@ -128,6 +156,7 @@ pub(crate) fn codex(
         } else {
             snapshot.pointer = catalog_ref(&path, Some(&bytes))?;
         }
+        remove_created = returning && snapshot.created && unreferenced(&bytes);
         config_guard = write_bytes(old.as_deref(), bytes);
         output.push(FileChange {
             file: change.file.clone(),
@@ -137,7 +166,7 @@ pub(crate) fn codex(
     let live = read(&file)?;
     let catalog_guard;
     if digest(live.as_deref()) == snapshot.written {
-        let replacement = if returning {
+        let replacement = if returning && (snapshot.bytes.is_some() || remove_created) {
             snapshot
                 .bytes
                 .as_ref()
@@ -148,6 +177,9 @@ pub(crate) fn codex(
         } else {
             live.clone()
         };
+        if saved.is_none() && live.is_none() && replacement.is_some() {
+            snapshot.created = true;
+        }
         snapshot.written = digest(replacement.as_deref());
         catalog_guard = guarded(
             live.as_deref(),
@@ -160,7 +192,7 @@ pub(crate) fn codex(
     }
     let journal = guarded(
         saved.as_deref(),
-        if returning {
+        if returning || (snapshot.created && next.is_some_and(|id| !reserved(id))) {
             WholeFile::Delete
         } else {
             WholeFile::Write(serde_json::to_vec(&snapshot).map_err(corrupt)?)
@@ -253,4 +285,27 @@ pub(super) fn finish_claude(db: &Database) -> Result<()> {
     });
     write.run(op::APPLY, &changes, PendingTarget::default())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_cleanup_needs_provenance_and_no_remaining_reference() {
+        let old: Catalog = serde_json::from_str(
+            r#"{"owner":"default","original":"old.json","bytes":null,"pointer":null,"written":"hash"}"#,
+        )
+        .unwrap();
+        assert!(!old.created);
+        assert!(unreferenced(b""));
+        assert!(unreferenced(b"check_for_update_on_startup = false\n"));
+        assert!(!unreferenced(
+            b"model_catalog_json = 'cc-switch-model-catalog.json'"
+        ));
+        assert!(!unreferenced(
+            b"[profiles.work]\nmodel_catalog_json = './cc-switch-model-catalog.json'"
+        ));
+        assert!(!unreferenced(b"[incomplete"));
+    }
 }

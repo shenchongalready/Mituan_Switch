@@ -70,7 +70,7 @@ fn cards_have_expected_shape() {
                 p.settings_config
                     .to_string()
                     .contains("x-openai-actor-authorization"),
-                app == AppType::Codex && g
+                app == AppType::Codex
             );
             assert_eq!(contains_key(&p.settings_config), Some("sk-only-a-test"));
             assert!(p.id.starts_with("mituan-device-7-"));
@@ -135,17 +135,14 @@ fn cards_have_expected_shape() {
                         .and_then(|v| v.as_bool()),
                     g.then_some(true)
                 );
-                let headers = doc["model_providers"]["custom"].get("http_headers");
-                if g {
-                    let headers = headers.unwrap().as_table().unwrap();
-                    assert_eq!(headers.len(), 1);
-                    assert_eq!(
-                        headers["x-openai-actor-authorization"].as_str(),
-                        Some("mituan-switch")
-                    );
-                } else {
-                    assert!(headers.is_none());
-                }
+                let headers = doc["model_providers"]["custom"]["http_headers"]
+                    .as_table()
+                    .unwrap();
+                assert_eq!(headers.len(), 1);
+                assert_eq!(
+                    headers["x-openai-actor-authorization"].as_str(),
+                    Some("mituan-switch")
+                );
             }
         }
     }

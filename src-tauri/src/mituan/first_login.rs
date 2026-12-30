@@ -1243,6 +1243,13 @@ mod tests {
         use std::fs;
         let claude = crate::config::get_claude_settings_path();
         let codex = crate::codex_config::get_codex_config_path();
+        let catalog = crate::codex_config::get_codex_model_catalog_path();
+        let existing = br#"{"models":[],"note":"unreferenced before login"}"#;
+        let edited = br#"{"models":[],"note":"edited after login"}"#;
+        if case == "common-catalog-existing" {
+            fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+            fs::write(&catalog, existing).unwrap();
+        }
         let mut json = json!({"env":{"DISABLE_AUTOUPDATER":"1"}});
         let mut toml = "check_for_update_on_startup = false\n".to_owned();
         if case == "common-mixed" {
@@ -1340,7 +1347,16 @@ mod tests {
                 .unwrap()
                 .is_some_and(|id| reserved(&id)));
         }
+        assert_ne!(fs::read(&catalog).unwrap(), existing);
+        if case == "common-catalog-edited" {
+            fs::write(&catalog, edited).unwrap();
+        }
         rt.block_on(cleanup(s, 4)).unwrap();
+        match case {
+            "common-catalog-existing" => assert_eq!(fs::read(&catalog).unwrap(), existing),
+            "common-catalog-edited" => assert_eq!(fs::read(&catalog).unwrap(), edited),
+            _ => assert!(!catalog.try_exists().unwrap()),
+        }
         crate::services::provider::claude_direct::settle_tombstones();
         for (app, path, original) in &files {
             assert_eq!(
@@ -1400,7 +1416,9 @@ requires_openai_auth = false
         );
         let original_bytes = br#"{"models":[],"note":"before"}"#;
         fs::write(&codex, &original).unwrap();
-        fs::write(&catalog, original_bytes).unwrap();
+        if case != "return-missing-catalog" {
+            fs::write(&catalog, original_bytes).unwrap();
+        }
         if case == "return-external" {
             fs::write(codex.with_file_name(&reference), original_bytes).unwrap();
         }
@@ -1427,7 +1445,8 @@ requires_openai_auth = false
             ))
             .unwrap();
         assert_eq!(report.enabled.len(), 2, "{:?}", report.skipped);
-        assert_ne!(fs::read(&catalog).unwrap(), original_bytes);
+        let generated = fs::read(&catalog).unwrap();
+        assert_ne!(generated, original_bytes);
         let active = fs::read_to_string(&codex)
             .unwrap()
             .parse::<toml::Table>()
@@ -1472,6 +1491,9 @@ requires_openai_auth = false
         assert!(!doc.to_string().contains("x-openai-actor-authorization"));
         if case == "return-file" {
             assert_eq!(fs::read(&catalog).unwrap(), member);
+        } else if case == "return-missing-catalog" {
+            // An originally dangling pointer now references the file we created.
+            assert_eq!(fs::read(&catalog).unwrap(), generated);
         } else {
             assert_eq!(fs::read(&catalog).unwrap(), original_bytes);
         }
@@ -1496,6 +1518,7 @@ requires_openai_auth = false
         let Some(case) = std::env::var_os("MITUAN_FIRST_CASE") else {
             for kind in [
                 "return-legacy",
+                "return-missing-catalog",
                 "return-relay",
                 "return-file",
                 "return-pointer",
@@ -1504,6 +1527,8 @@ requires_openai_auth = false
                 "return-existing",
                 "return-claude-edit",
                 "common-only",
+                "common-catalog-existing",
+                "common-catalog-edited",
                 "common-extracted-first",
                 "common-mixed",
                 "common-changed",
@@ -1674,7 +1699,14 @@ requires_openai_auth = false
                 ))
                 .unwrap();
                 assert_eq!(target.activate(&s, &mut report), Err(ROUTED));
+                let catalog = crate::codex_config::get_codex_model_catalog_path();
+                if app == AppType::Codex {
+                    assert!(catalog.is_file());
+                }
                 rt.block_on(controller::exit(&s, &app)).unwrap();
+                if app == AppType::Codex {
+                    assert!(!catalog.try_exists().unwrap());
+                }
             } else if matches!(case, "edited" | "invalid") {
                 let before = std::fs::read(&path).unwrap();
                 assert!(target.activate(&s, &mut report).is_err());

@@ -237,7 +237,7 @@ fn make_card(app: &AppType, user: i64, p: &PoolView, key: &Secret) -> Result<Pro
                 "CLAUDE_CODE_SUBAGENT_MODEL":m}})
         }
         AppType::Codex => {
-            // MITUAN: only GPT cards opt into Codex's built-in image tools.
+            // MITUAN: GPT and MiniMax both opt into Codex's built-in image tool.
             json!({"auth":{"OPENAI_API_KEY":key},"config":codex_images::config(m, g),"modelCatalog":{"models":models}})
         }
         AppType::OpenCode => {
