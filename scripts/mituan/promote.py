@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -35,8 +36,22 @@ def run(*args, **kw):
     return subprocess.check_output(args, **kw)
 
 
+def read_with_retry(*args):
+    for attempt, delay in enumerate((5, 15, None), start=1):
+        try:
+            return run(*args, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            error = (exc.stderr or b"").decode(errors="replace").strip() or str(exc)
+            if delay is None:
+                print(error, file=sys.stderr, flush=True)
+                raise
+            print(f"{args[0]} retry {attempt}/2 in {delay}s: {' '.join(error.splitlines())}",
+                  file=sys.stderr, flush=True)
+            time.sleep(delay)
+
+
 def api(path):
-    return json.loads(run("gh", "api", f"repos/{REPO}/{path}"))
+    return json.loads(read_with_retry("gh", "api", f"repos/{REPO}/{path}"))
 
 
 def digest(data):
@@ -95,9 +110,9 @@ def snapshot():
 
 
 def download(asset, path):
-    run("curl", "-qfsSL", "--proto", "=https", "--proto-redir", "=https",
-        "--max-time", "180", "--max-filesize", str(asset["size"]),
-        "-o", path, asset["browser_download_url"])
+    read_with_retry("curl", "-qfsSL", "--proto", "=https", "--proto-redir", "=https",
+                    "--max-time", "180", "--max-filesize", str(asset["size"]),
+                    "-o", path, asset["browser_download_url"])
     require(path.stat().st_size == asset["size"] and
             "sha256:" + digest(path.read_bytes()) == asset["digest"], f"{path.name} digest mismatch")
 
