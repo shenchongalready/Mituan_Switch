@@ -3,6 +3,81 @@ use crate::Database;
 use std::sync::Arc;
 
 #[test]
+fn tray_brands_all_nine_languages_including_brazilian_portuguese() {
+    use crate::{settings::LANGUAGES, tray::TrayTexts};
+
+    assert_eq!(LANGUAGES.len(), 9);
+    assert!(LANGUAGES.contains(&"pt-BR"));
+    for &lang in LANGUAGES {
+        let text = TrayTexts::from_language(lang);
+        for label in [
+            text.show_main,
+            text.quit,
+            text.quit_stops_routing,
+            text.problem_more,
+            text.tooltip_problem,
+        ] {
+            assert!(label.contains("Mituan Switch"), "{lang}: {label}");
+            assert!(!label.contains("CC Switch"), "{lang}: {label}");
+        }
+    }
+    assert_eq!(
+        gate::menu(&TrayTexts::from_language("pt-BR")),
+        [("show_main", "Abrir Mituan Switch"), ("quit", "Sair")]
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn damaged_database_restores_only_from_mituan_and_keeps_original_files() {
+    use std::fs;
+
+    let home = crate::test_support::TestHome::new();
+    let dir = home.path().join(".mituan-switch");
+    assert_eq!(crate::config::get_app_config_dir(), dir);
+    let live = dir.join("cc-switch.db");
+    let db = Database::init().unwrap();
+    db.set_setting("mituan.announcements.last_notified_id", "17").unwrap();
+    let good = db.backup_database_file().unwrap().unwrap();
+    assert_eq!(good.parent().unwrap(), dir.join("backups"));
+    db.checkpoint_wal().unwrap();
+    drop(db);
+
+    // A valid snapshot in the other application's directory is not ours.
+    let other = home.path().join(".cc-switch/backups/other.db");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::copy(&good, &other).unwrap();
+    let bad = b"not a sqlite database";
+    fs::write(&live, bad).unwrap();
+    let error = Database::init().err().expect("damaged database");
+    assert!(Database::is_damaged_file_error(&error.to_string()));
+    let filename = good.file_name().unwrap().to_str().unwrap();
+    fs::write(&good, bad).unwrap();
+    assert!(Database::latest_usable_backup().is_none());
+    assert!(Database::replace_damaged_db_with_backup(filename).is_err());
+    assert_eq!(fs::read(&live).unwrap(), bad);
+
+    fs::copy(&other, &good).unwrap();
+    fs::write(dir.join("backups/damaged.db"), bad).unwrap();
+    let chosen = Database::latest_usable_backup().unwrap();
+    assert_eq!(chosen.filename, filename);
+    fs::write(live.with_extension("db-wal"), b"old wal").unwrap();
+    let kept = Database::replace_damaged_db_with_backup(&chosen.filename).unwrap();
+    assert_eq!(kept.parent().unwrap(), dir);
+    assert_ne!(kept, live);
+    assert_eq!(fs::read(&kept).unwrap(), bad);
+    assert_eq!(fs::read(kept.with_extension("db-wal")).unwrap(), b"old wal");
+    assert_eq!(fs::read(other).unwrap(), fs::read(good).unwrap());
+    let db = Database::init().unwrap();
+    assert_eq!(
+        db.get_setting("mituan.announcements.last_notified_id")
+            .unwrap()
+            .as_deref(),
+        Some("17")
+    );
+}
+
+#[test]
 fn usage_export_names_and_workbook_identify_mituan() {
     use crate::services::usage_export::{export_usage_data, UsageExportSpec};
     use chrono::{Local, TimeZone};

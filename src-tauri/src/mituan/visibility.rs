@@ -63,18 +63,19 @@ pub(super) fn record(installed: &[AppType]) -> bool {
     true
 }
 
+// MITUAN: share the upstream enabled list and the card detector. Only later
+// visibility checks skip tools whose display choice has already been handled.
+pub(super) fn installed(skip: Option<&Seen>) -> Vec<AppType> {
+    crate::scope::enabled_apps()
+        .filter(|app| !skip.is_some_and(|seen| seen.contains(app.as_str())))
+        .filter(additive::installed)
+        .collect()
+}
+
 pub(super) async fn detect() -> bool {
-    let seen = settings::get_settings()
-        .mituan_visible_handled
-        .unwrap_or_default();
-    tokio::task::spawn_blocking(move || {
-        let found: Vec<_> = TOOLS
-            .into_iter()
-            .filter(|a| {
-                crate::scope::app_enabled(a) && !seen.contains(a.as_str()) && additive::installed(a)
-            })
-            .collect();
-        record(&found)
+    tokio::task::spawn_blocking(|| {
+        let seen = settings::get_settings().mituan_visible_handled;
+        record(&installed(seen.as_ref()))
     })
     .await
     .unwrap_or(false)
@@ -95,6 +96,7 @@ mod tests {
             let mut s = AppSettings::default();
             apply(&mut s, std::slice::from_ref(&tool));
             assert_eq!(showing(&s), vec![tool]);
+            assert!(s.managed_apps.is_none());
         }
     }
     #[test]
@@ -125,6 +127,7 @@ mod tests {
         let mut s = AppSettings::default();
         apply(&mut s, &[]);
         assert_eq!(showing(&s), TOOLS);
+        assert!(s.managed_apps.is_none());
     }
     #[test]
     fn upgrade_only_narrows_old_default() {

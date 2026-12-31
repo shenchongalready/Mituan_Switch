@@ -571,11 +571,7 @@ pub(super) async fn setup(s: &AppState, client: &Client, run: Run) -> AccountRes
     }
     let state = s.clone();
     let selected = tokio::task::spawn_blocking(move || {
-        let installed: Vec<_> = CARD_TOOLS
-            .into_iter()
-            .filter(crate::scope::app_enabled)
-            .filter(additive::installed)
-            .collect();
+        let installed = visibility::installed(None);
         visibility::record(&installed);
         targets(&state, |tool| installed.contains(tool), run)
     })

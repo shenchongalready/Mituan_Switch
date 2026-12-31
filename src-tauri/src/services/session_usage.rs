@@ -229,12 +229,12 @@ pub(crate) fn enabled_usage_steps() -> Vec<SyncStep> {
         ),
         (
             AppType::Codebuddy,
-            "CodeBuddy CLI",
+            "WorkBuddy Code",
             crate::services::session_usage_codebuddy::sync_codebuddy_usage,
         ),
         (
             AppType::Codebuddy,
-            "CodeBuddy IDE",
+            "WorkBuddy Code IDE",
             crate::services::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
         ),
         (

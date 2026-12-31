@@ -56,82 +56,47 @@ export function brandLocale<T>(resource: T, language: string): T {
     }
   }
   if (branded?.backgroundTask?.updateCheckFailed) {
-    if (language === "zh") {
-      branded.backgroundTask.updateCheckFailed.description =
-        "检查更新没有成功：{{detail}}。不影响其他功能。";
-    } else if (language === "zh-TW") {
-      branded.backgroundTask.updateCheckFailed.description =
-        "檢查更新沒有成功：{{detail}}。不影響其他功能。";
-    } else if (language === "en") {
-      branded.backgroundTask.updateCheckFailed.description =
-        "Update check failed: {{detail}}. Other features are unaffected.";
-    }
+    // Update sources differ from upstream. Never send users to its download host.
+    const messages: Record<string, string> = {
+      zh: "检查更新没有成功：{{detail}}。不影响其他功能。",
+      "zh-TW": "檢查更新沒有成功：{{detail}}。不影響其他功能。",
+      en: "Update check failed: {{detail}}. Other features are unaffected.",
+      de: "Die Suche nach Updates ist fehlgeschlagen: {{detail}}. Andere Funktionen sind nicht betroffen.",
+      ja: "更新の確認に失敗しました：{{detail}}。ほかの機能には影響しません。",
+      ko: "업데이트 확인에 실패했습니다: {{detail}}. 다른 기능에는 영향이 없습니다.",
+      ru: "Не удалось проверить наличие обновлений: {{detail}}. На другие функции это не влияет.",
+      tr: "Güncelleme denetimi başarısız oldu: {{detail}}. Diğer işlevler etkilenmedi.",
+      "pt-BR": "Não foi possível verificar se há atualizações: {{detail}}. As demais funções não foram afetadas.",
+    };
+    branded.backgroundTask.updateCheckFailed.description =
+      messages[language] ?? messages.en;
   }
   if (branded?.appsPage) {
     if (language === "zh") {
       branded.appsPage.helpBody =
-        "在这里安装、升级工具，拖动行首调整组内顺序，选择启用哪些工具，或把已在侧栏隐藏的工具重新显示。";
-      branded.appsPage.visibleHelp =
-        "关掉后，Mituan Switch 不再管这款工具：它不再出现在侧栏、托盘菜单及各共享配置页，登录和同步卡片也会跳过它；已有数据和工具自己的配置文件原样保留，在路由模式的工具会先切回直连。若只想从侧栏收起，可在该工具页右上角「⋯」点「在侧栏隐藏」；已隐藏的工具会在开关旁显示隐藏图标，点击即可恢复显示。";
-      branded.appsPage.shownInSidebar = "{{name}} 已在侧栏显示";
+        "在这里安装、升级工具，拖动行首调整组内顺序，或在「状态」里选择启用、仅隐藏或停用。";
+      branded.appsPage.visibleHelp +=
+        "没安装的工具默认只隐藏，不停用。选「停用」后，登录和同步卡片都会跳过这款工具。";
       branded.appsPage.hiddenFromSidebarToast = "已从侧栏隐藏 {{name}}";
       branded.appsPage.hiddenFromSidebarToastDesc =
-        "配置仍保持启用，可在「应用」页点开关旁的隐藏图标重新显示。";
-      for (const k of [
-        "agyDesktopHelp",
-        "dshDesktopHelp",
-        "opencodeDesktopHelp",
-      ] as const) {
-        if (typeof branded.appsPage[k] === "string") {
-          branded.appsPage[k] = branded.appsPage[k].replace(
-            /是否显示由上方/g,
-            "是否启用由上方",
-          );
-        }
-      }
+        "配置仍保持启用，可在「应用」页把状态改为「启用」重新显示。";
     } else if (language === "zh-TW") {
       branded.appsPage.helpBody =
-        "在這裡安裝、升級工具，拖動行首調整組內順序，選擇啟用哪些工具，或把已在側欄隱藏的工具重新顯示。";
-      branded.appsPage.visibleHelp =
-        "關掉後，Mituan Switch 不再管這款工具：它不再出現在側欄、系統匣選單及各共用設定頁，登入和同步卡片也會跳過它；已有資料和工具自己的設定檔原樣保留，在路由模式的工具會先切回直連。若只想從側欄收起，可在該工具頁右上角「⋯」點「在側欄隱藏」；已隱藏的工具會在開關旁顯示隱藏圖示，點擊即可恢復顯示。";
-      branded.appsPage.shownInSidebar = "{{name}} 已在側欄顯示";
+        "在這裡安裝、升級工具，拖動行首調整組內順序，或在「狀態」裡選擇啟用、僅隱藏或停用。";
+      branded.appsPage.visibleHelp +=
+        "沒安裝的工具預設只隱藏，不停用。選「停用」後，登入和同步卡片都會跳過這款工具。";
       branded.appsPage.hiddenFromSidebarToast = "已從側欄隱藏 {{name}}";
       branded.appsPage.hiddenFromSidebarToastDesc =
-        "設定仍保持啟用，可在「應用」頁點開關旁的隱藏圖示重新顯示。";
-      for (const k of [
-        "agyDesktopHelp",
-        "dshDesktopHelp",
-        "opencodeDesktopHelp",
-      ] as const) {
-        if (typeof branded.appsPage[k] === "string") {
-          branded.appsPage[k] = branded.appsPage[k].replace(
-            /是否顯示由上方/g,
-            "是否啟用由上方",
-          );
-        }
-      }
+        "設定仍保持啟用，可在「應用」頁把狀態改為「啟用」重新顯示。";
     } else if (language === "en") {
       branded.appsPage.helpBody =
-        "Install and upgrade tools here, drag row handles to reorder within each vendor group, choose which tools are enabled, or restore tools hidden from the sidebar.";
-      branded.appsPage.visibleHelp =
-        'When off, Mituan Switch stops managing this tool: it leaves the sidebar, tray menu, and shared config pages, and sign-in or card sync skips it; existing data and the tool\'s own config files stay as they are, and a tool in Routing mode switches back to Direct first. To only hide a tool from the sidebar, open its top-right "⋯" menu and click "Hide from sidebar"; hidden tools show an icon next to the switch here to show them again.';
-      branded.appsPage.shownInSidebar = "{{name}} is now shown in the sidebar";
+        "Install and upgrade tools, drag rows to reorder them within a group, or use Status to enable, hide, or disable a tool.";
+      branded.appsPage.visibleHelp +=
+        " Uninstalled tools stay enabled when hidden by default. Sign-in and card sync skip disabled tools.";
       branded.appsPage.hiddenFromSidebarToast =
         "Hidden {{name}} from the sidebar";
       branded.appsPage.hiddenFromSidebarToastDesc =
-        "Its configuration stays enabled. Click the hidden icon next to its switch on the Apps page to show it again.";
-      for (const k of [
-        "agyDesktopHelp",
-        "dshDesktopHelp",
-        "opencodeDesktopHelp",
-      ] as const) {
-        if (typeof branded.appsPage[k] === "string") {
-          branded.appsPage[k] = branded.appsPage[k].replace(
-            /shows or hides\./g,
-            "enables or disables.",
-          );
-        }
-      }
+        "Its configuration stays enabled. On the Apps page, set Status to Enabled to show it again.";
     }
   }
   if (branded?.settings?.features) {
@@ -168,7 +133,7 @@ export function brandLocale<T>(resource: T, language: string): T {
       }
       if (branded.tutorial.appsPage) {
         branded.tutorial.appsPage.body =
-          "这里管理各工具的检测、安装与升级，也可拖动行首调整组内顺序。没安装的工具默认在侧栏隐藏，点开关旁的隐藏图标即可显示；一款都没检测到时，会先全部显示。关闭「启用」后，登录和同步都会跳过这款工具。";
+          "这里管理各工具的检测、安装与升级，也可拖动行首调整组内顺序。没安装的工具默认在侧栏隐藏，把状态从「仅隐藏」改为「启用」即可显示。一款都没检测到时，会先全部显示。选「停用」后，登录和同步都会跳过这款工具。";
         branded.tutorial.appsPage.callout =
           "右上角可检查工具更新，或在「⋯」菜单里诊断安装冲突、查看手动安装与卸载命令。";
       }

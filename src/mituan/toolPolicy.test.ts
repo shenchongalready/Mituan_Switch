@@ -9,6 +9,7 @@ import deLocale from "@/i18n/locales/de.json";
 import enLocale from "@/i18n/locales/en.json";
 import jaLocale from "@/i18n/locales/ja.json";
 import koLocale from "@/i18n/locales/ko.json";
+import ptBrLocale from "@/i18n/locales/pt-BR.json";
 import ruLocale from "@/i18n/locales/ru.json";
 import trLocale from "@/i18n/locales/tr.json";
 import zhTwLocale from "@/i18n/locales/zh-TW.json";
@@ -178,7 +179,7 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
       // v4.0.61 新增的 33 个文案键（含两处带 "CC Switch" 的 Skills 文件缺失文案）在三语下全部无上游品牌、目录或网址泄露
       const v4061NewKeys = [
         "appsPage.codexPlatformPackageUnavailable",
-        "appsPage.opencodeDesktopHelp",
+        "appsPage.companionDesktopHelp",
         "mode.roleBindingDefault",
         "mode.roleBindingDefaultModel",
         "mode.roleBindingInvalid",
@@ -298,7 +299,7 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
     }
   });
 
-  it("replaces CC Switch (including hyphenated CC-Switch) across all 8 locales for 1.0.7 keys and has zero missing translation keys", () => {
+  it("replaces CC Switch (including hyphenated CC-Switch) across all 9 locales for 1.0.7 keys and has zero missing translation keys", () => {
     const allLocales = [
       ["zh", zhLocale],
       ["zh-TW", zhTwLocale],
@@ -308,14 +309,17 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
       ["de", deLocale],
       ["ru", ruLocale],
       ["tr", trLocale],
+      ["pt-BR", ptBrLocale],
     ] as const;
 
     const zhKeys = new Set(collectStrings(zhLocale).map(([k]) => k));
     expect(zhKeys.size).toBeGreaterThan(4500);
 
     const v107CheckKeys = [
-      "appsPage.enableApp",
-      "appsPage.hiddenInSidebar",
+      "appsPage.appState",
+      "appsPage.stateEnabled",
+      "appsPage.stateHidden",
+      "appsPage.stateDisabled",
       "appsPage.appEnabled",
       "appsPage.appDisabled",
       "appsPage.appDisabledDesc",
@@ -326,7 +330,7 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
       "appsPage.detectionFailedHint",
       "codexConfig.managedRouteHint",
       "codexConfig.contextWindow500K",
-      "mode.dialog.needsRouteFeatureOff",
+      "mode.dialog.needsRouteLead",
       "mode.dialog.turnOnRouteAndUse",
       "providerForm.partnerPromotion.layso",
       "quota.reason.codexLoginExpired",
@@ -360,7 +364,7 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
     for (const [lang, rawLocale] of allLocales) {
       const rawEntries = collectStrings(rawLocale);
       const rawKeySet = new Set(rawEntries.map(([k]) => k));
-      // 8 语种翻译键完全对齐，0 缺失
+      // 9 语种翻译键完全对齐，0 缺失
       expect(rawKeySet.size, `${lang} key count`).toBe(zhKeys.size);
       for (const key of zhKeys) {
         expect(rawKeySet.has(key), `${lang} missing ${key}`).toBe(true);
@@ -383,26 +387,24 @@ describe("brandLocale overrides and DATA_DIR_NAME", () => {
       // 全量扫描：任何语言在 brandLocale 后都不残留大写品牌名 CC Switch / CC-Switch
       for (const [keyPath, text] of collectStrings(branded)) {
         expect(text, `${lang}:${keyPath} CC Switch`).not.toMatch(
-          /CC[\s-]Switch/,
+          /CC[\s-]Switch|\.cc-switch\b|\bcc-switch\.(?:log|exe)\b|ccswitch\.io/,
         );
       }
     }
 
-    // 三语下桌面子行说明准确描述开关控制「启用」而非「显示」，功能区说明不出现已裁剪的 GitHub Copilot
+    // v4.0.66 的共用桌面端说明和三态菜单取代旧开关与隐藏图标。
     const zhBranded = brandLocale(zhLocale, "zh") as Record<string, any>;
     const zhTwBranded = brandLocale(zhTwLocale, "zh-TW") as Record<string, any>;
     const enBranded = brandLocale(enLocale, "en") as Record<string, any>;
-    for (const k of [
-      "agyDesktopHelp",
-      "dshDesktopHelp",
-      "opencodeDesktopHelp",
-    ] as const) {
-      expect(zhBranded.appsPage[k]).toContain("是否启用由上方");
-      expect(zhBranded.appsPage[k]).not.toContain("是否显示由上方");
-      expect(zhTwBranded.appsPage[k]).toContain("是否啟用由上方");
-      expect(enBranded.appsPage[k]).toContain("enables or disables.");
+    for (const locale of [zhBranded, zhTwBranded, enBranded]) {
+      const page = locale.appsPage;
+      expect(page.companionDesktopHelp).toContain(page.columnVisible);
+      expect(page.hiddenFromSidebarToastDesc).toContain(page.stateEnabled);
+      for (const state of [page.stateEnabled, page.stateHidden, page.stateDisabled])
+        expect(page.visibleHelp).toContain(state);
     }
-    expect(zhBranded.appsPage.visibleHelp).toContain("在侧栏隐藏");
+    expect(zhBranded.appsPage.visibleHelp).toContain("默认只隐藏，不停用");
+    expect(zhBranded.appsPage.visibleHelp).toContain("登录和同步卡片都会跳过");
     expect(zhBranded.settings.features.help).toContain(
       "米团账号页和雷达页不受影响",
     );

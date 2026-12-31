@@ -13,6 +13,8 @@ import type { AppId } from "@/lib/api";
 import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { AppsPage } from "@/components/apps/AppsPage";
+import { InstallCommandsDialog } from "@/components/apps/InstallCommandsDialog";
+import { ManualUninstallDialog } from "@/components/apps/ManualUninstallDialog";
 import { FeatureToggles } from "@/components/settings/FeatureToggles";
 import { ensureLocaleLoaded, i18nReady } from "@/i18n";
 import i18n from "@/i18n";
@@ -632,7 +634,43 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
     }
   });
 
-  it("renders only the 13 retained tools on AppsPage (and manual command dialogs) with distinct sidebar-unhide and disable controls, and keeps FeatureToggles free of secondary block subtitles", async () => {
+  it("offers the WorkBuddy desktop installer without exposing WorkBuddy Code in either manual dialog", async () => {
+    await i18nReady;
+    await ensureLocaleLoaded("zh");
+    await i18n.changeLanguage("zh");
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const install = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <InstallCommandsDialog
+            initialTool="workbuddy"
+            workbuddyEdition="cn"
+            onClose={vi.fn()}
+            toolVersionByName={new Map()}
+            onInstall={vi.fn()}
+            isInstallBusy={() => false}
+            isInstallQueued={() => false}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    const apps = await screen.findByRole("list", { name: "安装方式" });
+    expect(apps).toHaveTextContent("WorkBuddy");
+    expect(apps).not.toHaveTextContent(/WorkBuddy Code|CodeBuddy/i);
+    install.unmount();
+
+    render(
+      <ManualUninstallDialog toolVersionByName={new Map()} onClose={vi.fn()} />,
+    );
+    const tools = await screen.findByRole("list", { name: "手动卸载命令" });
+    expect(tools).toHaveTextContent("Codex");
+    expect(tools).not.toHaveTextContent(/WorkBuddy|CodeBuddy/i);
+  });
+
+  it("renders only 13 tools on AppsPage, distinguishes hiding from disabling and keeps feature toggles compact", async () => {
     await i18nReady;
     await ensureLocaleLoaded("zh");
     await i18n.changeLanguage("zh");
@@ -724,6 +762,7 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
       "Oh My Pi",
       "Copilot CLI",
       "CodeBuddy",
+      "WorkBuddy Code",
       "Step Code",
     ];
     const excludedIds = [
@@ -764,28 +803,35 @@ describe("Pool icons, 13-tool card provisioning rows, and login-gate background 
       expect(appsView.container.textContent).not.toContain(badName);
     }
 
-    // Gemini 已启用但在侧栏隐藏：同时呈现「在侧栏显示」恢复按钮与已打开的「启用」开关
-    const showGeminiBtn = await screen.findByRole("button", {
-      name: "在侧栏显示 Gemini CLI",
-    });
-    const enableGeminiSwitch = screen.getByRole("switch", {
-      name: "启用 Gemini CLI",
-    });
-    expect(enableGeminiSwitch).toBeChecked();
+    const workbuddy = appsView.container.querySelector(
+      '[data-tool-row="workbuddy"]',
+    );
+    expect(workbuddy).toHaveTextContent("WorkBuddy");
+    expect(workbuddy).not.toHaveTextContent(/\bCLI\b|WorkBuddy Code/i);
 
-    // 点击「在侧栏显示」只更新 visibleApps，不调用 set_app_managed
-    fireEvent.click(showGeminiBtn);
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const geminiState = () =>
+      screen.getByRole("combobox", { name: "Gemini CLI 的状态" });
+    const chooseState = (name: string) => {
+      fireEvent.keyDown(geminiState(), { key: "Enter" });
+      fireEvent.keyDown(screen.getByRole("option", { name }), { key: "Enter" });
+    };
+
+    // 从「仅隐藏」恢复显示只保存 visibleApps，选「停用」才会停用配置。
+    await waitFor(() => expect(geminiState()).toHaveTextContent("仅隐藏"));
+    chooseState("启用");
     await waitFor(() => {
       expect(
         (savedSettings.visibleApps as Record<string, boolean>)?.gemini,
       ).toBe(true);
+      expect(geminiState()).toBeEnabled();
+      expect(geminiState()).toHaveTextContent("启用");
     });
     expect(mock.mock.calls.some(([cmd]) => cmd === "set_app_managed")).toBe(
       false,
     );
 
-    // 拨动「启用」开关走 set_app_managed 停用
-    fireEvent.click(enableGeminiSwitch);
+    chooseState("停用");
     await waitFor(() => {
       expect(mock).toHaveBeenCalledWith("set_app_managed", {
         app: "gemini",

@@ -13,6 +13,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MotionConfig } from "framer-motion";
 import { queryClient } from "@/lib/query/queryClient";
+import { usageKeys } from "@/lib/query/usage";
 import { settingsApi } from "@/lib/api/settings";
 import { Toaster } from "@/components/ui/sonner";
 import { invoke } from "@tauri-apps/api/core";
@@ -160,7 +161,7 @@ async function bootstrap() {
     .then((result) => {
       if (!result.skipped) {
         return Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["usage"] }),
+          queryClient.invalidateQueries({ queryKey: usageKeys.all }),
           queryClient.invalidateQueries({
             queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
           }),

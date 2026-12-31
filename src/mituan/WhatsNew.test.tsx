@@ -387,6 +387,28 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       },
     ]);
 
+    const v111 = whatsNewModule
+      .getMituanWhatsNewEntries()
+      .find((e) => e.version === "1.0.11");
+    expect(v111?.items).toEqual([
+      {
+        type: "new",
+        text: "Windows 可在会话管理里一键恢复会话",
+      },
+      {
+        type: "new",
+        text: "新增自定义隐私过滤规则，可按关键词或正则表达式过滤",
+      },
+      {
+        type: "fix",
+        text: "修复数据库损坏后无法启动的问题，有备份时可按提示恢复",
+      },
+      {
+        type: "improve",
+        text: "应用页可直接选择启用、仅隐藏或停用工具",
+      },
+    ]);
+
     // 超过 4 条、超过 40 字、未知 type、文件名与 version 不符、非中文、带外链均能检出
     expect(
       validateWhatsNewFile("x/1.0.2.json", {

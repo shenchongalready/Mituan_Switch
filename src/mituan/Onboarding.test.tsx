@@ -14,6 +14,7 @@ import { TOUR_STEPS } from "@/components/OnboardingTour";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
 import i18n, { ensureLocaleLoaded, i18nReady } from "@/i18n";
+import { LANGUAGES } from "@/i18n/languages";
 import { startOnboardingTour } from "@/lib/onboardingTour";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Account, Usage } from "./Account";
@@ -383,16 +384,7 @@ it("walks the complete tour on a parent post-login request without queuing an an
 });
 
 it("retains translated controls and original shared steps while providing Chinese Mituan copy", async () => {
-  for (const lng of [
-    "zh",
-    "zh-TW",
-    "de",
-    "en",
-    "ja",
-    "ko",
-    "ru",
-    "tr",
-  ] as const) {
+  for (const { id: lng } of LANGUAGES) {
     await ensureLocaleLoaded(lng);
     const t = i18n.getFixedT(lng);
     for (const step of TOUR_STEPS) {
@@ -431,11 +423,11 @@ it("explains hidden-by-default uninstalled tools in step 9 (appsPage) and avoids
   expect(step9.id).toBe("appsPage");
   expect(t(step9.titleKey)).toBe("管理应用与侧栏");
   expect(t(step9.bodyKeys[0])).toContain(
-    "没安装的工具默认在侧栏隐藏，点开关旁的隐藏图标即可显示",
+    `没安装的工具默认在侧栏隐藏，把状态从「${t("appsPage.stateHidden")}」改为「${t("appsPage.stateEnabled")}」即可显示`,
   );
   expect(t(step9.bodyKeys[0])).toContain("一款都没检测到时，会先全部显示。");
   expect(t(step9.bodyKeys[0])).toContain(
-    "关闭「启用」后，登录和同步都会跳过这款工具。",
+    `选「${t("appsPage.stateDisabled")}」后，登录和同步都会跳过这款工具。`,
   );
 
   for (const step of TOUR_STEPS) {

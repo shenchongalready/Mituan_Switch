@@ -19,7 +19,8 @@ pub(crate) fn locked() -> bool {
 pub(crate) fn menu(texts: &crate::tray::TrayTexts) -> [(&'static str, &'static str); 2] {
     let quit = texts
         .quit
-        .strip_suffix(" Mituan Switch")
+        .strip_suffix(" do Mituan Switch")
+        .or_else(|| texts.quit.strip_suffix(" Mituan Switch"))
         .unwrap_or(texts.quit);
     [("show_main", texts.show_main), ("quit", quit)]
 }

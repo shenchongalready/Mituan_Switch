@@ -819,7 +819,7 @@ it("shows a verified background download with a settings dot", async () => {
   }
 });
 
-it("brands all eight languages on load, including fallback resources", async () => {
+it("brands all nine languages on load, including fallback resources", async () => {
   const {
     i18nReady,
     ensureLocaleLoaded,
@@ -827,6 +827,8 @@ it("brands all eight languages on load, including fallback resources", async () 
   } = await import("@/i18n");
   const { LANGUAGES } = await import("@/i18n/languages");
   await i18nReady;
+  expect(LANGUAGES).toHaveLength(9);
+  expect(LANGUAGES.map(({ id }) => id)).toContain("pt-BR");
   for (const { id } of LANGUAGES) {
     await ensureLocaleLoaded(id);
     const loaded = i18n.getResourceBundle(id, "translation");
@@ -838,7 +840,10 @@ it("brands all eight languages on load, including fallback resources", async () 
     );
     expect(loaded.autoUpdate.readyBody).toContain("Mituan Switch");
     expect(loaded.autoUpdate.readyBodyRouting).toContain("Mituan Switch");
-    expect(JSON.stringify(loaded)).not.toContain("CC Switch");
+    expect(loaded.backgroundTask.updateCheckFailed.description).toContain(
+      "{{detail}}",
+    );
+    expect(JSON.stringify(loaded)).not.toMatch(/CC[ -]Switch|ccswitch\.io/);
   }
 });
 
