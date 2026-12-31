@@ -393,7 +393,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
     expect(v111?.items).toEqual([
       {
         type: "new",
-        text: "Windows 可在会话管理里一键恢复会话",
+        text: "新增 Windows 一键恢复会话，在会话管理里点恢复即可继续",
       },
       {
         type: "new",
@@ -405,7 +405,7 @@ describe("Mituan 版本公告（WhatsNew）", () => {
       },
       {
         type: "improve",
-        text: "应用页可直接选择启用、仅隐藏或停用工具",
+        text: "改进应用页，可直接选择启用、仅隐藏或停用工具",
       },
     ]);
 
